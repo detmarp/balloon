@@ -324,7 +324,6 @@ export class ColorsApp {
     this.demoSlideDur = 1.2;
 
     // Precomputed hit regions (logical 800x800)
-    this.copyHeaderRect = { x: Q_LIST.x, y: Q_LIST.y, w: Q_LIST.w, h: 52 };
     this.slotRects = this.buildSlotRects();
     this.sliderRects = this.buildSliderRects();
     this.btnRects = this.buildButtonRects();
@@ -382,18 +381,22 @@ export class ColorsApp {
 
   buildSlotRects() {
     const rects = {};
-    const innerPad = 12;
-    const startY = Q_LIST.y + 54;
-    const gapY = 5;
-    const availH = Q_LIST.y + Q_LIST.h - innerPad - startY - gapY * (SLOTS.length - 1);
-    const rowH = availH / SLOTS.length;
+    const innerPad = 10;
+    const cols = 2;
+    const rows = 4;
+    const gapX = 10;
+    const gapY = 10;
+    const cellW = (Q_LIST.w - innerPad * 2 - gapX * (cols - 1)) / cols;
+    const cellH = (Q_LIST.h - innerPad * 2 - gapY * (rows - 1)) / rows;
 
     SLOTS.forEach((slot, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
       rects[slot.id] = {
-        x: Q_LIST.x + innerPad,
-        y: startY + i * (rowH + gapY),
-        w: Q_LIST.w - innerPad * 2,
-        h: rowH,
+        x: Q_LIST.x + innerPad + col * (cellW + gapX),
+        y: Q_LIST.y + innerPad + row * (cellH + gapY),
+        w: cellW,
+        h: cellH,
       };
     });
     return rects;
@@ -416,9 +419,10 @@ export class ColorsApp {
   }
 
   buildButtonRects() {
-    const innerPad = 12;
-    const gap = 10;
+    const innerPad = 10;
+    const gap = 8;
     const items = [
+      { key: 'copy', label: 'Copy CSS' },
       { key: 'auto', label: 'Auto' },
       { key: 'shuffle', label: 'Shuffle' },
       { key: 'undo', label: 'Undo' },
@@ -656,7 +660,7 @@ export class ColorsApp {
       this.commitDragIfActive();
       return;
     }
-    if (hitTest(this.copyHeaderRect, x, y)) {
+    if (hitTest(this.btnRects.copy, x, y)) {
       this.triggerCopy();
     }
   }
@@ -764,91 +768,65 @@ export class ColorsApp {
   }
 
   drawListPanel(ctx, p) {
-    const bgRgb = p.header.rgb;
-    const isLight = isLightBg(bgRgb);
-    const uiInk = contrastInk(bgRgb);
-    const uiBorder = safeBorder(bgRgb);
-
     roundRect(ctx, Q_LIST.x, Q_LIST.y, Q_LIST.w, Q_LIST.h, 22);
-    ctx.fillStyle = p.header.hex;
+    ctx.fillStyle = p.bg2.hex;
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = safeBorder(bgRgb, true);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = p.border.hex;
     ctx.stroke();
 
-    drawSafeText(ctx, 'COLORS', Q_LIST.x + 18, Q_LIST.y + 27, uiInk, '700 16px system-ui, sans-serif');
-
-    // Copy pill in header bar (tap header to copy CSS)
-    const copied = this.copyStatus === 'copied' && this.copyTimer > 0;
-    const blocked = this.copyStatus === 'blocked' && this.copyTimer > 0;
-    const pillLabel = copied ? 'Copied!' : blocked ? 'Blocked' : 'Copy CSS';
-    const pillW = copied || blocked ? 88 : 96;
-    const pillX = Q_LIST.x + Q_LIST.w - 14 - pillW;
-    const pillY = Q_LIST.y + 13;
-    roundRect(ctx, pillX, pillY, pillW, 28, 14);
-    ctx.fillStyle = copied ? p.primary1.hex : blocked ? p.primary2.hex : (isLight ? 'rgba(17, 24, 39, 0.14)' : 'rgba(241, 245, 249, 0.18)');
-    ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = uiBorder;
-    ctx.stroke();
-    const pillInk = copied ? contrastInk(p.primary1.rgb) : blocked ? contrastInk(p.primary2.rgb) : uiInk;
-    drawSafeText(ctx, pillLabel, pillX + pillW / 2, pillY + 14, pillInk, '700 12px system-ui, sans-serif', 'center');
-
-    // 8 unified slot + hex rows
+    // 8 giant 2x4 color capsules filling the entire upper-left panel
     for (const s of SLOTS) {
       const r = this.slotRects[s.id];
       const info = p[s.id];
       const selected = this.state.activeId === s.id;
       const isManual = info.mode === 'manual';
+      const ink = contrastInk(info.rgb);
+      const isLight = isLightBg(info.rgb);
+      const capBorder = safeBorder(info.rgb);
 
-      roundRect(ctx, r.x, r.y, r.w, r.h, 10);
-      ctx.fillStyle = selected
-        ? (isLight ? 'rgba(17, 24, 39, 0.14)' : 'rgba(241, 245, 249, 0.18)')
-        : 'transparent';
+      roundRect(ctx, r.x, r.y, r.w, r.h, 24);
+      ctx.fillStyle = info.hex;
       ctx.fill();
+
       if (selected) {
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 6;
         ctx.strokeStyle = SAFE_DARK;
         ctx.stroke();
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 3;
         ctx.strokeStyle = SAFE_LIGHT;
+        ctx.stroke();
+      } else {
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = capBorder;
         ctx.stroke();
       }
 
-      // Color swatch
-      const sw = r.h - 8;
-      roundRect(ctx, r.x + 6, r.y + 4, sw + 10, sw, 8);
-      ctx.fillStyle = info.hex;
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = uiBorder;
-      ctx.stroke();
+      drawSafeText(ctx, s.label, r.x + 16, r.y + r.h * 0.34, ink, '700 20px system-ui, sans-serif');
+      drawSafeText(ctx, info.hex, r.x + 16, r.y + r.h * 0.70, ink, '600 17px ui-monospace, SFMono-Regular, Menlo, monospace');
 
-      const cy = r.y + r.h / 2;
-      drawSafeText(ctx, s.label, r.x + sw + 28, cy, uiInk, '700 16px system-ui, sans-serif');
-      drawSafeText(ctx, info.hex, r.x + r.w - 46, cy, uiInk, '600 16px ui-monospace, SFMono-Regular, Menlo, monospace', 'right');
-
-      // A / M badge (same rule for every slot including BG 1)
-      roundRect(ctx, r.x + r.w - 36, cy - 11, 28, 22, 6);
-      ctx.fillStyle = isManual ? p.primary1.hex : (isLight ? 'rgba(17, 24, 39, 0.14)' : 'rgba(241, 245, 249, 0.18)');
+      // A / M badge inside capsule top-right
+      const bx = r.x + r.w - 42;
+      const by = r.y + 13;
+      roundRect(ctx, bx, by, 28, 22, 11);
+      ctx.fillStyle = isManual
+        ? (isLight ? SAFE_DARK : SAFE_LIGHT)
+        : (isLight ? 'rgba(17, 24, 39, 0.14)' : 'rgba(241, 245, 249, 0.18)');
       ctx.fill();
       ctx.lineWidth = 1;
-      ctx.strokeStyle = uiBorder;
+      ctx.strokeStyle = capBorder;
       ctx.stroke();
-      const bInk = isManual ? contrastInk(p.primary1.rgb) : uiInk;
-      drawSafeText(ctx, isManual ? 'M' : 'A', r.x + r.w - 22, cy, bInk, '700 12px system-ui, sans-serif', 'center');
+      const bInk = isManual ? (isLight ? SAFE_LIGHT : SAFE_DARK) : ink;
+      drawSafeText(ctx, isManual ? 'M' : 'A', bx + 14, by + 11, bInk, '700 12px system-ui, sans-serif', 'center');
     }
   }
 
   drawPreviewPanel(ctx, p) {
-    // Upper-right showcase uses all 8 real palette colors and strictly bright/dark ink
+    // Upper-right showcase focuses on BG 1 and uses all real palette colors with strictly bright/dark ink
     const Q = Q_PREVIEW;
     ctx.save();
     roundRect(ctx, Q.x, Q.y, Q.w, Q.h, 22);
-    const g = ctx.createLinearGradient(Q.x, Q.y, Q.x + Q.w, Q.y + Q.h);
-    g.addColorStop(0, p.bg1.hex);
-    g.addColorStop(1, p.bg2.hex);
-    ctx.fillStyle = g;
+    ctx.fillStyle = p.bg1.hex;
     ctx.fill();
     ctx.clip();
 
@@ -863,7 +841,7 @@ export class ColorsApp {
     ctx.lineTo(Q.x + Q.w, Q.y + hh);
     ctx.stroke();
 
-    drawSafeText(ctx, 'Web Games', Q.x + 20, Q.y + hh / 2 + 1, paletteInk(p.header.rgb, p), '700 22px system-ui, -apple-system, sans-serif');
+    drawSafeText(ctx, 'Example', Q.x + 20, Q.y + hh / 2 + 1, paletteInk(p.header.rgb, p), '700 22px system-ui, -apple-system, sans-serif');
 
     // Accent dots in header
     ctx.fillStyle = p.primary1.hex;
@@ -968,16 +946,16 @@ export class ColorsApp {
   }
 
   drawPickerPanel(ctx, p) {
-    const bgRgb = p.header.rgb;
+    const bgRgb = p.bg2.rgb;
     const isLight = isLightBg(bgRgb);
     const uiInk = contrastInk(bgRgb);
     const uiBorder = safeBorder(bgRgb);
 
     roundRect(ctx, Q_PICKER.x, Q_PICKER.y, Q_PICKER.w, Q_PICKER.h, 22);
-    ctx.fillStyle = p.header.hex;
+    ctx.fillStyle = p.bg2.hex;
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = safeBorder(bgRgb, true);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = p.border.hex;
     ctx.stroke();
 
     const id = this.state.activeId;
@@ -1006,7 +984,7 @@ export class ColorsApp {
     ctx.stroke();
     drawSafeText(ctx, isManual ? 'MANUAL' : 'AUTO', badgeX + badgeW / 2, Q_PICKER.y + 45, isManual ? contrastInk(p.primary1.rgb) : uiInk, '700 13px system-ui, sans-serif', 'center');
 
-    // 3 wide HSL bars
+    // 3 wide HSL bars (track and thumb outlines stay safe light/dark outside palette)
     const cur = active.hsl;
     for (const ch of ['h', 's', 'l']) {
       const r = this.sliderRects[ch];
@@ -1054,42 +1032,43 @@ export class ColorsApp {
   }
 
   drawActionsPanel(ctx, p) {
-    const bgRgb = p.header.rgb;
-    const isLight = isLightBg(bgRgb);
-    const neutralFill = isLight ? '#e2e8f0' : '#1e293b';
-    const neutralInk = isLight ? SAFE_DARK : SAFE_LIGHT;
-
     roundRect(ctx, Q_ACTIONS.x, Q_ACTIONS.y, Q_ACTIONS.w, Q_ACTIONS.h, 22);
-    ctx.fillStyle = p.header.hex;
+    ctx.fillStyle = p.bg2.hex;
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = safeBorder(bgRgb, true);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = p.border.hex;
     ctx.stroke();
 
     const active = p[this.state.activeId];
     const canAuto = active.mode === 'manual';
     const canUndo = this.undoStack.length > 0;
     const canRedo = this.redoStack.length > 0;
+    const copied = this.copyStatus === 'copied' && this.copyTimer > 0;
+    const blocked = this.copyStatus === 'blocked' && this.copyTimer > 0;
+    const copyLabel = copied ? 'Copied!' : blocked ? 'Blocked' : 'Copy CSS';
+    const neutralFill = p.header.hex;
+    const neutralInk = contrastInk(p.header.rgb);
 
     const defs = [
-      { key: 'auto', enabled: canAuto, fill: canAuto ? p.primary1.hex : neutralFill, ink: canAuto ? contrastInk(p.primary1.rgb) : neutralInk },
-      { key: 'shuffle', enabled: true, fill: p.primary2.hex, ink: contrastInk(p.primary2.rgb) },
-      { key: 'undo', enabled: canUndo, fill: neutralFill, ink: neutralInk },
-      { key: 'redo', enabled: canRedo, fill: neutralFill, ink: neutralInk },
-      { key: 'reset', enabled: true, fill: neutralFill, ink: neutralInk },
+      { key: 'copy', label: copyLabel, enabled: true, fill: copied ? p.primary1.hex : blocked ? p.primary2.hex : neutralFill, ink: copied ? contrastInk(p.primary1.rgb) : blocked ? contrastInk(p.primary2.rgb) : neutralInk },
+      { key: 'auto', label: 'Auto', enabled: canAuto, fill: canAuto ? p.primary1.hex : neutralFill, ink: canAuto ? contrastInk(p.primary1.rgb) : neutralInk },
+      { key: 'shuffle', label: 'Shuffle', enabled: true, fill: p.primary2.hex, ink: contrastInk(p.primary2.rgb) },
+      { key: 'undo', label: 'Undo', enabled: canUndo, fill: neutralFill, ink: neutralInk },
+      { key: 'redo', label: 'Redo', enabled: canRedo, fill: neutralFill, ink: neutralInk },
+      { key: 'reset', label: 'Reset', enabled: true, fill: neutralFill, ink: neutralInk },
     ];
 
     for (const d of defs) {
       const r = this.btnRects[d.key];
       ctx.save();
       if (!d.enabled) ctx.globalAlpha = 0.35;
-      roundRect(ctx, r.x, r.y, r.w, r.h, 14);
+      roundRect(ctx, r.x, r.y, r.w, r.h, 13);
       ctx.fillStyle = d.fill;
       ctx.fill();
       ctx.lineWidth = 2;
-      ctx.strokeStyle = safeBorder(bgRgb, true);
+      ctx.strokeStyle = p.border.hex;
       ctx.stroke();
-      drawSafeText(ctx, r.label, r.x + r.w / 2, r.y + r.h / 2, d.ink, '700 18px system-ui, sans-serif', 'center');
+      drawSafeText(ctx, d.label, r.x + r.w / 2, r.y + r.h / 2, d.ink, '700 17px system-ui, sans-serif', 'center');
       ctx.restore();
     }
   }
