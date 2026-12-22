@@ -11,7 +11,6 @@ const SLOTS = [
   { id: 'dark', label: 'Dark', css: '--dark' },
 ];
 
-const DEFAULT_ANCHOR = { h: 218, s: 41, l: 20 }; // Cozy twilight slate
 const MAX_UNDO = 50;
 
 const DEMO_PRESETS = [
@@ -134,77 +133,235 @@ function paletteInk(bgRgb, p) {
     : p.dark.hex;
 }
 
-function derivePalette(bg1, manualPrimary1 = null) {
-  const isLight = bg1.l >= 58;
-  const bg2 = {
-    h: wrapHue(bg1.h + 24),
-    s: clamp(bg1.s + (isLight ? 4 : -4), 8, 92),
-    l: clamp(bg1.l + (isLight ? -10 : -8), 5, 95),
+const HARMONIES = [
+  { name: 'complementary', offset: 180, step: 150 },
+  { name: 'split', offset: 150, step: 60 },
+  { name: 'triadic', offset: 120, step: 120 },
+  { name: 'analogous', offset: 160, step: 38 },
+];
+
+const DEFAULT_SEED = {
+  baseHue: 218,
+  isLight: false,
+  bgSat: 41,
+  bgLight: 20,
+  bgShift: 24,
+  headerStep: 11,
+  borderStep: 29,
+  harmonyIdx: 0,
+  p2Dir: 1,
+  priSat: 72,
+};
+
+function makeRandomSeed() {
+  const isLight = Math.random() < 0.28;
+  return {
+    baseHue: Math.floor(Math.random() * 360),
+    isLight,
+    bgSat: isLight ? Math.round(24 + Math.random() * 30) : Math.round(26 + Math.random() * 34),
+    bgLight: isLight ? Math.round(82 + Math.random() * 11) : Math.round(13 + Math.random() * 16),
+    bgShift: Math.round((Math.random() < 0.5 ? -1 : 1) * (16 + Math.random() * 16)),
+    headerStep: Math.round(8 + Math.random() * 6),
+    borderStep: Math.round(24 + Math.random() * 10),
+    harmonyIdx: Math.floor(Math.random() * HARMONIES.length),
+    p2Dir: Math.random() < 0.5 ? -1 : 1,
+    priSat: Math.round(62 + Math.random() * 26),
   };
-  const header = {
-    h: wrapHue(bg1.h + 6),
-    s: clamp(bg1.s - 2, 6, 85),
-    l: clamp(bg1.l + (isLight ? 8 : 11), 8, 97),
-  };
-  const border = {
-    h: wrapHue(bg1.h + 12),
-    s: clamp(bg1.s + (isLight ? -8 : 10), 10, 75),
-    l: clamp(bg1.l + (isLight ? -28 : 29), 18, 86),
-  };
-  const primary1 = manualPrimary1 || {
-    h: wrapHue(bg1.h + 162),
-    s: clamp(Math.max(66, bg1.s + 24), 56, 92),
-    l: isLight ? 46 : 60,
-  };
-  const primary2 = {
-    h: wrapHue(primary1.h + 52),
-    s: clamp(Math.max(58, primary1.s - 4), 48, 92),
-    l: isLight ? 50 : 62,
-  };
-  const bright = {
-    h: wrapHue(primary1.h - 8),
-    s: isLight ? 35 : 32,
-    l: 93,
-  };
-  const dark = {
-    h: wrapHue(bg1.h - 4),
-    s: clamp(bg1.s + 8, 12, 65),
-    l: 10,
-  };
-  return { bg1: { ...bg1 }, bg2, header, border, primary1, primary2, bright, dark };
 }
 
-function makeDefaultState() {
+function sanitizeSeed(raw) {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_SEED };
+  const num = (v, fb, lo, hi) => (Number.isFinite(v) ? clamp(v, lo, hi) : fb);
+  return {
+    baseHue: wrapHue(Number.isFinite(raw.baseHue) ? raw.baseHue : DEFAULT_SEED.baseHue),
+    isLight: typeof raw.isLight === 'boolean' ? raw.isLight : DEFAULT_SEED.isLight,
+    bgSat: num(raw.bgSat, DEFAULT_SEED.bgSat, 8, 90),
+    bgLight: num(raw.bgLight, DEFAULT_SEED.bgLight, 6, 94),
+    bgShift: num(raw.bgShift, DEFAULT_SEED.bgShift, -40, 40),
+    headerStep: num(raw.headerStep, DEFAULT_SEED.headerStep, 4, 20),
+    borderStep: num(raw.borderStep, DEFAULT_SEED.borderStep, 16, 40),
+    harmonyIdx: Math.floor(num(raw.harmonyIdx, DEFAULT_SEED.harmonyIdx, 0, HARMONIES.length - 1)),
+    p2Dir: raw.p2Dir === -1 ? -1 : 1,
+    priSat: num(raw.priSat, DEFAULT_SEED.priSat, 48, 94),
+  };
+}
+
+function seedsEqual(a, b) {
+  return (
+    Math.round(a.baseHue) === Math.round(b.baseHue) &&
+    a.isLight === b.isLight &&
+    Math.round(a.bgSat) === Math.round(b.bgSat) &&
+    Math.round(a.bgLight) === Math.round(b.bgLight) &&
+    Math.round(a.bgShift) === Math.round(b.bgShift) &&
+    Math.round(a.headerStep) === Math.round(b.headerStep) &&
+    Math.round(a.borderStep) === Math.round(b.borderStep) &&
+    a.harmonyIdx === b.harmonyIdx &&
+    a.p2Dir === b.p2Dir &&
+    Math.round(a.priSat) === Math.round(b.priSat)
+  );
+}
+
+// Deterministic one-pass solver: zero circular loops.
+// Any manual slot stays pinned while all auto slots adapt around manual slots + hidden seed.
+function solvePalette(slots, seed) {
+  const s = sanitizeSeed(seed);
+  const harmony = HARMONIES[s.harmonyIdx];
+  const isManual = (id) => slots[id] && slots[id].mode === 'manual';
+
+  // 1. Base background & polarity from highest-priority manual surface (or seed)
+  let baseBg;
+  let isLight = s.isLight;
+  if (isManual('bg1')) {
+    baseBg = { ...slots.bg1 };
+    isLight = baseBg.l >= 55;
+  } else if (isManual('bg2')) {
+    baseBg = {
+      h: wrapHue(slots.bg2.h - s.bgShift),
+      s: slots.bg2.s,
+      l: clamp(slots.bg2.l + (slots.bg2.l >= 55 ? 9 : 8), 6, 94),
+    };
+    isLight = baseBg.l >= 55;
+  } else if (isManual('header')) {
+    const hMan = slots.header;
+    isLight = hMan.l >= 58;
+    baseBg = {
+      h: wrapHue(hMan.h - (s.bgShift >= 0 ? 6 : -6)),
+      s: clamp(hMan.s + 2, 8, 88),
+      l: clamp(hMan.l + (isLight ? -8 : -s.headerStep), 6, 92),
+    };
+  } else if (isManual('border')) {
+    const bMan = slots.border;
+    isLight = bMan.l < 52;
+    baseBg = {
+      h: wrapHue(bMan.h - (s.bgShift >= 0 ? 12 : -12)),
+      s: clamp(bMan.s + (isLight ? 6 : -6), 10, 75),
+      l: isLight ? clamp(bMan.l + s.borderStep, 76, 93) : clamp(bMan.l - s.borderStep, 12, 32),
+    };
+  } else if (isManual('dark') && !isManual('bright')) {
+    baseBg = {
+      h: wrapHue(slots.dark.h + 4),
+      s: clamp(Math.max(20, slots.dark.s), 16, 60),
+      l: s.isLight ? s.bgLight : clamp(slots.dark.l + 10, 12, 28),
+    };
+  } else {
+    baseBg = { h: s.baseHue, s: s.bgSat, l: s.bgLight };
+    isLight = s.isLight;
+  }
+
+  const bgHue = baseBg.h;
+  const bg1 = isManual('bg1') ? { ...slots.bg1 } : { ...baseBg };
+  const bg2 = isManual('bg2')
+    ? { ...slots.bg2 }
+    : {
+        h: wrapHue(bgHue + s.bgShift),
+        s: clamp(baseBg.s + (isLight ? 4 : -4), 8, 92),
+        l: clamp(baseBg.l + (isLight ? -10 : -8), 5, 95),
+      };
+  const header = isManual('header')
+    ? { ...slots.header }
+    : {
+        h: wrapHue(bgHue + (s.bgShift >= 0 ? 6 : -6)),
+        s: clamp(baseBg.s - 2, 6, 85),
+        l: clamp(baseBg.l + (isLight ? 8 : s.headerStep), 8, 97),
+      };
+  const border = isManual('border')
+    ? { ...slots.border }
+    : {
+        h: wrapHue(bgHue + (s.bgShift >= 0 ? 12 : -12)),
+        s: clamp(baseBg.s + (isLight ? -8 : 10), 10, 78),
+        l: clamp(baseBg.l + (isLight ? -s.borderStep : s.borderStep), 18, 86),
+      };
+
+  // 2. Accents spin around the wheel from manual accent, bright tint, or baseBg hue
+  const p1Light = isLight ? 46 : 60;
+  const p2Light = isLight ? 50 : 62;
+  let primary1;
+  let primary2;
+  if (isManual('primary1') && isManual('primary2')) {
+    primary1 = { ...slots.primary1 };
+    primary2 = { ...slots.primary2 };
+  } else if (isManual('primary1')) {
+    primary1 = { ...slots.primary1 };
+    primary2 = {
+      h: wrapHue(primary1.h + harmony.step * s.p2Dir),
+      s: clamp(Math.max(54, primary1.s - 4), 48, 92),
+      l: p2Light,
+    };
+  } else if (isManual('primary2')) {
+    primary2 = { ...slots.primary2 };
+    primary1 = {
+      h: wrapHue(primary2.h - harmony.step * s.p2Dir),
+      s: clamp(Math.max(58, primary2.s + 4), 52, 92),
+      l: p1Light,
+    };
+  } else {
+    const p1Hue = isManual('bright')
+      ? wrapHue(slots.bright.h + 8)
+      : wrapHue(bgHue + harmony.offset * s.p2Dir);
+    primary1 = {
+      h: p1Hue,
+      s: clamp(Math.max(s.priSat, baseBg.s + 22), 56, 92),
+      l: p1Light,
+    };
+    primary2 = {
+      h: wrapHue(p1Hue + harmony.step * s.p2Dir),
+      s: clamp(Math.max(54, primary1.s - 6), 48, 92),
+      l: p2Light,
+    };
+  }
+
+  // 3. Ink endpoints subtly harmonized with accent & background hues
+  const bright = isManual('bright')
+    ? { ...slots.bright }
+    : {
+        h: wrapHue(primary1.h - 8),
+        s: isLight ? 32 : 30,
+        l: 93,
+      };
+  const dark = isManual('dark')
+    ? { ...slots.dark }
+    : {
+        h: wrapHue(bgHue - 4),
+        s: clamp(baseBg.s + 8, 12, 65),
+        l: 10,
+      };
+
+  return { bg1, bg2, header, border, primary1, primary2, bright, dark };
+}
+
+function makeDefaultState(seed = DEFAULT_SEED) {
+  const cleanSeed = sanitizeSeed(seed);
   const slots = {};
   for (const s of SLOTS) {
     slots[s.id] = {
       mode: 'auto',
-      h: DEFAULT_ANCHOR.h,
-      s: DEFAULT_ANCHOR.s,
-      l: DEFAULT_ANCHOR.l,
+      h: cleanSeed.baseHue,
+      s: cleanSeed.bgSat,
+      l: cleanSeed.bgLight,
     };
   }
-  return { activeId: 'bg1', slots };
+  return { activeId: 'bg1', seed: cleanSeed, slots };
 }
 
-function snapshotSlots(slots) {
-  const snap = {};
+function snapshotState(state) {
+  const slots = {};
   for (const s of SLOTS) {
-    const e = slots[s.id];
-    snap[s.id] = {
+    const e = state.slots[s.id];
+    slots[s.id] = {
       mode: e.mode === 'manual' ? 'manual' : 'auto',
       h: Math.round(wrapHue(e.h)),
       s: Math.round(clamp(e.s, 0, 100)),
       l: Math.round(clamp(e.l, 0, 100)),
     };
   }
-  return snap;
+  return { seed: sanitizeSeed(state.seed), slots };
 }
 
 function snapshotsEqual(a, b) {
+  if (!seedsEqual(a.seed, b.seed)) return false;
   for (const s of SLOTS) {
-    const ea = a[s.id];
-    const eb = b[s.id];
+    const ea = a.slots[s.id];
+    const eb = b.slots[s.id];
     if (ea.mode !== eb.mode || ea.h !== eb.h || ea.s !== eb.s || ea.l !== eb.l) {
       return false;
     }
@@ -223,7 +380,7 @@ function isValidHsl(obj) {
 }
 
 function sanitizeState(raw) {
-  const base = makeDefaultState();
+  const base = makeDefaultState(raw && raw.seed ? raw.seed : DEFAULT_SEED);
   if (!raw || typeof raw !== 'object') return base;
   if (typeof raw.activeId === 'string' && SLOTS.some((s) => s.id === raw.activeId)) {
     base.activeId = raw.activeId;
@@ -333,7 +490,11 @@ export class ColorsApp {
       if (loaded) {
         this.state = sanitizeState(loaded);
         this.saveStatus = 'Loaded';
+      } else {
+        this.state = makeDefaultState(makeRandomSeed());
       }
+    } else if (!fw.demo) {
+      this.state = makeDefaultState(makeRandomSeed());
     }
     this.recompute();
 
@@ -420,14 +581,15 @@ export class ColorsApp {
 
   buildButtonRects() {
     const innerPad = 10;
-    const gap = 8;
+    const gap = 6;
     const items = [
       { key: 'copy', label: 'Copy CSS' },
       { key: 'auto', label: 'Auto' },
-      { key: 'shuffle', label: 'Shuffle' },
       { key: 'undo', label: 'Undo' },
       { key: 'redo', label: 'Redo' },
       { key: 'reset', label: 'Reset' },
+      { key: 'adjust', label: 'Adjust' },
+      { key: 'shuffleAll', label: 'Shuffle All' },
     ];
     const h = (Q_ACTIONS.h - innerPad * 2 - gap * (items.length - 1)) / items.length;
     const w = Q_ACTIONS.w - innerPad * 2;
@@ -445,13 +607,11 @@ export class ColorsApp {
   }
 
   recompute() {
-    const bg1 = this.state.slots.bg1.mode === 'manual' ? this.state.slots.bg1 : DEFAULT_ANCHOR;
-    const manualPri1 = this.state.slots.primary1.mode === 'manual' ? this.state.slots.primary1 : null;
-    const derived = derivePalette(bg1, manualPri1);
+    const solved = solvePalette(this.state.slots, this.state.seed);
     const out = {};
     for (const s of SLOTS) {
       const entry = this.state.slots[s.id];
-      const hsl = entry.mode === 'manual' ? { h: entry.h, s: entry.s, l: entry.l } : derived[s.id];
+      const hsl = solved[s.id];
       const rgb = hslToRgb(hsl.h, hsl.s, hsl.l);
       out[s.id] = { hsl, rgb, hex: rgbToHex(rgb), mode: entry.mode };
     }
@@ -459,7 +619,7 @@ export class ColorsApp {
   }
 
   pushUndo(prevSnap) {
-    const curSnap = snapshotSlots(this.state.slots);
+    const curSnap = snapshotState(this.state);
     if (snapshotsEqual(prevSnap, curSnap)) return false;
     this.undoStack.push(prevSnap);
     if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
@@ -467,20 +627,23 @@ export class ColorsApp {
     return true;
   }
 
-  undo() {
-    if (this.undoStack.length === 0) return;
-    this.redoStack.push(snapshotSlots(this.state.slots));
-    this.state.slots = this.undoStack.pop();
+  applySnapshot(snap) {
+    this.state.seed = sanitizeSeed(snap.seed);
+    this.state.slots = snapshotState(snap).slots;
     this.recompute();
     this.scheduleSave(true);
   }
 
+  undo() {
+    if (this.undoStack.length === 0) return;
+    this.redoStack.push(snapshotState(this.state));
+    this.applySnapshot(this.undoStack.pop());
+  }
+
   redo() {
     if (this.redoStack.length === 0) return;
-    this.undoStack.push(snapshotSlots(this.state.slots));
-    this.state.slots = this.redoStack.pop();
-    this.recompute();
-    this.scheduleSave(true);
+    this.undoStack.push(snapshotState(this.state));
+    this.applySnapshot(this.redoStack.pop());
   }
 
   commitDragIfActive() {
@@ -502,9 +665,11 @@ export class ColorsApp {
     if (this.fw.demo || !this.fw.storage || !this.saveDirty) return;
     this.saveDirty = false;
     this.saveTimer = 0;
+    const snap = snapshotState(this.state);
     const payload = {
       activeId: this.state.activeId,
-      slots: snapshotSlots(this.state.slots),
+      seed: snap.seed,
+      slots: snap.slots,
     };
     this.saveStatus = this.fw.storage.save(payload) ? 'Saved' : 'Blocked';
   }
@@ -524,6 +689,11 @@ export class ColorsApp {
       if (this.state.slots[s.id].mode === 'manual') n += 1;
     }
     return n;
+  }
+
+  canAdjust() {
+    const m = this.getManualCount();
+    return m > 0 && m < SLOTS.length;
   }
 
   setChannelFromX(channel, x) {
@@ -546,34 +716,52 @@ export class ColorsApp {
   resetActiveToAuto() {
     const id = this.state.activeId;
     if (this.state.slots[id].mode === 'auto') return;
-    const prev = snapshotSlots(this.state.slots);
+    const prev = snapshotState(this.state);
     this.state.slots[id] = {
       mode: 'auto',
-      h: DEFAULT_ANCHOR.h,
-      s: DEFAULT_ANCHOR.s,
-      l: DEFAULT_ANCHOR.l,
+      h: this.state.seed.baseHue,
+      s: this.state.seed.bgSat,
+      l: this.state.seed.bgLight,
     };
     this.recompute();
     this.pushUndo(prev);
     this.scheduleSave(true);
   }
 
-  shuffleAnchor() {
-    const prev = snapshotSlots(this.state.slots);
-    const h = Math.round(Math.random() * 360) % 360;
-    const lightTheme = Math.random() < 0.25;
-    const s = lightTheme ? Math.round(28 + Math.random() * 30) : Math.round(28 + Math.random() * 34);
-    const l = lightTheme ? Math.round(84 + Math.random() * 10) : Math.round(14 + Math.random() * 18);
-    this.state.slots.bg1 = { mode: 'manual', h, s, l };
+  // Re-roll only the hidden seed so AUTO slots remix around MANUAL locks.
+  // Disabled when either all 8 are AUTO or all 8 are MANUAL.
+  adjustAutos() {
+    if (!this.canAdjust()) return;
+    const prev = snapshotState(this.state);
+    let nextSeed = makeRandomSeed();
+    if (seedsEqual(nextSeed, this.state.seed)) {
+      nextSeed.harmonyIdx = (nextSeed.harmonyIdx + 1) % HARMONIES.length;
+      nextSeed.p2Dir = -nextSeed.p2Dir;
+    }
+    this.state.seed = nextSeed;
+    this.recompute();
+    this.pushUndo(prev);
+    this.scheduleSave(true);
+  }
+
+  // Clear all locks back to AUTO and roll a completely fresh random palette.
+  shuffleAll() {
+    const prev = snapshotState(this.state);
+    const activeId = this.state.activeId;
+    const fresh = makeDefaultState(makeRandomSeed());
+    this.state.seed = fresh.seed;
+    this.state.slots = fresh.slots;
+    this.state.activeId = activeId;
     this.recompute();
     this.pushUndo(prev);
     this.scheduleSave(true);
   }
 
   resetAll() {
-    const prev = snapshotSlots(this.state.slots);
+    const prev = snapshotState(this.state);
     const activeId = this.state.activeId;
-    const fresh = makeDefaultState();
+    const fresh = makeDefaultState(DEFAULT_SEED);
+    this.state.seed = fresh.seed;
     this.state.slots = fresh.slots;
     this.state.activeId = activeId;
     this.recompute();
@@ -604,7 +792,7 @@ export class ColorsApp {
           this.dragSlider = {
             pointerId: t.pointerId,
             channel: ch,
-            startSnap: snapshotSlots(this.state.slots),
+            startSnap: snapshotState(this.state),
           };
           this.setChannelFromX(ch, t.x);
           hitSlider = true;
@@ -616,10 +804,6 @@ export class ColorsApp {
       // Vertical action column (bottom-right 20%)
       if (hitTest(this.btnRects.auto, t.x, t.y)) {
         this.resetActiveToAuto();
-        continue;
-      }
-      if (hitTest(this.btnRects.shuffle, t.x, t.y)) {
-        this.shuffleAnchor();
         continue;
       }
       if (hitTest(this.btnRects.undo, t.x, t.y)) {
@@ -634,8 +818,16 @@ export class ColorsApp {
         this.resetAll();
         continue;
       }
+      if (hitTest(this.btnRects.adjust, t.x, t.y)) {
+        this.adjustAutos();
+        continue;
+      }
+      if (hitTest(this.btnRects.shuffleAll, t.x, t.y)) {
+        this.shuffleAll();
+        continue;
+      }
 
-      // Slot selector rows (upper-left merged panel)
+      // Slot selector capsules (upper-left panel)
       for (const s of SLOTS) {
         if (hitTest(this.slotRects[s.id], t.x, t.y)) {
           this.state.activeId = s.id;
@@ -705,8 +897,10 @@ export class ColorsApp {
     const bg1 = lerpHsl(from.bg1, to.bg1, ease);
     this.state.slots.bg1 = { mode: 'manual', ...bg1 };
 
-    const fromP1 = from.primary1 || derivePalette(from.bg1).primary1;
-    const toP1 = to.primary1 || derivePalette(to.bg1).primary1;
+    const fromSolved = solvePalette({ bg1: { mode: 'manual', ...from.bg1 } }, DEFAULT_SEED);
+    const toSolved = solvePalette({ bg1: { mode: 'manual', ...to.bg1 } }, DEFAULT_SEED);
+    const fromP1 = from.primary1 || fromSolved.primary1;
+    const toP1 = to.primary1 || toSolved.primary1;
     if (from.primary1 || to.primary1) {
       this.state.slots.primary1 = { mode: 'manual', ...lerpHsl(fromP1, toP1, ease) };
     } else {
@@ -1043,6 +1237,7 @@ export class ColorsApp {
     const canAuto = active.mode === 'manual';
     const canUndo = this.undoStack.length > 0;
     const canRedo = this.redoStack.length > 0;
+    const canAdjust = this.canAdjust();
     const copied = this.copyStatus === 'copied' && this.copyTimer > 0;
     const blocked = this.copyStatus === 'blocked' && this.copyTimer > 0;
     const copyLabel = copied ? 'Copied!' : blocked ? 'Blocked' : 'Copy CSS';
@@ -1052,23 +1247,24 @@ export class ColorsApp {
     const defs = [
       { key: 'copy', label: copyLabel, enabled: true, fill: copied ? p.primary1.hex : blocked ? p.primary2.hex : neutralFill, ink: copied ? contrastInk(p.primary1.rgb) : blocked ? contrastInk(p.primary2.rgb) : neutralInk },
       { key: 'auto', label: 'Auto', enabled: canAuto, fill: canAuto ? p.primary1.hex : neutralFill, ink: canAuto ? contrastInk(p.primary1.rgb) : neutralInk },
-      { key: 'shuffle', label: 'Shuffle', enabled: true, fill: p.primary2.hex, ink: contrastInk(p.primary2.rgb) },
       { key: 'undo', label: 'Undo', enabled: canUndo, fill: neutralFill, ink: neutralInk },
       { key: 'redo', label: 'Redo', enabled: canRedo, fill: neutralFill, ink: neutralInk },
       { key: 'reset', label: 'Reset', enabled: true, fill: neutralFill, ink: neutralInk },
+      { key: 'adjust', label: 'Adjust', enabled: canAdjust, fill: canAdjust ? p.primary2.hex : neutralFill, ink: canAdjust ? contrastInk(p.primary2.rgb) : neutralInk },
+      { key: 'shuffleAll', label: 'Shuffle All', enabled: true, fill: p.primary1.hex, ink: contrastInk(p.primary1.rgb) },
     ];
 
     for (const d of defs) {
       const r = this.btnRects[d.key];
       ctx.save();
       if (!d.enabled) ctx.globalAlpha = 0.35;
-      roundRect(ctx, r.x, r.y, r.w, r.h, 13);
+      roundRect(ctx, r.x, r.y, r.w, r.h, 12);
       ctx.fillStyle = d.fill;
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = p.border.hex;
       ctx.stroke();
-      drawSafeText(ctx, d.label, r.x + r.w / 2, r.y + r.h / 2, d.ink, '700 17px system-ui, sans-serif', 'center');
+      drawSafeText(ctx, d.label, r.x + r.w / 2, r.y + r.h / 2, d.ink, '700 16px system-ui, sans-serif', 'center');
       ctx.restore();
     }
   }
