@@ -24,7 +24,7 @@ export function getFingerColor(id) {
   return FINGER_COLORS[id % FINGER_COLORS.length];
 }
 
-export function createFingerTracker(pad, logicalSize = 800) {
+export function createFingerTracker(pad, logicalSize = 800, hooks = {}) {
   const active = new Map(); // pointerId -> internal state
   let pendingReleased = [];
 
@@ -67,6 +67,9 @@ export function createFingerTracker(pad, logicalSize = 800) {
     if (!p) return;
     active.delete(e.pointerId);
     releaseEntry(p);
+    if (e.type === 'pointerup' && hooks && typeof hooks.onPointerUp === 'function') {
+      hooks.onPointerUp(p.x, p.y, e);
+    }
   }
 
   function flushAll() {

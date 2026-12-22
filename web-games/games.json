@@ -2,13 +2,13 @@
   {"title": "Othello", "path": "./othello/", "status": "wip", "order": 1},
   {"title": "Life", "path": "./life/", "status": "wip", "order": 2},
   {"title": "Tic Tac Toe", "path": "./tic-tac-toe/", "status": "wip", "order": 3},
-  {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 4},
-  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 5},
-  {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 6},
-  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 7},
-  {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 8},
-  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 9},
-  {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 10},
-  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 11},
-  {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 12}
+  {"title": "Colors", "path": "./colors/", "status": "wip", "order": 4},
+  {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 5},
+  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 6},
+  {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 7},
+  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 8},
+  {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 9},
+  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 10},
+  {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 11},
+  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 12}
 ]

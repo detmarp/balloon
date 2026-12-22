@@ -10,10 +10,32 @@ import { createFingerTracker, getFingerColor, rgba } from './fingers.js';
 export const LOGICAL_SIZE = 800;
 export const MIN_DT = 0.005;
 export const MAX_DT = 0.1;
+export const STORAGE_KEY = 'web-games:state';
+
+export function normalizeStorageKey(raw) {
+  return String(raw || 'app')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'app';
+}
+
+function readStorageBlob() {
+  try {
+    if (typeof localStorage === 'undefined' || !localStorage) return {};
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
 
 export function runApp(AppClass, options = {}) {
   const {
     title = 'App',
+    storageKey = null,
     backUrl = '../',
     onExit = null,
     inlineCap = false,
@@ -28,6 +50,7 @@ export function runApp(AppClass, options = {}) {
   } = options;
 
   const isDemo = !!demo;
+  const appStorageKey = normalizeStorageKey(storageKey || title);
   const host = mountEl || document.body;
 
   const wrap = document.createElement('div');
@@ -84,6 +107,7 @@ export function runApp(AppClass, options = {}) {
   }
   host.appendChild(wrap);
 
+  let appRef = null;
   const ctx = canvas.getContext('2d');
   const tracker = isDemo
     ? {
@@ -92,7 +116,13 @@ export function runApp(AppClass, options = {}) {
         },
         destroy() {},
       }
-    : createFingerTracker(pad, size);
+    : createFingerTracker(pad, size, {
+        onPointerUp(x, y, e) {
+          if (appRef && typeof appRef.onPointerUp === 'function') {
+            appRef.onPointerUp(x, y, e);
+          }
+        },
+      });
 
   let activeScreens = null;
   let currentScreen = null;
@@ -119,6 +149,26 @@ export function runApp(AppClass, options = {}) {
     ctx,
     getFingerColor,
     rgba,
+    storage: {
+      key: appStorageKey,
+      load(fallback = null) {
+        if (isDemo) return fallback;
+        const all = readStorageBlob();
+        return Object.prototype.hasOwnProperty.call(all, appStorageKey) ? all[appStorageKey] : fallback;
+      },
+      save(data) {
+        if (isDemo) return false;
+        try {
+          if (typeof localStorage === 'undefined' || !localStorage) return false;
+          const all = readStorageBlob();
+          all[appStorageKey] = data;
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+          return true;
+        } catch (_) {
+          return false;
+        }
+      },
+    },
     setScreen(name) {
       if (!activeScreens || !(name in activeScreens)) {
         throw new Error(`Unknown screen: ${name}`);
@@ -245,6 +295,7 @@ export function runApp(AppClass, options = {}) {
   sizeLayout(lastVW, lastVH, lastDPR);
 
   const app = new AppClass(fw);
+  appRef = app;
 
   if (app.screens && typeof app.screens === 'object') {
     activeScreens = app.screens;
