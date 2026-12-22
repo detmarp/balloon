@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Web Games</title>
+  <link rel="stylesheet" href="./menu.css" />
+</head>
+<body>
+  <main class="menu-wrap">
+    <h1 class="menu-title">Web Games</h1>
+    <div id="menu"></div>
+  </main>
+
+  <script type="module">
+    import { runApp } from './core/app.js';
+
+    const STATUS_ORDER = ['mvp', 'wip', 'archived'];
+    const STATUS_LABELS = { mvp: 'MVP', wip: 'Work in Progress', archived: 'Archived' };
+    const DEMO_MIN_DT = 1 / 15;
+    const DEMO_MAX_BUFFER = 300;
+    const menu = document.getElementById('menu');
+
+    // Single shared rAF loop driving visible demo tiles (and active embedded app if present)
+    const activeTicks = new Set();
+    let sharedRafId = null;
+
+    function sharedTick(now) {
+      if (activeTicks.size === 0) {
+        sharedRafId = null;
+        return;
+      }
+      for (const inst of activeTicks) {
+        inst.tick(now);
+      }
+      if (activeTicks.size > 0) {
+        sharedRafId = requestAnimationFrame(sharedTick);
+      } else {
+        sharedRafId = null;
+      }
+    }
+
+    function registerTick(inst) {
+      activeTicks.add(inst);
+      if (sharedRafId === null) {
+        sharedRafId = requestAnimationFrame(sharedTick);
+      }
+    }
+
+    function unregisterTick(inst) {
+      activeTicks.delete(inst);
+      if (activeTicks.size === 0 && sharedRafId !== null) {
+        if (typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(sharedRafId);
+        }
+        sharedRafId = null;
+      }
+    }
+
+    const moduleCache = new Map();
+    async function loadAppModule(path) {
+      if (moduleCache.has(path)) return moduleCache.get(path);
+      let mod;
+      if (typeof window.__GET_APP_MODULE__ === 'function') {
+        mod = window.__GET_APP_MODULE__(path);
+      } else {
+        const raw = await import(`${path}app.js`);
+        const AppClass = Object.values(raw).find((v) => typeof v === 'function');
+        mod = AppClass ? { AppClass, options: raw.APP_OPTIONS || {} } : null;
+      }
+      if (mod) moduleCache.set(path, mod);
+      return mod;
+    }
+
+    const tileEntries = new Map(); // tileEl -> { path, stage, inst, visible, loading }
+    let menuPaused = false;
+
+    async function mountTileDemo(entry) {
+      if (menuPaused || entry.inst || entry.loading) return;
+      entry.loading = true;
+      try {
+        const mod = await loadAppModule(entry.path);
+        entry.loading = false;
+        if (menuPaused || !entry.visible || entry.inst || !mod) return;
+        entry.inst = runApp(mod.AppClass, {
+          ...mod.options,
+          demo: true,
+          mountEl: entry.stage,
+          externalRaf: true,
+          maxBuffer: DEMO_MAX_BUFFER,
+          minDt: DEMO_MIN_DT,
+          backUrl: null,
+        });
+        // Draw initial frame immediately so tile is never blank
+        entry.inst.tick();
+        registerTick(entry.inst);
+      } catch (_) {
+        entry.loading = false;
+      }
+    }
+
+    function unmountTileDemo(entry) {
+      if (!entry.inst) return;
+      unregisterTick(entry.inst);
+      entry.inst.destroy();
+      entry.inst = null;
+    }
+
+    window.__MENU_LOOP__ = {
+      registerTick,
+      unregisterTick,
+      pauseDemos() {
+        menuPaused = true;
+        for (const entry of tileEntries.values()) {
+          unmountTileDemo(entry);
+        }
+      },
+      resumeDemos() {
+        menuPaused = false;
+        for (const entry of tileEntries.values()) {
+          if (entry.visible) mountTileDemo(entry);
+        }
+      },
+    };
+
+    try {
+      const games = Array.isArray(window.__EMBEDDED_GAMES__)
+        ? window.__EMBEDDED_GAMES__
+        : await (await fetch('./games.json')).json();
+      const launchEmbedded = typeof window.__LAUNCH_EMBEDDED_APP__ === 'function'
+        ? window.__LAUNCH_EMBEDDED_APP__
+        : null;
+
+      const sorted = [...games].sort((a, b) => {
+        const ai = STATUS_ORDER.indexOf(a.status);
+        const bi = STATUS_ORDER.indexOf(b.status);
+        if (ai !== bi) return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+        return (a.order ?? 999) - (b.order ?? 999);
+      });
+
+      const groups = new Map();
+      for (const g of sorted) {
+        const key = g.status || 'wip';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(g);
+      }
+
+      const observer = typeof IntersectionObserver === 'function'
+        ? new IntersectionObserver((items) => {
+            for (const item of items) {
+              const entry = tileEntries.get(item.target);
+              if (!entry) continue;
+              entry.visible = item.isIntersecting;
+              if (item.isIntersecting) {
+                mountTileDemo(entry);
+              } else {
+                unmountTileDemo(entry);
+              }
+            }
+          }, { rootMargin: '220px 0px' })
+        : null;
+
+      let fallbackCount = 0;
+      for (const [status, list] of groups.entries()) {
+        const section = document.createElement('section');
+        section.className = 'group';
+
+        const heading = document.createElement('div');
+        heading.className = 'group-label';
+        heading.textContent = STATUS_LABELS[status] || status;
+        section.appendChild(heading);
+
+        const grid = document.createElement('div');
+        grid.className = 'game-grid';
+
+        for (const g of list) {
+          const tile = document.createElement('div');
+          tile.className = 'game-tile';
+
+          const stage = document.createElement('div');
+          stage.className = 'tile-stage';
+          stage.setAttribute('aria-hidden', 'true');
+
+          let overlay;
+          if (launchEmbedded) {
+            overlay = document.createElement('button');
+            overlay.type = 'button';
+            overlay.addEventListener('click', () => launchEmbedded(g.path));
+          } else {
+            overlay = document.createElement('a');
+            overlay.href = g.path;
+          }
+          overlay.className = 'tile-overlay';
+          overlay.textContent = g.title;
+
+          tile.append(stage, overlay);
+          grid.appendChild(tile);
+
+          const entry = { path: g.path, stage, inst: null, visible: false, loading: false };
+          tileEntries.set(tile, entry);
+          if (observer) {
+            observer.observe(tile);
+          } else if (fallbackCount < 12) {
+            fallbackCount += 1;
+            entry.visible = true;
+            mountTileDemo(entry);
+          }
+        }
+
+        section.appendChild(grid);
+        menu.appendChild(section);
+      }
+    } catch (err) {
+      menu.textContent = 'Could not load games.json (serve via HTTP or GitHub Pages).';
+    }
+  </script>
+</body>
+</html>

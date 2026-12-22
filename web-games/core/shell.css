@@ -1,0 +1,271 @@
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  /* Avoid overflow: hidden on html, body: blanks the page in Antigravity Android WebView */
+  overscroll-behavior: none;
+  background: var(--background, transparent);
+  color: var(--foreground, #1f2937);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  html, body {
+    color: var(--foreground, #e5e7eb);
+  }
+}
+
+.fw-wrap {
+  width: 100%;
+  min-height: 100%;
+  padding: 12px 8px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.fw-layout {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.fw-panel {
+  width: 170px;
+  min-width: 0;
+  min-height: 68px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--card, rgba(128, 128, 128, 0.12));
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.35));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+
+.fw-panel.header {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 10px 12px;
+}
+
+.fw-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.fw-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--foreground, inherit);
+}
+
+.fw-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex: 0 0 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.35));
+  background: transparent;
+  color: var(--muted-foreground, #6b7280);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fw-close:hover {
+  color: var(--foreground, inherit);
+  border-color: var(--foreground, rgba(128, 128, 128, 0.7));
+}
+
+.fw-close:active {
+  transform: scale(0.94);
+}
+
+.fw-hud {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fw-panel.header .fw-hud {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 12px;
+}
+
+/* Shared HUD stat/list primitives */
+.fw-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.fw-panel.header .fw-meta {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.fw-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fw-panel.header .fw-stat {
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+
+.fw-label {
+  font-size: 12px;
+  color: var(--muted-foreground, #6b7280);
+  white-space: nowrap;
+}
+
+.fw-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground, inherit);
+  white-space: nowrap;
+}
+
+.fw-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  flex: 0 0 10px;
+}
+
+.fw-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.fw-panel.header .fw-list {
+  flex-direction: row;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 4px 10px;
+}
+
+.fw-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground, inherit);
+  white-space: nowrap;
+}
+
+.fw-empty {
+  font-size: 12px;
+  color: var(--muted-foreground, #6b7280);
+}
+
+@media (prefers-color-scheme: dark) {
+  .fw-close, .fw-label, .fw-empty {
+    color: var(--muted-foreground, #9ca3af);
+  }
+}
+
+.fw-spacer {
+  display: none;
+  flex: 0 0 auto;
+}
+
+.fw-pad {
+  position: relative;
+  width: 300px;
+  height: 300px;
+  flex: 0 0 auto;
+  border-radius: 16px;
+  background: var(--card, rgba(128, 128, 128, 0.12));
+  border: 2px solid rgba(34, 197, 94, 0.65);
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  overscroll-behavior: none;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fw-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+
+.fw-wrap.fw-demo {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+}
+
+.fw-pad.fw-pad-demo {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  pointer-events: none;
+}

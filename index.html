@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>balloon</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: #f8fafc;
+      color: #0f172a;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 16px;
+      line-height: 1.45;
+    }
+    @media (prefers-color-scheme: dark) {
+      html, body {
+        background: #0f172a;
+        color: #e5e7eb;
+      }
+      .card {
+        background: #1e293b;
+        border-color: #334155;
+      }
+      .desc, .sub a {
+        color: #94a3b8;
+      }
+    }
+    main {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 32px 20px 56px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .desc {
+      margin: 0 0 28px;
+      color: #64748b;
+    }
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card {
+      padding: 18px 20px;
+      border-radius: 16px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      transition: border-color 0.15s ease;
+    }
+    .card:hover {
+      border-color: #22c55e;
+    }
+    .card-title {
+      display: block;
+      font-size: 19px;
+      font-weight: 700;
+      color: inherit;
+      text-decoration: none;
+      margin-bottom: 4px;
+    }
+    .card-desc {
+      margin: 0 0 10px;
+      font-size: 14px;
+      color: #64748b;
+    }
+    .sub {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      font-size: 13px;
+    }
+    .sub a {
+      color: #475569;
+      text-decoration: none;
+    }
+    .sub a:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>balloon</h1>
+    <p class="desc">AI crafted web projects, starting in 2027.</p>
+    <div class="list">
+      <div class="card">
+        <a class="card-title" href="./web-games/">Web Games</a>
+        <p class="card-desc">Zero-dependency square-canvas mini-apps and shared micro-framework.</p>
+        <div class="sub">
+          <a href="./web-games/othello/">Othello</a>
+          <a href="./web-games/life/">Life</a>
+          <a href="./web-games/tic-tac-toe/">Tic Tac Toe</a>
+          <a href="./web-games/finger-tester/">Finger Tester</a>
+          <a href="./web-games/paint/">Paint</a>
+        </div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
