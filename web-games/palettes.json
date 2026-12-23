@@ -2,10 +2,10 @@
   "menu": {
     "--primary": "#1CBACE",
     "--secondary": "#FF8E14",
-    "--header": "#AC9F8B",
+    "--header": "#CAC9BA",
     "--border": "#3F3622",
-    "--bg": "#826E59",
-    "--surface": "#A3A484",
+    "--bg": "#B27738",
+    "--surface": "#DEE25A",
     "--bright": "#E8F3F2",
     "--dark": "#201913"
   },

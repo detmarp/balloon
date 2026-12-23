@@ -83,8 +83,16 @@ function getPaletteOverrideStore() {
   if (!g.__PALETTE_OVERRIDES__ || typeof g.__PALETTE_OVERRIDES__ !== 'object') {
     let loaded = {};
     try {
+      // Clear legacy permanent overrides left in localStorage so palettes.json wins on fresh loads
       if (typeof localStorage !== 'undefined' && localStorage) {
-        const raw = localStorage.getItem(PALETTE_OVERRIDE_KEY);
+        localStorage.removeItem(PALETTE_OVERRIDE_KEY);
+      }
+    } catch (_) {
+      // Ignore storage failures
+    }
+    try {
+      if (typeof sessionStorage !== 'undefined' && sessionStorage) {
+        const raw = sessionStorage.getItem(PALETTE_OVERRIDE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -158,8 +166,8 @@ export function setPaletteOverride(key, rawTokens, persist = true) {
   overrides[key] = clean;
   if (persist) {
     try {
-      if (typeof localStorage !== 'undefined' && localStorage) {
-        localStorage.setItem(PALETTE_OVERRIDE_KEY, JSON.stringify(overrides));
+      if (typeof sessionStorage !== 'undefined' && sessionStorage) {
+        sessionStorage.setItem(PALETTE_OVERRIDE_KEY, JSON.stringify(overrides));
       }
     } catch (_) {
       // Ignore storage failures (e.g. restricted WebView)
