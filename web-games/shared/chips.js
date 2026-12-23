@@ -191,7 +191,7 @@ export function drawPileBubble(ctx, pile, opts = {}) {
 
   const chipR = opts.chipR ?? CHIP_R;
   const scale = pile.scale ?? opts.scale ?? 1;
-  const compact = scale < 0.85;
+  const compact = opts.fullSizeBubble ? false : scale < 0.85;
   const totalStr = formatChipValue(sumChips(pile.chips));
   const fs = compact ? 16 : 21;
   const pillW = Math.max(compact ? 54 : 76, totalStr.length * (compact ? 11 : 14) + (compact ? 16 : 24));
@@ -248,10 +248,15 @@ export class ChipTable {
     this.dragMinY = opts.dragMinY ?? 0;
     this.dragMaxY = opts.dragMaxY ?? 800;
 
-    // Optional integration hooks for host apps (e.g., Roulette betting spots)
+    // Optional integration hooks for host apps (e.g., Roulette betting spots, Chips buckets)
+    this.fullSizeBubbles = !!opts.fullSizeBubbles;
     this.scaleForPile = opts.scaleForPile ?? (() => 1);
     this.isLocked = opts.isLocked ?? (() => false);
     this.isWin = opts.isWin ?? (() => false);
+    this.canDragPile = opts.canDragPile ?? (() => true);
+    this.boundsForPile = opts.boundsForPile ?? null;
+    this.zoneForPile = opts.zoneForPile ?? null;
+    this.repelDistForPile = opts.repelDistForPile ?? null;
     this.popTarget = opts.popTarget ?? null;
     this.onDragMove = opts.onDragMove ?? null;
     this.onDropPile = opts.onDropPile ?? null;
@@ -382,6 +387,7 @@ export class ChipTable {
     let bestDist = this.snapDist;
     for (const p of this.piles) {
       if (p === excludePile || p.chips.length === 0) continue;
+      if (!this.canDragPile(p)) continue;
       const topY = p.y - Math.max(0, p.chips.length - 1) * this.stackStepY;
       const d = Math.min(Math.hypot(x - p.x, y - p.y), Math.hypot(x - p.x, y - topY));
       if (d < bestDist) {
@@ -396,31 +402,52 @@ export class ChipTable {
     this.piles = this.piles.filter((p) => p.chips.length > 0);
   }
 
+  getBounds(pile) {
+    if (this.boundsForPile) {
+      const b = this.boundsForPile(pile);
+      if (b) return b;
+    }
+    return { minX: this.minX, maxX: this.maxX, minY: this.minY, maxY: this.maxY };
+  }
+
   applyRepel(dt) {
     const draggedPile = this.drag ? this.drag.pile : null;
     const n = this.piles.length;
     for (let i = 0; i < n; i++) {
       const a = this.piles[i];
       if (a === draggedPile || this.isLocked(a) || a.chips.length === 0) continue;
+      const ba = this.getBounds(a);
+      const za = this.zoneForPile ? this.zoneForPile(a) : null;
+      const ra = this.repelDistForPile ? this.repelDistForPile(a) : this.repelDist;
+
+      // Gently clamp piles inside their zone even when alone (e.g., drifting away from bucket edges)
+      a.tx = chipClamp(a.tx, ba.minX, ba.maxX);
+      a.ty = chipClamp(a.ty, ba.minY, ba.maxY);
+
       for (let j = i + 1; j < n; j++) {
         const b = this.piles[j];
         if (b === draggedPile || this.isLocked(b) || b.chips.length === 0) continue;
+        const zb = this.zoneForPile ? this.zoneForPile(b) : null;
+        if (za !== zb) continue;
+        const rb = this.repelDistForPile ? this.repelDistForPile(b) : this.repelDist;
+        const pairRepel = Math.max(ra, rb);
         let dx = b.tx - a.tx;
         let dy = b.ty - a.ty;
         let dist = Math.hypot(dx, dy);
-        if (dist >= this.repelDist) continue;
+        if (dist >= pairRepel) continue;
         if (dist < 0.001) {
           dx = 1;
           dy = 0;
           dist = 1;
         }
-        const push = (this.repelDist - dist) * Math.min(1, this.repelStrength * dt) * 0.5;
+        const push = (pairRepel - dist) * Math.min(1, this.repelStrength * dt) * 0.5;
         const nx = dx / dist;
         const ny = dy / dist;
-        a.tx = chipClamp(a.tx - nx * push, this.minX, this.maxX);
-        a.ty = chipClamp(a.ty - ny * push, this.minY, this.maxY);
-        b.tx = chipClamp(b.tx + nx * push, this.minX, this.maxX);
-        b.ty = chipClamp(b.ty + ny * push, this.minY, this.maxY);
+        const bb = this.getBounds(b);
+        a.tx = chipClamp(a.tx - nx * push, ba.minX, ba.maxX);
+        a.ty = chipClamp(a.ty - ny * push, ba.minY, ba.maxY);
+        b.tx = chipClamp(b.tx + nx * push, bb.minX, bb.maxX);
+        b.ty = chipClamp(b.ty + ny * push, bb.minY, bb.maxY);
       }
     }
   }
@@ -507,7 +534,7 @@ export class ChipTable {
       for (const t of starts) {
         if (this.drag) continue;
         const hit = this.hitTestPile(t.x, t.y);
-        if (!hit || hit.chips.length === 0) continue;
+        if (!hit || hit.chips.length === 0 || !this.canDragPile(hit)) continue;
 
         this.drag = {
           pointerId: t.id,
@@ -577,8 +604,9 @@ export class ChipTable {
               sortChipsLargestFirst(target.chips);
               dragged.chips = [];
             } else {
-              dragged.tx = chipClamp(dragged.x, this.minX, this.maxX);
-              dragged.ty = chipClamp(dragged.y, this.minY, this.maxY);
+              const b = this.getBounds(dragged);
+              dragged.tx = chipClamp(dragged.x, b.minX, b.maxX);
+              dragged.ty = chipClamp(dragged.y, b.minY, b.maxY);
             }
           }
         }
@@ -627,10 +655,18 @@ export class ChipTable {
 
     // Draw total value bubbles in a final pass so they stay readable above nearby chips
     for (const pile of drawOrder) {
-      drawPileBubble(ctx, pile, { chipR: this.chipR, scale: this.scaleForPile(pile) });
+      drawPileBubble(ctx, pile, {
+        chipR: this.chipR,
+        scale: this.scaleForPile(pile),
+        fullSizeBubble: this.fullSizeBubbles,
+      });
     }
     if (draggedPile) {
-      drawPileBubble(ctx, draggedPile, { chipR: this.chipR, scale: this.scaleForPile(draggedPile) });
+      drawPileBubble(ctx, draggedPile, {
+        chipR: this.chipR,
+        scale: this.scaleForPile(draggedPile),
+        fullSizeBubble: this.fullSizeBubbles,
+      });
     }
   }
 }
