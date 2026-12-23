@@ -102,11 +102,13 @@ precision mediump float;
 #endif
 uniform sampler2D u_state;
 uniform float u_size;
+uniform vec3 u_dead;
+uniform vec3 u_alive;
 
 void main() {
   vec2 uv = gl_FragCoord.xy / u_size;
   float alive = texture2D(u_state, uv).r > 0.5 ? 1.0 : 0.0;
-  vec3 color = mix(${DEAD_GLSL}, ${ALIVE_GLSL}, alive);
+  vec3 color = mix(u_dead, u_alive, alive);
   gl_FragColor = vec4(color, 1.0);
 }
 `;
@@ -257,6 +259,8 @@ function createWebGLEngine(size) {
   const renderLocPos = gl.getAttribLocation(renderProg, 'a_pos');
   const renderLocState = gl.getUniformLocation(renderProg, 'u_state');
   const renderLocSize = gl.getUniformLocation(renderProg, 'u_size');
+  const renderLocDead = gl.getUniformLocation(renderProg, 'u_dead');
+  const renderLocAlive = gl.getUniformLocation(renderProg, 'u_alive');
 
   function bindQuad(loc) {
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
@@ -303,7 +307,9 @@ function createWebGLEngine(size) {
     current = next;
   }
 
-  function render() {
+  function render(palette) {
+    const alive = palette && typeof palette.rgb === 'function' ? palette.rgb('bright') : ALIVE_RGB;
+    const dead = palette && typeof palette.rgb === 'function' ? palette.rgb('bg') : DEAD_RGB;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, size, size);
     gl.useProgram(renderProg);
@@ -312,6 +318,8 @@ function createWebGLEngine(size) {
     gl.bindTexture(gl.TEXTURE_2D, textures[current]);
     gl.uniform1i(renderLocState, 0);
     gl.uniform1f(renderLocSize, size);
+    gl.uniform3f(renderLocDead, dead[0] / 255, dead[1] / 255, dead[2] / 255);
+    gl.uniform3f(renderLocAlive, alive[0] / 255, alive[1] / 255, alive[2] / 255);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
@@ -346,8 +354,10 @@ function createCpuEngine(size, reason = '') {
     ? ctx.createImageData(size, size)
     : { data: new Uint8Array(size * size * 4) };
   const pixels32 = new Uint32Array(imageData.data.buffer);
-  const alive32 = packRGBA32(ALIVE_RGB);
-  const dead32 = packRGBA32(DEAD_RGB);
+  let alive32 = packRGBA32(ALIVE_RGB);
+  let dead32 = packRGBA32(DEAD_RGB);
+  let lastAliveHex = '';
+  let lastDeadHex = '';
 
   // Padded (size + 2)^2 grid eliminates modulo and branches inside the hot loop
   const stride = size + 2;
@@ -437,7 +447,17 @@ function createCpuEngine(size, reason = '') {
     next = tmp;
   }
 
-  function render() {
+  function render(palette) {
+    if (palette && typeof palette.rgb === 'function') {
+      if (palette.bright !== lastAliveHex) {
+        lastAliveHex = palette.bright;
+        alive32 = packRGBA32(palette.rgb('bright'));
+      }
+      if (palette.bg !== lastDeadHex) {
+        lastDeadHex = palette.bg;
+        dead32 = packRGBA32(palette.rgb('bg'));
+      }
+    }
     // Flip Y so CPU fallback matches WebGL origin (y=0 bottom)
     for (let y = 0; y < size; y++) {
       const srcRow = (size - y) * stride + 1;
@@ -609,8 +629,15 @@ export class LifeApp {
       this.lastTouchText = '—';
     }
 
+    const pal = this.fw.palette;
+    const palKey = pal ? `${pal.bright}|${pal.bg}` : '';
+    if (palKey !== this.lastPaletteKey) {
+      this.lastPaletteKey = palKey;
+      dirty = true;
+    }
+
     if (!isCpu || dirty) {
-      this.engine.render();
+      this.engine.render(pal);
     }
     this.updateHud();
     this.blit();
@@ -653,8 +680,15 @@ export class LifeApp {
       }
     }
 
+    const pal = this.fw.palette;
+    const palKey = pal ? `${pal.bright}|${pal.bg}` : '';
+    if (palKey !== this.lastPaletteKey) {
+      this.lastPaletteKey = palKey;
+      dirty = true;
+    }
+
     if (!isCpu || dirty) {
-      this.engine.render();
+      this.engine.render(pal);
     }
     this.blit();
   }
@@ -667,4 +701,5 @@ export class LifeApp {
 export const APP_OPTIONS = {
   title: 'Life',
   backUrl: '../',
+  paletteKey: 'life',
 };

@@ -444,29 +444,30 @@ export class TicTacToeApp {
   }
 
   drawMain(ctx) {
+    const p = this.fw.palette;
     // Clean centered main screen inside the 800x800 canvas
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = p.bg;
     ctx.fillRect(0, 0, this.fw.width, this.fw.height);
 
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = p.dark;
     ctx.font = 'bold 72px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('Tic Tac Toe', 400, 290);
 
     // Subtle decorative marks
-    this.drawX(ctx, 290, 175, 34, 'rgba(37, 99, 235, 0.35)', 10, 1);
-    this.drawO(ctx, 510, 175, 34, 'rgba(239, 68, 68, 0.35)', 10, 1);
+    this.drawX(ctx, 290, 175, 34, p.rgba('primary', 0.35), 10, 1);
+    this.drawO(ctx, 510, 175, 34, p.rgba('secondary', 0.35), 10, 1);
 
     // Play button
     roundRect(ctx, PLAY_BTN.x, PLAY_BTN.y, PLAY_BTN.w, PLAY_BTN.h, 24);
-    ctx.fillStyle = '#22c55e';
+    ctx.fillStyle = p.primary;
     ctx.fill();
     ctx.lineWidth = 4;
-    ctx.strokeStyle = '#16a34a';
+    ctx.strokeStyle = p.border;
     ctx.stroke();
 
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = p.bright;
     ctx.font = 'bold 42px system-ui, -apple-system, sans-serif';
     ctx.fillText('Play', PLAY_BTN.x + PLAY_BTN.w / 2, PLAY_BTN.y + PLAY_BTN.h / 2 + 2);
   }
@@ -510,14 +511,15 @@ export class TicTacToeApp {
   }
 
   drawGame(ctx) {
+    const p = this.fw.palette;
     // Full logical background
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = p.bg;
     ctx.fillRect(0, 0, this.fw.width, this.fw.height);
 
     // Header strip
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = p.header;
     ctx.fillRect(0, 0, this.fw.width, HEADER_H);
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = p.border;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(0, HEADER_H);
@@ -526,13 +528,13 @@ export class TicTacToeApp {
 
     // "<" back button inside header strip
     roundRect(ctx, BACK_BTN.x, BACK_BTN.y, BACK_BTN.w, BACK_BTN.h, 14);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = p.surface;
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = '#94a3b8';
+    ctx.strokeStyle = p.border;
     ctx.stroke();
 
-    ctx.strokeStyle = '#0f172a';
+    ctx.strokeStyle = p.dark;
     ctx.lineWidth = 5;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -545,7 +547,7 @@ export class TicTacToeApp {
     ctx.stroke();
 
     // Status text centered in header strip
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = p.dark;
     ctx.font = '600 32px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -553,14 +555,14 @@ export class TicTacToeApp {
 
     // Board card
     roundRect(ctx, BOARD_X, BOARD_Y, BOARD_SIZE, BOARD_SIZE, 24);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = p.surface;
     ctx.fill();
     ctx.lineWidth = 4;
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = p.border;
     ctx.stroke();
 
     // Grid lines
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = p.border;
     ctx.lineWidth = 8;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -582,9 +584,9 @@ export class TicTacToeApp {
       const cx = BOARD_X + col * CELL + CELL / 2;
       const cy = BOARD_Y + row * CELL + CELL / 2;
       if (mark === 'X') {
-        this.drawX(ctx, cx, cy, 48, '#2563eb', 18, progress);
+        this.drawX(ctx, cx, cy, 48, p.primary, 18, progress);
       } else {
-        this.drawO(ctx, cx, cy, 48, '#ef4444', 18, progress);
+        this.drawO(ctx, cx, cy, 48, p.secondary, 18, progress);
       }
     }
 
@@ -596,14 +598,14 @@ export class TicTacToeApp {
       const y1 = BOARD_Y + Math.floor(first / 3) * CELL + CELL / 2;
       const x2 = BOARD_X + (last % 3) * CELL + CELL / 2;
       const y2 = BOARD_Y + Math.floor(last / 3) * CELL + CELL / 2;
-      const p = easeOutCubic(Math.min(1, this.winProgress));
+      const prog = easeOutCubic(Math.min(1, this.winProgress));
       ctx.save();
-      ctx.strokeStyle = 'rgba(34, 197, 94, 0.7)';
+      ctx.strokeStyle = p.rgba('primary', 0.45);
       ctx.lineWidth = 20;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(x1, y1);
-      ctx.lineTo(x1 + (x2 - x1) * p, y1 + (y2 - y1) * p);
+      ctx.lineTo(x1 + (x2 - x1) * prog, y1 + (y2 - y1) * prog);
       ctx.stroke();
       ctx.restore();
     }
@@ -612,20 +614,20 @@ export class TicTacToeApp {
     const label = this.getActionLabel();
     roundRect(ctx, ACTION_BTN.x, ACTION_BTN.y, ACTION_BTN.w, ACTION_BTN.h, 20);
     if (label === 'New Game') {
-      ctx.fillStyle = '#22c55e';
-      ctx.strokeStyle = '#16a34a';
+      ctx.fillStyle = p.primary;
+      ctx.strokeStyle = p.border;
     } else if (label === 'Resign') {
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#ef4444';
+      ctx.fillStyle = p.surface;
+      ctx.strokeStyle = p.secondary;
     } else {
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#2563eb';
+      ctx.fillStyle = p.surface;
+      ctx.strokeStyle = p.primary;
     }
     ctx.fill();
     ctx.lineWidth = 4;
     ctx.stroke();
 
-    ctx.fillStyle = label === 'New Game' ? '#ffffff' : (label === 'Resign' ? '#dc2626' : '#1d4ed8');
+    ctx.fillStyle = label === 'New Game' ? p.bright : (label === 'Resign' ? p.secondary : p.primary);
     ctx.font = '600 32px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -637,4 +639,5 @@ export const APP_OPTIONS = {
   title: 'Tic Tac Toe',
   backUrl: '../',
   initialScreen: 'game',
+  paletteKey: 'tictactoe',
 };

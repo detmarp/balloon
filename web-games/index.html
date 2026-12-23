@@ -13,7 +13,9 @@
   </main>
 
   <script type="module">
-    import { runApp } from './core/app.js';
+    import { runApp, applyMenuPalette, loadPalettesJson } from './core/app.js';
+
+    applyMenuPalette();
 
     const STATUS_ORDER = ['mvp', 'wip', 'archived'];
     const STATUS_LABELS = { mvp: 'MVP', wip: 'Work in Progress', archived: 'Archived' };
@@ -117,6 +119,7 @@
       },
       resumeDemos() {
         menuPaused = false;
+        applyMenuPalette();
         for (const entry of tileEntries.values()) {
           if (entry.visible) mountTileDemo(entry);
         }
@@ -124,6 +127,8 @@
     };
 
     try {
+      await loadPalettesJson('./palettes.json');
+      applyMenuPalette();
       const games = Array.isArray(window.__EMBEDDED_GAMES__)
         ? window.__EMBEDDED_GAMES__
         : await (await fetch('./games.json')).json();
@@ -165,10 +170,12 @@
         const section = document.createElement('section');
         section.className = 'group';
 
-        const heading = document.createElement('div');
-        heading.className = 'group-label';
-        heading.textContent = STATUS_LABELS[status] || status;
-        section.appendChild(heading);
+        if (status !== 'wip') {
+          const heading = document.createElement('div');
+          heading.className = 'group-label';
+          heading.textContent = STATUS_LABELS[status] || status;
+          section.appendChild(heading);
+        }
 
         const grid = document.createElement('div');
         grid.className = 'game-grid';

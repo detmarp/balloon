@@ -1,0 +1,72 @@
+{
+  "menu": {
+    "--primary": "#1CBACE",
+    "--secondary": "#FF8E14",
+    "--header": "#AC9F8B",
+    "--border": "#3F3622",
+    "--bg": "#826E59",
+    "--surface": "#A3A484",
+    "--bright": "#E8F3F2",
+    "--dark": "#201913"
+  },
+  "othello": {
+    "--primary": "#16A34A",
+    "--secondary": "#2563EB",
+    "--header": "#E2E8F0",
+    "--border": "#14532D",
+    "--bg": "#F8FAFC",
+    "--surface": "#15803D",
+    "--bright": "#F8FAFC",
+    "--dark": "#111827"
+  },
+  "life": {
+    "--primary": "#FFF44F",
+    "--secondary": "#F59E0B",
+    "--header": "#1C1917",
+    "--border": "#44403C",
+    "--bg": "#0D0703",
+    "--surface": "#1C1917",
+    "--bright": "#FFF44F",
+    "--dark": "#0D0703"
+  },
+  "tictactoe": {
+    "--primary": "#2563EB",
+    "--secondary": "#EF4444",
+    "--header": "#E2E8F0",
+    "--border": "#CBD5E1",
+    "--bg": "#F8FAFC",
+    "--surface": "#FFFFFF",
+    "--bright": "#FFFFFF",
+    "--dark": "#0F172A"
+  },
+  "colors": {
+    "--primary": "#E2AD50",
+    "--secondary": "#5ECDDE",
+    "--header": "#263859",
+    "--border": "#3D52BD",
+    "--bg": "#1E2D48",
+    "--surface": "#253452",
+    "--bright": "#F1F5F9",
+    "--dark": "#111827"
+  },
+  "fingers": {
+    "--primary": "#2563EB",
+    "--secondary": "#EF4444",
+    "--header": "#E2E8F0",
+    "--border": "#94A3B8",
+    "--bg": "#FFFFFF",
+    "--surface": "#F8FAFC",
+    "--bright": "#FFFFFF",
+    "--dark": "#0F172A"
+  },
+  "paint": {
+    "--primary": "#22C55E",
+    "--secondary": "#EF4444",
+    "--header": "#E5E7EB",
+    "--border": "#CBD5E1",
+    "--bg": "#FFFFFF",
+    "--surface": "#F1F5F9",
+    "--bright": "#FFFFFF",
+    "--dark": "#0F172A"
+  }
+}

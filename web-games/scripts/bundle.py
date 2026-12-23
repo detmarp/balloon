@@ -58,10 +58,16 @@ def build(game_dir: str, inline: bool = False, out_path: str | None = None) -> s
     cls_name = find_app_class(raw_game_js, game_dir)
     game_js = strip_esm(raw_game_js)
     extra_opts = 'inlineCap: true, backUrl: null' if inline else 'backUrl: null'
+    palettes_path = ROOT / 'palettes.json'
+    palettes_js = (
+        f'window.__EMBEDDED_PALETTES__ = {safe_json_for_script(json.loads(palettes_path.read_text()))};\n'
+        if palettes_path.exists()
+        else ''
+    )
     boot_js = f'runApp({cls_name}, {{ ...APP_OPTIONS, {extra_opts} }});'
 
     css_block = f'{shell_css}\n\n{game_css}' if game_css else shell_css
-    scripts = '\n\n'.join(core_blocks + [f'// --- {game_dir}/app.js ---\n{game_js}\n\n{boot_js}'])
+    scripts = '\n\n'.join([palettes_js.strip()] + core_blocks + [f'// --- {game_dir}/app.js ---\n{game_js}\n\n{boot_js}']) if palettes_js else '\n\n'.join(core_blocks + [f'// --- {game_dir}/app.js ---\n{game_js}\n\n{boot_js}'])
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -89,6 +95,8 @@ def build_menu(inline: bool = False, out_path: str | None = None) -> str:
     index_html = (ROOT / 'index.html').read_text()
     menu_css = (ROOT / 'menu.css').read_text()
     games = json.loads((ROOT / 'games.json').read_text())
+    palettes_path = ROOT / 'palettes.json'
+    palettes = json.loads(palettes_path.read_text()) if palettes_path.exists() else {}
     shell_css = load_shell_css(inline)
 
     core_blocks = []
@@ -131,6 +139,7 @@ def build_menu(inline: bool = False, out_path: str | None = None) -> str:
     inline_flag_js = 'true' if inline else 'false'
     bootstrap = (
         f'window.__EMBEDDED_GAMES__ = {safe_json_for_script(games)};\n'
+        f'window.__EMBEDDED_PALETTES__ = {safe_json_for_script(palettes)};\n'
         f'const __MENU_CSS__ = {safe_json_for_script(css_block)};\n'
         f'const __SHELL_CSS__ = {safe_json_for_script(shell_css)};\n'
         f'const __INLINE_MODE__ = {inline_flag_js};\n\n'

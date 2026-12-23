@@ -1,12 +1,12 @@
 import { roundRect, hitTest } from '../core/ui.js';
 
 const SLOTS = [
-  { id: 'bg1', label: 'BG 1', css: '--bg-1' },
-  { id: 'bg2', label: 'BG 2', css: '--bg-2' },
+  { id: 'primary1', label: 'Primary', css: '--primary' },
+  { id: 'primary2', label: 'Secondary', css: '--secondary' },
   { id: 'header', label: 'Header', css: '--header' },
   { id: 'border', label: 'Border', css: '--border' },
-  { id: 'primary1', label: 'Pri 1', css: '--primary-1' },
-  { id: 'primary2', label: 'Pri 2', css: '--primary-2' },
+  { id: 'bg1', label: 'Background', css: '--bg' },
+  { id: 'bg2', label: 'Surface', css: '--surface' },
   { id: 'bright', label: 'Bright', css: '--bright' },
   { id: 'dark', label: 'Dark', css: '--dark' },
 ];
@@ -23,21 +23,21 @@ const DEMO_PRESETS = [
 ];
 
 // Layout inside logical 800x800 canvas:
-// Top half: upper-left merged 8-color list+hex+copy, upper-right live showcase
-// Bottom half: left 80% giant HSL picker, right 20% vertical action button column
-const PAD = 16;
-const GAP = 16;
-const HALF_W = (800 - PAD * 2 - GAP) / 2;   // 376
-const HALF_H = (800 - PAD * 2 - GAP) / 2;   // 376
-const BOT_Y = PAD + HALF_H + GAP;           // 408
-const BOT_USABLE = 800 - PAD * 2 - GAP;     // 752
-const PICKER_W = Math.round(BOT_USABLE * 0.80); // 602
-const ACTIONS_W = BOT_USABLE - PICKER_W;        // 150
+// Top half: upper-left 2x4 color capsules, upper-right live showcase
+// Bottom half: left 20% vertical action buttons, right 80% giant HSL picker
+const PAD = 8;
+const GAP = 8;
+const HALF_W = (800 - PAD * 2 - GAP) / 2;       // 388
+const HALF_H = (800 - PAD * 2 - GAP) / 2;       // 388
+const BOT_Y = PAD + HALF_H + GAP;               // 404
+const BOT_USABLE = 800 - PAD * 2 - GAP;         // 776
+const ACTIONS_W = Math.round(BOT_USABLE * 0.20); // 155
+const PICKER_W = BOT_USABLE - ACTIONS_W;         // 621
 
 const Q_LIST = { x: PAD, y: PAD, w: HALF_W, h: HALF_H };
 const Q_PREVIEW = { x: PAD + HALF_W + GAP, y: PAD, w: HALF_W, h: HALF_H };
-const Q_PICKER = { x: PAD, y: BOT_Y, w: PICKER_W, h: HALF_H };
-const Q_ACTIONS = { x: PAD + PICKER_W + GAP, y: BOT_Y, w: ACTIONS_W, h: HALF_H };
+const Q_ACTIONS = { x: PAD, y: BOT_Y, w: ACTIONS_W, h: HALF_H };
+const Q_PICKER = { x: PAD + ACTIONS_W + GAP, y: BOT_Y, w: PICKER_W, h: HALF_H };
 
 const SAFE_LIGHT = '#f1f5f9';
 const SAFE_DARK = '#111827';
@@ -88,6 +88,33 @@ function hslToRgb(h, s, l) {
     Math.round(hue2rgb(hn) * 255),
     Math.round(hue2rgb(hn - 1 / 3) * 255),
   ];
+}
+
+function rgbToHsl(r, g, b, fallbackHue = 0) {
+  const rn = clamp(r, 0, 255) / 255;
+  const gn = clamp(g, 0, 255) / 255;
+  const bn = clamp(b, 0, 255) / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const d = max - min;
+  const l = (max + min) / 2;
+  let h = fallbackHue;
+  let s = 0;
+  if (d > 0) {
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === rn) {
+      h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+    } else if (max === gn) {
+      h = ((bn - rn) / d + 2) * 60;
+    } else {
+      h = ((rn - gn) / d + 4) * 60;
+    }
+  }
+  return {
+    h: wrapHue(h),
+    s: clamp(s * 100, 0, 100),
+    l: clamp(l * 100, 0, 100),
+  };
 }
 
 function rgbToHex(rgb) {
@@ -340,7 +367,7 @@ function makeDefaultState(seed = DEFAULT_SEED) {
       l: cleanSeed.bgLight,
     };
   }
-  return { activeId: 'bg1', seed: cleanSeed, slots };
+  return { activeId: 'primary1', seed: cleanSeed, slots };
 }
 
 function snapshotState(state) {
@@ -462,11 +489,14 @@ export class ColorsApp {
     this.fw = fw;
     this.state = makeDefaultState();
     this.resolved = {};
-    this.dragSlider = null; // { pointerId, channel: 'h'|'s'|'l', startSnap }
+    this.dragSlider = null; // { pointerId, channel: 'h'|'s'|'l'|'r'|'g'|'b', startSnap }
+    this.pickerMode = 'hsl'; // 'hsl' | 'rgb'
     this.undoStack = [];
     this.redoStack = [];
     this.copyTimer = 0;
     this.copyStatus = 'idle'; // 'idle' | 'copied' | 'blocked'
+    this.hexCopyTimer = 0;
+    this.hexCopyStatus = 'idle'; // 'idle' | 'copied' | 'blocked'
     this.saveTimer = 0;
     this.saveDirty = false;
     this.saveStatus = fw.demo ? '—' : 'Ready';
@@ -484,7 +514,11 @@ export class ColorsApp {
     this.slotRects = this.buildSlotRects();
     this.sliderRects = this.buildSliderRects();
     this.btnRects = this.buildButtonRects();
+    this.modeBtnRect = { x: Q_PICKER.x + 296, y: Q_PICKER.y + 21, w: 128, h: 44 };
+    this.hexCopyRect = { x: Q_PICKER.x, y: Q_PICKER.y, w: this.modeBtnRect.x - Q_PICKER.x - 4, h: 86 };
 
+    this.targetKey = 'custom';
+    this.customSnap = null;
     if (!fw.demo && fw.storage) {
       const loaded = fw.storage.load(null);
       if (loaded) {
@@ -498,8 +532,19 @@ export class ColorsApp {
     }
     this.recompute();
 
+    const paletteKeys = fw.palettes && typeof fw.palettes.keys === 'function'
+      ? fw.palettes.keys()
+      : ['menu', 'othello', 'life', 'tictactoe', 'colors', 'fingers', 'paint'];
+    const targetOptionsHtml = ['custom', ...paletteKeys]
+      .map((k) => `<option value="${k}">${k}</option>`)
+      .join('');
+
     fw.hud.innerHTML = `
       <div class="fw-meta">
+        <div class="fw-stat">
+          <span class="fw-label">Target</span>
+          <select data-target aria-label="Palette target" style="font:inherit;font-size:12px;font-weight:600;padding:2px 6px;border-radius:6px;border:1px solid rgba(128,128,128,0.45);background:transparent;color:inherit;">${targetOptionsHtml}</select>
+        </div>
         <div class="fw-stat">
           <span class="fw-label">Active</span>
           <span class="fw-value"><span class="fw-swatch" data-swatch></span><span data-active>—</span></span>
@@ -519,12 +564,19 @@ export class ColorsApp {
         <button type="button" class="fw-close" data-copy style="width:auto;padding:0 10px;font-size:12px;font-weight:600;">Copy CSS</button>
       </div>
     `;
+    this.targetEl = fw.hud.querySelector('[data-target]');
     this.swatchEl = fw.hud.querySelector('[data-swatch]');
     this.activeEl = fw.hud.querySelector('[data-active]');
     this.hexEl = fw.hud.querySelector('[data-hex]');
     this.manualEl = fw.hud.querySelector('[data-manual]');
     this.saveEl = fw.hud.querySelector('[data-save]');
     this.copyBtn = fw.hud.querySelector('[data-copy]');
+    if (this.targetEl && typeof this.targetEl.addEventListener === 'function') {
+      this.targetEl.addEventListener('change', (e) => {
+        const next = e && e.target ? e.target.value : 'custom';
+        this.selectTarget(next);
+      });
+    }
     if (this.copyBtn && typeof this.copyBtn.addEventListener === 'function') {
       this.copyBtn.addEventListener('click', () => this.triggerCopy());
     }
@@ -542,11 +594,11 @@ export class ColorsApp {
 
   buildSlotRects() {
     const rects = {};
-    const innerPad = 10;
+    const innerPad = 8;
     const cols = 2;
     const rows = 4;
-    const gapX = 10;
-    const gapY = 10;
+    const gapX = 8;
+    const gapY = 8;
     const cellW = (Q_LIST.w - innerPad * 2 - gapX * (cols - 1)) / cols;
     const cellH = (Q_LIST.h - innerPad * 2 - gapY * (rows - 1)) / rows;
 
@@ -569,9 +621,9 @@ export class ColorsApp {
     const valW = 54;
     const x = Q_PICKER.x + innerPad + labelW;
     const w = Q_PICKER.w - innerPad * 2 - labelW - valW;
-    const h = 58;
-    const startY = Q_PICKER.y + 102;
-    const stepY = 86;
+    const h = 60;
+    const startY = Q_PICKER.y + 104;
+    const stepY = 90;
     return {
       h: { x, y: startY, w, h, label: 'H', max: 360 },
       s: { x, y: startY + stepY, w, h, label: 'S', max: 100 },
@@ -581,13 +633,12 @@ export class ColorsApp {
 
   buildButtonRects() {
     const innerPad = 10;
-    const gap = 6;
+    const gap = 8;
     const items = [
       { key: 'copy', label: 'Copy CSS' },
       { key: 'auto', label: 'Auto' },
       { key: 'undo', label: 'Undo' },
       { key: 'redo', label: 'Redo' },
-      { key: 'reset', label: 'Reset' },
       { key: 'adjust', label: 'Adjust' },
       { key: 'shuffleAll', label: 'Shuffle All' },
     ];
@@ -616,6 +667,56 @@ export class ColorsApp {
       out[s.id] = { hsl, rgb, hex: rgbToHex(rgb), mode: entry.mode };
     }
     this.resolved = out;
+    if (!this.fw.demo && this.targetKey !== 'custom') {
+      this.syncTargetOverride(false);
+    }
+  }
+
+  getCurrentTokens() {
+    const tokens = {};
+    for (const s of SLOTS) {
+      tokens[s.css] = this.resolved[s.id].hex;
+    }
+    return tokens;
+  }
+
+  syncTargetOverride(persist = false) {
+    if (this.fw.demo || this.targetKey === 'custom') return false;
+    if (!this.fw.palettes || typeof this.fw.palettes.setOverride !== 'function') return false;
+    this.fw.palettes.setOverride(this.targetKey, this.getCurrentTokens(), persist);
+    return true;
+  }
+
+  selectTarget(nextKey) {
+    const key = nextKey || 'custom';
+    if (key === this.targetKey) return;
+    this.commitDragIfActive();
+    const prevSnap = snapshotState(this.state);
+    if (this.targetKey === 'custom') {
+      this.customSnap = prevSnap;
+    }
+    this.targetKey = key;
+    if (key === 'custom') {
+      if (this.customSnap) {
+        this.state.seed = sanitizeSeed(this.customSnap.seed);
+        this.state.slots = snapshotState(this.customSnap).slots;
+      }
+      this.recompute();
+      this.saveStatus = 'Saved';
+    } else if (this.fw.palettes && typeof this.fw.palettes.get === 'function') {
+      const pal = this.fw.palettes.get(key);
+      for (const s of SLOTS) {
+        const hex = pal.tokens[s.css];
+        const [r, g, b] = this.fw.palettes.hexToRgb(hex);
+        const hsl = rgbToHsl(r, g, b, this.resolved[s.id] ? this.resolved[s.id].hsl.h : 0);
+        this.state.slots[s.id] = { mode: 'manual', h: hsl.h, s: hsl.s, l: hsl.l };
+      }
+      this.recompute();
+      this.syncTargetOverride(true);
+      this.saveStatus = `Live: ${key}`;
+    }
+    this.pushUndo(prevSnap);
+    this.updateHud();
   }
 
   pushUndo(prevSnap) {
@@ -655,17 +756,25 @@ export class ColorsApp {
   }
 
   scheduleSave(immediate = false) {
-    if (this.fw.demo || !this.fw.storage) return;
+    if (this.fw.demo) return;
+    if (this.targetKey === 'custom' && !this.fw.storage) return;
     this.saveDirty = true;
     this.saveTimer = immediate ? 0 : 0.25;
     if (immediate) this.flushSave();
   }
 
   flushSave() {
-    if (this.fw.demo || !this.fw.storage || !this.saveDirty) return;
+    if (this.fw.demo || !this.saveDirty) return;
     this.saveDirty = false;
     this.saveTimer = 0;
+    if (this.targetKey !== 'custom') {
+      this.syncTargetOverride(true);
+      this.saveStatus = `Live: ${this.targetKey}`;
+      return;
+    }
+    if (!this.fw.storage) return;
     const snap = snapshotState(this.state);
+    this.customSnap = snap;
     const payload = {
       activeId: this.state.activeId,
       seed: snap.seed,
@@ -675,12 +784,16 @@ export class ColorsApp {
   }
 
   getCssExport() {
-    const lines = [':root {'];
+    const lines = [];
+    if (this.targetKey !== 'custom') {
+      lines.push(`/* ${this.targetKey} */`);
+    }
+    lines.push(':root {');
     for (const s of SLOTS) {
       lines.push(`  ${s.css}: ${this.resolved[s.id].hex};`);
     }
     lines.push('}');
-    return lines.join('\n');
+    return lines.join('\n') + '\n';
   }
 
   getManualCount() {
@@ -696,33 +809,68 @@ export class ColorsApp {
     return m > 0 && m < SLOTS.length;
   }
 
+  getSliderMeta() {
+    if (this.pickerMode === 'rgb') {
+      return [
+        { key: 'r', label: 'R', max: 255, rect: this.sliderRects.h },
+        { key: 'g', label: 'G', max: 255, rect: this.sliderRects.s },
+        { key: 'b', label: 'B', max: 255, rect: this.sliderRects.l },
+      ];
+    }
+    return [
+      { key: 'h', label: 'H', max: 360, rect: this.sliderRects.h },
+      { key: 's', label: 'S', max: 100, rect: this.sliderRects.s },
+      { key: 'l', label: 'L', max: 100, rect: this.sliderRects.l },
+    ];
+  }
+
+  getSliderRectForChannel(channel) {
+    if (channel === 'r' || channel === 'h') return { rect: this.sliderRects.h, max: channel === 'r' ? 255 : 360 };
+    if (channel === 'g' || channel === 's') return { rect: this.sliderRects.s, max: channel === 'g' ? 255 : 100 };
+    return { rect: this.sliderRects.l, max: channel === 'b' ? 255 : 100 };
+  }
+
   setChannelFromX(channel, x) {
-    const rect = this.sliderRects[channel];
+    const { rect, max } = this.getSliderRectForChannel(channel);
     const t = clamp((x - rect.x) / rect.w, 0, 1);
     const id = this.state.activeId;
-    const cur = this.resolved[id].hsl;
-    const next = {
-      mode: 'manual',
-      h: cur.h,
-      s: cur.s,
-      l: cur.l,
-    };
-    next[channel] = Math.round(t * rect.max);
-    this.state.slots[id] = next;
+    const val = Math.round(t * max);
+
+    if (channel === 'r' || channel === 'g' || channel === 'b') {
+      const curRgb = this.resolved[id].rgb;
+      const rgb = { r: curRgb[0], g: curRgb[1], b: curRgb[2] };
+      rgb[channel] = val;
+      const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b, this.resolved[id].hsl.h);
+      this.state.slots[id] = { mode: 'manual', h: hsl.h, s: hsl.s, l: hsl.l };
+    } else {
+      const cur = this.resolved[id].hsl;
+      const next = { mode: 'manual', h: cur.h, s: cur.s, l: cur.l };
+      next[channel] = val;
+      this.state.slots[id] = next;
+    }
     this.recompute();
     this.scheduleSave(false);
   }
 
-  resetActiveToAuto() {
+  toggleActiveMode() {
     const id = this.state.activeId;
-    if (this.state.slots[id].mode === 'auto') return;
     const prev = snapshotState(this.state);
-    this.state.slots[id] = {
-      mode: 'auto',
-      h: this.state.seed.baseHue,
-      s: this.state.seed.bgSat,
-      l: this.state.seed.bgLight,
-    };
+    if (this.state.slots[id].mode === 'auto') {
+      const cur = this.resolved[id].hsl;
+      this.state.slots[id] = {
+        mode: 'manual',
+        h: Math.round(wrapHue(cur.h)),
+        s: Math.round(clamp(cur.s, 0, 100)),
+        l: Math.round(clamp(cur.l, 0, 100)),
+      };
+    } else {
+      this.state.slots[id] = {
+        mode: 'auto',
+        h: this.state.seed.baseHue,
+        s: this.state.seed.bgSat,
+        l: this.state.seed.bgLight,
+      };
+    }
     this.recompute();
     this.pushUndo(prev);
     this.scheduleSave(true);
@@ -757,19 +905,6 @@ export class ColorsApp {
     this.scheduleSave(true);
   }
 
-  resetAll() {
-    const prev = snapshotState(this.state);
-    const activeId = this.state.activeId;
-    const fresh = makeDefaultState(DEFAULT_SEED);
-    this.state.seed = fresh.seed;
-    this.state.slots = fresh.slots;
-    this.state.activeId = activeId;
-    this.recompute();
-    if (this.pushUndo(prev)) {
-      this.scheduleSave(true);
-    }
-  }
-
   handleInput(fingers) {
     if (this.dragSlider) {
       const activeTouch = fingers.touches.find((t) => t.pointerId === this.dragSlider.pointerId);
@@ -783,27 +918,34 @@ export class ColorsApp {
     for (const t of fingers.touches) {
       if (!t.down) continue;
 
-      // Sliders (bottom-left 80%)
+      // HSL / RGB toggle button in picker header
+      if (hitTest(this.modeBtnRect, t.x, t.y)) {
+        this.commitDragIfActive();
+        this.pickerMode = this.pickerMode === 'hsl' ? 'rgb' : 'hsl';
+        continue;
+      }
+
+      // Sliders (bottom-right 80%)
       let hitSlider = false;
-      for (const ch of ['h', 's', 'l']) {
-        const r = this.sliderRects[ch];
+      for (const sm of this.getSliderMeta()) {
+        const r = sm.rect;
         const expanded = { x: r.x - 12, y: r.y - 10, w: r.w + 24, h: r.h + 20 };
         if (hitTest(expanded, t.x, t.y)) {
           this.dragSlider = {
             pointerId: t.pointerId,
-            channel: ch,
+            channel: sm.key,
             startSnap: snapshotState(this.state),
           };
-          this.setChannelFromX(ch, t.x);
+          this.setChannelFromX(sm.key, t.x);
           hitSlider = true;
           break;
         }
       }
       if (hitSlider) continue;
 
-      // Vertical action column (bottom-right 20%)
+      // Vertical action column (bottom-left 20%)
       if (hitTest(this.btnRects.auto, t.x, t.y)) {
-        this.resetActiveToAuto();
+        this.toggleActiveMode();
         continue;
       }
       if (hitTest(this.btnRects.undo, t.x, t.y)) {
@@ -812,10 +954,6 @@ export class ColorsApp {
       }
       if (hitTest(this.btnRects.redo, t.x, t.y)) {
         this.redo();
-        continue;
-      }
-      if (hitTest(this.btnRects.reset, t.x, t.y)) {
-        this.resetAll();
         continue;
       }
       if (hitTest(this.btnRects.adjust, t.x, t.y)) {
@@ -846,6 +984,13 @@ export class ColorsApp {
     });
   }
 
+  triggerHexCopy() {
+    copyTextWithStatus(this.resolved[this.state.activeId].hex, (ok) => {
+      this.hexCopyStatus = ok ? 'copied' : 'blocked';
+      this.hexCopyTimer = 1.6;
+    });
+  }
+
   onPointerUp(x, y, e) {
     if (this.fw.screen !== 'play') return;
     if (this.dragSlider && (!e || e.pointerId === this.dragSlider.pointerId)) {
@@ -854,6 +999,10 @@ export class ColorsApp {
     }
     if (hitTest(this.btnRects.copy, x, y)) {
       this.triggerCopy();
+      return;
+    }
+    if (hitTest(this.hexCopyRect, x, y)) {
+      this.triggerHexCopy();
     }
   }
 
@@ -862,10 +1011,11 @@ export class ColorsApp {
     const meta = SLOTS.find((s) => s.id === id);
     const info = this.resolved[id];
     const manualCount = this.getManualCount();
-    const key = `${id}|${info.hex}|${info.mode}|${manualCount}|${this.saveStatus}|${this.copyStatus}|${this.undoStack.length}|${this.redoStack.length}`;
+    const key = `${this.targetKey}|${id}|${info.hex}|${info.mode}|${manualCount}|${this.saveStatus}|${this.copyStatus}|${this.undoStack.length}|${this.redoStack.length}`;
     if (key === this.lastHudKey) return;
     this.lastHudKey = key;
 
+    if (this.targetEl && this.targetEl.value !== this.targetKey) this.targetEl.value = this.targetKey;
     if (this.swatchEl) this.swatchEl.style.background = info.hex;
     if (this.activeEl) this.activeEl.textContent = `${meta.label} (${info.mode === 'manual' ? 'M' : 'A'})`;
     if (this.hexEl) this.hexEl.textContent = info.hex;
@@ -916,6 +1066,10 @@ export class ColorsApp {
       this.copyTimer = Math.max(0, this.copyTimer - dt);
       if (this.copyTimer === 0) this.copyStatus = 'idle';
     }
+    if (this.hexCopyTimer > 0) {
+      this.hexCopyTimer = Math.max(0, this.hexCopyTimer - dt);
+      if (this.hexCopyTimer === 0) this.hexCopyStatus = 'idle';
+    }
     if (this.saveDirty) {
       this.saveTimer -= dt;
       if (this.saveTimer <= 0) this.flushSave();
@@ -965,7 +1119,7 @@ export class ColorsApp {
     roundRect(ctx, Q_LIST.x, Q_LIST.y, Q_LIST.w, Q_LIST.h, 22);
     ctx.fillStyle = p.bg2.hex;
     ctx.fill();
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 2;
     ctx.strokeStyle = p.border.hex;
     ctx.stroke();
 
@@ -996,11 +1150,11 @@ export class ColorsApp {
         ctx.stroke();
       }
 
-      drawSafeText(ctx, s.label, r.x + 16, r.y + r.h * 0.34, ink, '700 20px system-ui, sans-serif');
-      drawSafeText(ctx, info.hex, r.x + 16, r.y + r.h * 0.70, ink, '600 17px ui-monospace, SFMono-Regular, Menlo, monospace');
+      drawSafeText(ctx, s.label, r.x + 14, r.y + r.h * 0.34, ink, '700 16px system-ui, sans-serif');
+      drawSafeText(ctx, info.hex, r.x + 14, r.y + r.h * 0.70, ink, '600 17px ui-monospace, SFMono-Regular, Menlo, monospace');
 
       // A / M badge inside capsule top-right
-      const bx = r.x + r.w - 42;
+      const bx = r.x + r.w - 38;
       const by = r.y + 13;
       roundRect(ctx, bx, by, 28, 22, 11);
       ctx.fillStyle = isManual
@@ -1016,7 +1170,7 @@ export class ColorsApp {
   }
 
   drawPreviewPanel(ctx, p) {
-    // Upper-right showcase focuses on BG 1 and uses all real palette colors with strictly bright/dark ink
+    // Upper-right showcase uses only real palette colors and strictly Bright/Dark ink
     const Q = Q_PREVIEW;
     ctx.save();
     roundRect(ctx, Q.x, Q.y, Q.w, Q.h, 22);
@@ -1024,12 +1178,12 @@ export class ColorsApp {
     ctx.fill();
     ctx.clip();
 
-    // Header bar
+    // Header bar with larger Primary and Secondary dots
     const hh = 60;
     ctx.fillStyle = p.header.hex;
     ctx.fillRect(Q.x, Q.y, Q.w, hh);
     ctx.strokeStyle = p.border.hex;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(Q.x, Q.y + hh);
     ctx.lineTo(Q.x + Q.w, Q.y + hh);
@@ -1037,119 +1191,201 @@ export class ColorsApp {
 
     drawSafeText(ctx, 'Example', Q.x + 20, Q.y + hh / 2 + 1, paletteInk(p.header.rgb, p), '700 22px system-ui, -apple-system, sans-serif');
 
-    // Accent dots in header
-    ctx.fillStyle = p.primary1.hex;
-    ctx.beginPath(); ctx.arc(Q.x + Q.w - 50, Q.y + hh / 2, 9, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = p.primary2.hex;
-    ctx.beginPath(); ctx.arc(Q.x + Q.w - 26, Q.y + hh / 2, 9, 0, Math.PI * 2); ctx.fill();
-
-    // Mini 3x2 tile grid
-    const gx = Q.x + 22;
-    const gy = Q.y + hh + 24;
-    const gw = Q.w - 44;
-    const tileGap = 14;
-    const tileSize = (gw - tileGap * 2) / 3;
-    const tileTitles = ['Othello', 'Life', 'TTT', 'Colors', 'Touch', 'Paint'];
-
-    for (let i = 0; i < 6; i++) {
-      const col = i % 3;
-      const row = Math.floor(i / 3);
-      const tx = gx + col * (tileSize + tileGap);
-      const ty = gy + row * (tileSize + tileGap);
-
-      roundRect(ctx, tx, ty, tileSize, tileSize, 14);
-      ctx.fillStyle = i % 2 === 0 ? p.dark.hex : p.header.hex;
+    const dotR = 13;
+    const dotY = Q.y + hh / 2;
+    for (const [dx, col] of [[64, p.primary1.hex], [30, p.primary2.hex]]) {
+      ctx.beginPath();
+      ctx.arc(Q.x + Q.w - dx, dotY, dotR, 0, Math.PI * 2);
+      ctx.fillStyle = col;
       ctx.fill();
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 2;
       ctx.strokeStyle = p.border.hex;
       ctx.stroke();
-
-      const cx = tx + tileSize / 2;
-      const cy = ty + tileSize / 2 - 8;
-      if (i === 0) {
-        ctx.fillStyle = p.primary1.hex;
-        ctx.beginPath(); ctx.arc(cx - 10, cy, 10, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = p.bright.hex;
-        ctx.beginPath(); ctx.arc(cx + 10, cy, 10, 0, Math.PI * 2); ctx.fill();
-      } else if (i === 1) {
-        ctx.fillStyle = p.primary2.hex;
-        for (const [ox, oy] of [[-12, -10], [0, -10], [12, 0], [-12, 10], [0, 10]]) {
-          ctx.fillRect(cx + ox - 4, cy + oy - 4, 8, 8);
-        }
-      } else if (i === 2) {
-        ctx.strokeStyle = p.primary1.hex;
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(cx - 16, cy - 10); ctx.lineTo(cx - 2, cy + 4);
-        ctx.moveTo(cx - 2, cy - 10); ctx.lineTo(cx - 16, cy + 4);
-        ctx.stroke();
-        ctx.strokeStyle = p.primary2.hex;
-        ctx.beginPath(); ctx.arc(cx + 12, cy - 3, 8, 0, Math.PI * 2); ctx.stroke();
-      } else if (i === 3) {
-        const cols = [p.primary1.hex, p.primary2.hex, p.bright.hex, p.border.hex];
-        for (let k = 0; k < 4; k++) {
-          ctx.fillStyle = cols[k];
-          ctx.fillRect(cx - 14 + (k % 2) * 15, cy - 12 + Math.floor(k / 2) * 15, 13, 13);
-        }
-      } else if (i === 4) {
-        ctx.strokeStyle = p.bright.hex;
-        ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(cx, cy, 14, 0, Math.PI * 2); ctx.stroke();
-        ctx.fillStyle = p.primary1.hex;
-        ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
-      } else {
-        ctx.strokeStyle = p.primary2.hex;
-        ctx.lineWidth = 5;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(cx - 16, cy + 6);
-        ctx.quadraticCurveTo(cx, cy - 18, cx + 16, cy + 4);
-        ctx.stroke();
-      }
-
-      const tileInk = paletteInk(i % 2 === 0 ? p.dark.rgb : p.header.rgb, p);
-      drawSafeText(ctx, tileTitles[i], cx, ty + tileSize - 15, tileInk, '600 12px system-ui, sans-serif', 'center');
     }
 
-    // Bottom palette swatch strip
-    const stripY = Q.y + Q.h - 46;
-    const stripW = (Q.w - 44 - 18) / 4;
-    const stripItems = [
-      { label: 'Pri 1', info: p.primary1 },
-      { label: 'Pri 2', info: p.primary2 },
-      { label: 'Bright', info: p.bright },
-      { label: 'Dark', info: p.dark },
+    // 3x2 grid: 5 unique solid palette cards + 1 split Bright / Dark card
+    const padX = 16;
+    const bodyX = Q.x + padX;
+    const bodyW = Q.w - padX * 2;
+    const bodyY = Q.y + hh + 14;
+    const cardGap = 10;
+    const cardW = (bodyW - cardGap * 2) / 3;
+    const cardH = 82;
+
+    const cards = [
+      { label: 'Primary', info: p.primary1 },
+      { label: 'Secondary', info: p.primary2 },
+      { label: 'Header', info: p.header },
+      { label: 'Background', info: p.bg1 },
+      { label: 'Surface', info: p.bg2 },
+      { split: true },
     ];
-    stripItems.forEach((item, idx) => {
-      const sx = Q.x + 22 + idx * (stripW + 6);
-      roundRect(ctx, sx, stripY, stripW, 28, 8);
-      ctx.fillStyle = item.info.hex;
-      ctx.fill();
-      ctx.lineWidth = 1.5;
+
+    for (let i = 0; i < cards.length; i++) {
+      const col = i % 3;
+      const row = Math.floor(i / 3);
+      const tx = bodyX + col * (cardW + cardGap);
+      const ty = bodyY + row * (cardH + cardGap);
+      const c = cards[i];
+
+      if (c.split) {
+        ctx.save();
+        roundRect(ctx, tx, ty, cardW, cardH, 14);
+        ctx.clip();
+        ctx.fillStyle = p.bright.hex;
+        ctx.fillRect(tx, ty, cardW, cardH / 2);
+        ctx.fillStyle = p.dark.hex;
+        ctx.fillRect(tx, ty + cardH / 2, cardW, cardH / 2);
+        ctx.strokeStyle = p.border.hex;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty + cardH / 2);
+        ctx.lineTo(tx + cardW, ty + cardH / 2);
+        ctx.stroke();
+        drawSafeText(ctx, 'Bright', tx + cardW / 2, ty + cardH * 0.25, p.dark.hex, '700 13px system-ui, sans-serif', 'center');
+        drawSafeText(ctx, 'Dark', tx + cardW / 2, ty + cardH * 0.75, p.bright.hex, '700 13px system-ui, sans-serif', 'center');
+        ctx.restore();
+      } else {
+        roundRect(ctx, tx, ty, cardW, cardH, 14);
+        ctx.fillStyle = c.info.hex;
+        ctx.fill();
+
+        // Abstract palette-mixing motif above the label
+        const cx = tx + cardW / 2;
+        const cy = ty + 31;
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        if (i === 0) {
+          // Thick sine wave with crest/trough dots
+          ctx.beginPath();
+          for (let s = 0; s <= 24; s++) {
+            const frac = s / 24;
+            const wx = cx - 32 + frac * 64;
+            const wy = cy - Math.sin(frac * Math.PI * 2) * 11;
+            if (s === 0) ctx.moveTo(wx, wy);
+            else ctx.lineTo(wx, wy);
+          }
+          ctx.strokeStyle = p.primary2.hex;
+          ctx.lineWidth = 6;
+          ctx.stroke();
+          ctx.fillStyle = p.bright.hex;
+          ctx.beginPath(); ctx.arc(cx - 16, cy - 11, 4.5, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = p.dark.hex;
+          ctx.beginPath(); ctx.arc(cx + 16, cy + 11, 4.5, 0, Math.PI * 2); ctx.fill();
+        } else if (i === 1) {
+          // Concentric ring, inner dot, and orbital dots
+          ctx.strokeStyle = p.primary1.hex;
+          ctx.lineWidth = 4;
+          ctx.beginPath(); ctx.arc(cx, cy, 14, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = p.bright.hex;
+          ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = p.dark.hex;
+          ctx.beginPath(); ctx.arc(cx + 22, cy - 8, 4.5, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = p.bg1.hex;
+          ctx.beginPath(); ctx.arc(cx - 22, cy + 8, 4.5, 0, Math.PI * 2); ctx.fill();
+        } else if (i === 2) {
+          // Three rounded accent bars
+          const bars = [
+            { ox: -22, h: 20, col: p.primary1.hex },
+            { ox: -5, h: 32, col: p.primary2.hex },
+            { ox: 12, h: 24, col: p.bright.hex },
+          ];
+          for (const b of bars) {
+            roundRect(ctx, cx + b.ox, cy + 16 - b.h, 11, b.h, 5);
+            ctx.fillStyle = b.col;
+            ctx.fill();
+          }
+        } else if (i === 3) {
+          // Overlapping circles showing accent contrast on Background
+          ctx.fillStyle = p.primary1.hex;
+          ctx.beginPath(); ctx.arc(cx - 10, cy, 14, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = p.primary2.hex;
+          ctx.beginPath(); ctx.arc(cx + 10, cy, 14, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = p.bright.hex;
+          ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+        } else if (i === 4) {
+          // Mini 3x2 palette swatch dots on Surface
+          const dots = [p.primary1.hex, p.primary2.hex, p.header.hex, p.bright.hex, p.dark.hex, p.border.hex];
+          for (let k = 0; k < 6; k++) {
+            const dx = cx - 20 + (k % 3) * 20;
+            const dy = cy - 8 + Math.floor(k / 3) * 16;
+            ctx.fillStyle = dots[k];
+            ctx.beginPath(); ctx.arc(dx, dy, 6.5, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+        ctx.restore();
+
+        drawSafeText(ctx, c.label, cx, ty + cardH - 14, paletteInk(c.info.rgb, p), '700 12px system-ui, sans-serif', 'center');
+      }
+
+      roundRect(ctx, tx, ty, cardW, cardH, 14);
+      ctx.lineWidth = 2;
       ctx.strokeStyle = p.border.hex;
       ctx.stroke();
-      drawSafeText(ctx, item.label, sx + stripW / 2, stripY + 14, paletteInk(item.info.rgb, p), '700 11px system-ui, sans-serif', 'center');
-    });
+    }
+
+    // Two full-width multi-stop HSL gradients (shortest hue arc avoids muddy gray midpoints)
+    const gradY0 = bodyY + cardH * 2 + cardGap + 14;
+    const gradH = 51;
+    const gradDefs = [
+      { leftLabel: 'Primary', rightLabel: 'Secondary', from: p.primary1, to: p.primary2 },
+      { leftLabel: 'Background', rightLabel: 'Surface', from: p.bg1, to: p.bg2 },
+    ];
+    const buildHslGradient = (gx, gy, gw, fromHsl, toHsl, steps = 16) => {
+      // Pin hue to the more saturated end if one endpoint is near-gray to avoid rainbow banding
+      const a = fromHsl.s < 5 ? { ...fromHsl, h: toHsl.h } : fromHsl;
+      const b = toHsl.s < 5 ? { ...toHsl, h: fromHsl.h } : toHsl;
+      const g = ctx.createLinearGradient(gx, gy, gx + gw, gy);
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        g.addColorStop(t, hslToHex(lerpHsl(a, b, t)));
+      }
+      return g;
+    };
+
+    for (let i = 0; i < gradDefs.length; i++) {
+      const d = gradDefs[i];
+      const gy = gradY0 + i * (gradH + cardGap);
+      roundRect(ctx, bodyX, gy, bodyW, gradH, 12);
+      ctx.fillStyle = buildHslGradient(bodyX, gy, bodyW, d.from.hsl, d.to.hsl);
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = p.border.hex;
+      ctx.stroke();
+
+      drawSafeText(ctx, d.leftLabel, bodyX + 14, gy + gradH / 2, paletteInk(d.from.rgb, p), '700 13px system-ui, sans-serif', 'left');
+      drawSafeText(ctx, d.rightLabel, bodyX + bodyW - 14, gy + gradH / 2, paletteInk(d.to.rgb, p), '700 13px system-ui, sans-serif', 'right');
+    }
 
     ctx.restore();
 
     roundRect(ctx, Q.x, Q.y, Q.w, Q.h, 22);
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 2;
     ctx.strokeStyle = p.border.hex;
     ctx.stroke();
   }
 
   drawPickerPanel(ctx, p) {
     const bgRgb = p.bg2.rgb;
-    const isLight = isLightBg(bgRgb);
     const uiInk = contrastInk(bgRgb);
-    const uiBorder = safeBorder(bgRgb);
+    const headerInk = contrastInk(p.header.rgb);
+    const headerH = 86;
 
+    ctx.save();
     roundRect(ctx, Q_PICKER.x, Q_PICKER.y, Q_PICKER.w, Q_PICKER.h, 22);
     ctx.fillStyle = p.bg2.hex;
     ctx.fill();
-    ctx.lineWidth = 4;
+    ctx.clip();
+
+    // Header stripe matching Example panel header usage
+    ctx.fillStyle = p.header.hex;
+    ctx.fillRect(Q_PICKER.x, Q_PICKER.y, Q_PICKER.w, headerH);
     ctx.strokeStyle = p.border.hex;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(Q_PICKER.x, Q_PICKER.y + headerH);
+    ctx.lineTo(Q_PICKER.x + Q_PICKER.w, Q_PICKER.y + headerH);
     ctx.stroke();
 
     const id = this.state.activeId;
@@ -1157,33 +1393,62 @@ export class ColorsApp {
     const active = p[id];
     const isManual = active.mode === 'manual';
 
-    // Header: large active swatch + label + hex + AUTO/MANUAL pill
-    roundRect(ctx, Q_PICKER.x + 22, Q_PICKER.y + 18, 56, 56, 14);
+    // Header: large active swatch + label + hex + plain AUTO/MANUAL label
+    roundRect(ctx, Q_PICKER.x + 22, Q_PICKER.y + 15, 56, 56, 14);
     ctx.fillStyle = active.hex;
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = safeBorder(bgRgb, true);
+    ctx.strokeStyle = safeBorder(p.header.rgb, true);
     ctx.stroke();
 
-    drawSafeText(ctx, meta.label, Q_PICKER.x + 92, Q_PICKER.y + 34, uiInk, '700 24px system-ui, sans-serif');
-    drawSafeText(ctx, active.hex, Q_PICKER.x + 92, Q_PICKER.y + 62, uiInk, '600 19px ui-monospace, SFMono-Regular, Menlo, monospace');
+    drawSafeText(ctx, meta.label, Q_PICKER.x + 92, Q_PICKER.y + 31, headerInk, '700 24px system-ui, sans-serif');
+    const hexLine = this.hexCopyTimer > 0
+      ? (this.hexCopyStatus === 'copied' ? 'Copied!' : 'Blocked')
+      : active.hex;
+    drawSafeText(ctx, hexLine, Q_PICKER.x + 92, Q_PICKER.y + 59, headerInk, '600 19px ui-monospace, SFMono-Regular, Menlo, monospace');
 
-    const badgeW = 104;
-    const badgeX = Q_PICKER.x + Q_PICKER.w - 22 - badgeW;
-    roundRect(ctx, badgeX, Q_PICKER.y + 28, badgeW, 34, 17);
-    ctx.fillStyle = isManual ? p.primary1.hex : (isLight ? 'rgba(17, 24, 39, 0.14)' : 'rgba(241, 245, 249, 0.18)');
+    // HSL / RGB toggle button in picker header bar (uses palette bg1, border, primary1)
+    const mb = this.modeBtnRect;
+    const thumbInk = contrastInk(p.primary1.rgb);
+    const trackInk = contrastInk(p.bg1.rgb);
+    roundRect(ctx, mb.x, mb.y, mb.w, mb.h, 12);
+    ctx.fillStyle = p.bg1.hex;
     ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = uiBorder;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = p.border.hex;
     ctx.stroke();
-    drawSafeText(ctx, isManual ? 'MANUAL' : 'AUTO', badgeX + badgeW / 2, Q_PICKER.y + 45, isManual ? contrastInk(p.primary1.rgb) : uiInk, '700 13px system-ui, sans-serif', 'center');
 
-    // 3 wide HSL bars (track and thumb outlines stay safe light/dark outside palette)
+    const halfW = (mb.w - 6) / 2;
+    const activeX = this.pickerMode === 'hsl' ? mb.x + 3 : mb.x + 3 + halfW;
+    roundRect(ctx, activeX, mb.y + 3, halfW, mb.h - 6, 9);
+    ctx.fillStyle = p.primary1.hex;
+    ctx.fill();
+    drawSafeText(ctx, 'HSL', mb.x + 3 + halfW / 2, mb.y + mb.h / 2, this.pickerMode === 'hsl' ? thumbInk : trackInk, '700 14px system-ui, sans-serif', 'center');
+    drawSafeText(ctx, 'RGB', mb.x + 3 + halfW * 1.5, mb.y + mb.h / 2, this.pickerMode === 'rgb' ? thumbInk : trackInk, '700 14px system-ui, sans-serif', 'center');
+
+    drawSafeText(ctx, isManual ? 'MANUAL' : 'AUTO', Q_PICKER.x + Q_PICKER.w - 24, Q_PICKER.y + 43, headerInk, '700 15px system-ui, sans-serif', 'right');
+    ctx.restore();
+
+    roundRect(ctx, Q_PICKER.x, Q_PICKER.y, Q_PICKER.w, Q_PICKER.h, 22);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = p.border.hex;
+    ctx.stroke();
+
+    // 3 wide HSL or RGB bars (track and thumb outlines stay safe light/dark outside palette)
     const cur = active.hsl;
-    for (const ch of ['h', 's', 'l']) {
-      const r = this.sliderRects[ch];
-      const val = Math.round(ch === 'h' ? cur.h : ch === 's' ? cur.s : cur.l);
-      drawSafeText(ctx, r.label, Q_PICKER.x + 38, r.y + r.h / 2, uiInk, '700 22px system-ui, sans-serif', 'center');
+    const [cr, cg, cb] = active.rgb;
+    for (const sm of this.getSliderMeta()) {
+      const r = sm.rect;
+      const ch = sm.key;
+      const val = Math.round(
+        ch === 'h' ? cur.h
+          : ch === 's' ? cur.s
+            : ch === 'l' ? cur.l
+              : ch === 'r' ? cr
+                : ch === 'g' ? cg
+                  : cb
+      );
+      drawSafeText(ctx, sm.label, Q_PICKER.x + 38, r.y + r.h / 2, uiInk, '700 22px system-ui, sans-serif', 'center');
 
       ctx.save();
       roundRect(ctx, r.x, r.y, r.w, r.h, 14);
@@ -1193,12 +1458,21 @@ export class ColorsApp {
           grad.addColorStop(i / 6, hslToHex({ h: i * 60, s: 82, l: 55 }));
         }
       } else if (ch === 's') {
-        grad.addColorStop(0, hslToHex({ h: cur.h, s: 0, l: cur.l }));
-        grad.addColorStop(1, hslToHex({ h: cur.h, s: 100, l: cur.l }));
+        grad.addColorStop(0, hslToHex({ h: cur.h, s: 0, l: 50 }));
+        grad.addColorStop(1, hslToHex({ h: cur.h, s: 100, l: 50 }));
+      } else if (ch === 'l') {
+        grad.addColorStop(0, hslToHex({ h: cur.h, s: 100, l: 4 }));
+        grad.addColorStop(0.5, hslToHex({ h: cur.h, s: 100, l: 50 }));
+        grad.addColorStop(1, hslToHex({ h: cur.h, s: 100, l: 96 }));
+      } else if (ch === 'r') {
+        grad.addColorStop(0, rgbToHex([51, 0, 0]));
+        grad.addColorStop(1, rgbToHex([255, 0, 0]));
+      } else if (ch === 'g') {
+        grad.addColorStop(0, rgbToHex([0, 51, 0]));
+        grad.addColorStop(1, rgbToHex([0, 255, 0]));
       } else {
-        grad.addColorStop(0, hslToHex({ h: cur.h, s: cur.s, l: 4 }));
-        grad.addColorStop(0.5, hslToHex({ h: cur.h, s: cur.s, l: 50 }));
-        grad.addColorStop(1, hslToHex({ h: cur.h, s: cur.s, l: 96 }));
+        grad.addColorStop(0, rgbToHex([0, 0, 51]));
+        grad.addColorStop(1, rgbToHex([0, 0, 255]));
       }
       ctx.fillStyle = grad;
       ctx.fill();
@@ -1208,7 +1482,7 @@ export class ColorsApp {
       ctx.restore();
 
       // Thumb marker
-      const frac = clamp(val / r.max, 0, 1);
+      const frac = clamp(val / sm.max, 0, 1);
       const kx = r.x + frac * r.w;
       roundRect(ctx, kx - 11, r.y - 6, 22, r.h + 12, 11);
       ctx.fillStyle = active.hex;
@@ -1229,29 +1503,28 @@ export class ColorsApp {
     roundRect(ctx, Q_ACTIONS.x, Q_ACTIONS.y, Q_ACTIONS.w, Q_ACTIONS.h, 22);
     ctx.fillStyle = p.bg2.hex;
     ctx.fill();
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 2;
     ctx.strokeStyle = p.border.hex;
     ctx.stroke();
 
     const active = p[this.state.activeId];
-    const canAuto = active.mode === 'manual';
+    const isActiveManual = active.mode === 'manual';
     const canUndo = this.undoStack.length > 0;
     const canRedo = this.redoStack.length > 0;
     const canAdjust = this.canAdjust();
     const copied = this.copyStatus === 'copied' && this.copyTimer > 0;
     const blocked = this.copyStatus === 'blocked' && this.copyTimer > 0;
     const copyLabel = copied ? 'Copied!' : blocked ? 'Blocked' : 'Copy CSS';
-    const neutralFill = p.header.hex;
-    const neutralInk = contrastInk(p.header.rgb);
+    const btnFill = p.header.hex;
+    const btnInk = contrastInk(p.header.rgb);
 
     const defs = [
-      { key: 'copy', label: copyLabel, enabled: true, fill: copied ? p.primary1.hex : blocked ? p.primary2.hex : neutralFill, ink: copied ? contrastInk(p.primary1.rgb) : blocked ? contrastInk(p.primary2.rgb) : neutralInk },
-      { key: 'auto', label: 'Auto', enabled: canAuto, fill: canAuto ? p.primary1.hex : neutralFill, ink: canAuto ? contrastInk(p.primary1.rgb) : neutralInk },
-      { key: 'undo', label: 'Undo', enabled: canUndo, fill: neutralFill, ink: neutralInk },
-      { key: 'redo', label: 'Redo', enabled: canRedo, fill: neutralFill, ink: neutralInk },
-      { key: 'reset', label: 'Reset', enabled: true, fill: neutralFill, ink: neutralInk },
-      { key: 'adjust', label: 'Adjust', enabled: canAdjust, fill: canAdjust ? p.primary2.hex : neutralFill, ink: canAdjust ? contrastInk(p.primary2.rgb) : neutralInk },
-      { key: 'shuffleAll', label: 'Shuffle All', enabled: true, fill: p.primary1.hex, ink: contrastInk(p.primary1.rgb) },
+      { key: 'copy', label: copyLabel, enabled: true, fill: p.primary1.hex, ink: contrastInk(p.primary1.rgb) },
+      { key: 'auto', label: isActiveManual ? 'Auto' : 'Lock', enabled: true, fill: btnFill, ink: btnInk },
+      { key: 'undo', label: 'Undo', enabled: canUndo, fill: btnFill, ink: btnInk },
+      { key: 'redo', label: 'Redo', enabled: canRedo, fill: btnFill, ink: btnInk },
+      { key: 'adjust', label: 'Adjust', enabled: canAdjust, fill: btnFill, ink: btnInk },
+      { key: 'shuffleAll', label: 'Shuffle All', enabled: true, fill: p.primary2.hex, ink: contrastInk(p.primary2.rgb) },
     ];
 
     for (const d of defs) {
@@ -1279,4 +1552,5 @@ export const APP_OPTIONS = {
   title: 'Colors',
   backUrl: '../',
   storageKey: 'colors',
+  paletteKey: 'colors',
 };

@@ -11,6 +11,28 @@ export const LOGICAL_SIZE = 800;
 export const MIN_DT = 0.005;
 export const MAX_DT = 0.1;
 export const STORAGE_KEY = 'web-games:state';
+export const PALETTE_OVERRIDE_KEY = 'web-games:palettes';
+export const PALETTE_TOKENS = [
+  '--primary',
+  '--secondary',
+  '--header',
+  '--border',
+  '--bg',
+  '--surface',
+  '--bright',
+  '--dark',
+];
+const FALLBACK_PALETTE = {
+  '--primary': '#2563EB',
+  '--secondary': '#EF4444',
+  '--header': '#E2E8F0',
+  '--border': '#CBD5E1',
+  '--bg': '#F8FAFC',
+  '--surface': '#FFFFFF',
+  '--bright': '#FFFFFF',
+  '--dark': '#0F172A',
+};
+const DEFAULT_PALETTE_KEYS = ['menu', 'othello', 'life', 'tictactoe', 'colors', 'fingers', 'paint'];
 
 export function normalizeStorageKey(raw) {
   return String(raw || 'app')
@@ -18,6 +40,30 @@ export function normalizeStorageKey(raw) {
     .trim()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'app';
+}
+
+function normalizeHex(raw, fallback) {
+  if (typeof raw !== 'string') return fallback;
+  const s = raw.trim().toUpperCase();
+  if (/^#[0-9A-F]{6}$/.test(s)) return s;
+  if (/^#[0-9A-F]{3}$/.test(s)) {
+    return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+  }
+  return fallback;
+}
+
+export function hexToRgbArr(hex) {
+  const clean = normalizeHex(hex, '#000000');
+  return [
+    parseInt(clean.slice(1, 3), 16),
+    parseInt(clean.slice(3, 5), 16),
+    parseInt(clean.slice(5, 7), 16),
+  ];
+}
+
+export function hexRgba(hex, alpha = 1) {
+  const [r, g, b] = hexToRgbArr(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 function readStorageBlob() {
@@ -32,10 +78,138 @@ function readStorageBlob() {
   }
 }
 
+function getPaletteOverrideStore() {
+  const g = typeof window !== 'undefined' ? window : globalThis;
+  if (!g.__PALETTE_OVERRIDES__ || typeof g.__PALETTE_OVERRIDES__ !== 'object') {
+    let loaded = {};
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        const raw = localStorage.getItem(PALETTE_OVERRIDE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            loaded = parsed;
+          }
+        }
+      }
+    } catch (_) {
+      loaded = {};
+    }
+    g.__PALETTE_OVERRIDES__ = loaded;
+  }
+  return g.__PALETTE_OVERRIDES__;
+}
+
+function getEmbeddedPalettes() {
+  const g = typeof window !== 'undefined' ? window : globalThis;
+  return g.__EMBEDDED_PALETTES__ && typeof g.__EMBEDDED_PALETTES__ === 'object'
+    ? g.__EMBEDDED_PALETTES__
+    : null;
+}
+
+function buildPaletteObject(rawTokens) {
+  const tokens = {};
+  for (const tok of PALETTE_TOKENS) {
+    tokens[tok] = normalizeHex(rawTokens && rawTokens[tok], FALLBACK_PALETTE[tok]);
+  }
+  return {
+    primary: tokens['--primary'],
+    secondary: tokens['--secondary'],
+    header: tokens['--header'],
+    border: tokens['--border'],
+    bg: tokens['--bg'],
+    surface: tokens['--surface'],
+    bright: tokens['--bright'],
+    dark: tokens['--dark'],
+    tokens,
+    rgb: (name) => hexToRgbArr(tokens[name.startsWith('--') ? name : `--${name}`]),
+    rgba: (name, alpha = 1) => hexRgba(tokens[name.startsWith('--') ? name : `--${name}`], alpha),
+  };
+}
+
+export function getPaletteKeys() {
+  const base = getEmbeddedPalettes();
+  const keys = base ? Object.keys(base) : DEFAULT_PALETTE_KEYS.slice();
+  return keys.length > 0 ? keys : DEFAULT_PALETTE_KEYS.slice();
+}
+
+export function getPaletteBase(key) {
+  const base = getEmbeddedPalettes();
+  const raw = base && Object.prototype.hasOwnProperty.call(base, key) ? base[key] : FALLBACK_PALETTE;
+  return buildPaletteObject(raw);
+}
+
+export function getPalette(key) {
+  const base = getEmbeddedPalettes();
+  const overrides = getPaletteOverrideStore();
+  const baseRaw = base && Object.prototype.hasOwnProperty.call(base, key) ? base[key] : FALLBACK_PALETTE;
+  const ovRaw = overrides && Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : null;
+  return buildPaletteObject(ovRaw ? { ...baseRaw, ...ovRaw } : baseRaw);
+}
+
+export function setPaletteOverride(key, rawTokens, persist = true) {
+  if (!key || key === 'custom') return null;
+  const overrides = getPaletteOverrideStore();
+  const existing = getPaletteBase(key).tokens;
+  const clean = {};
+  for (const tok of PALETTE_TOKENS) {
+    clean[tok] = normalizeHex(rawTokens && rawTokens[tok], existing[tok]);
+  }
+  overrides[key] = clean;
+  if (persist) {
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        localStorage.setItem(PALETTE_OVERRIDE_KEY, JSON.stringify(overrides));
+      }
+    } catch (_) {
+      // Ignore storage failures (e.g. restricted WebView)
+    }
+  }
+  if (key === 'menu') {
+    applyMenuPalette();
+  }
+  return buildPaletteObject(clean);
+}
+
+export function applyMenuPalette(targetEl = null) {
+  try {
+    const el = targetEl || (typeof document !== 'undefined' ? document.documentElement : null);
+    if (!el || !el.style || typeof el.style.setProperty !== 'function') return;
+    const p = getPalette('menu');
+    for (const tok of PALETTE_TOKENS) {
+      el.style.setProperty(tok, p.tokens[tok]);
+    }
+  } catch (_) {
+    // Ignore in headless environments
+  }
+}
+
+let paletteFetchPromise = null;
+export function loadPalettesJson(url = '../palettes.json') {
+  const g = typeof window !== 'undefined' ? window : globalThis;
+  if (getEmbeddedPalettes()) return Promise.resolve(g.__EMBEDDED_PALETTES__);
+  if (typeof fetch !== 'function') return Promise.resolve(null);
+  if (!paletteFetchPromise) {
+    paletteFetchPromise = fetch(url)
+      .then((res) => (res && res.ok ? res.json() : null))
+      .then((json) => {
+        if (json && typeof json === 'object' && !Array.isArray(json)) {
+          g.__EMBEDDED_PALETTES__ = json;
+          applyMenuPalette();
+          return json;
+        }
+        return null;
+      })
+      .catch(() => null);
+  }
+  return paletteFetchPromise;
+}
+
 export function runApp(AppClass, options = {}) {
   const {
     title = 'App',
     storageKey = null,
+    paletteKey = null,
     backUrl = '../',
     onExit = null,
     inlineCap = false,
@@ -149,6 +323,24 @@ export function runApp(AppClass, options = {}) {
     ctx,
     getFingerColor,
     rgba,
+    paletteKey: paletteKey || appStorageKey,
+    get palette() {
+      return getPalette(paletteKey || appStorageKey);
+    },
+    getPalette(key = paletteKey || appStorageKey) {
+      return getPalette(key);
+    },
+    palettes: {
+      tokens: PALETTE_TOKENS,
+      keys: getPaletteKeys,
+      getBase: getPaletteBase,
+      get: getPalette,
+      setOverride: setPaletteOverride,
+      applyMenu: applyMenuPalette,
+      hexToRgb: hexToRgbArr,
+      hexRgba,
+      loadRemote: loadPalettesJson,
+    },
     storage: {
       key: appStorageKey,
       load(fallback = null) {
@@ -293,6 +485,10 @@ export function runApp(AppClass, options = {}) {
   [lastVW, lastVH] = measureHost();
   lastDPR = window.devicePixelRatio || 1;
   sizeLayout(lastVW, lastVH, lastDPR);
+
+  if (!getEmbeddedPalettes() && !isDemo) {
+    loadPalettesJson('../palettes.json');
+  }
 
   const app = new AppClass(fw);
   appRef = app;

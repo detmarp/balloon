@@ -133,8 +133,8 @@ export class FingerTesterApp {
   }
 
   drawGrid() {
-    const { ctx, width, height, getGridColor } = this.fw;
-    ctx.strokeStyle = getGridColor();
+    const { ctx, width, height, palette } = this.fw;
+    ctx.strokeStyle = palette.rgba('border', 0.35);
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(width / 2, 0);
@@ -145,12 +145,14 @@ export class FingerTesterApp {
   }
 
   drawPlay(dt, time, fingers) {
-    const { ctx, width, height, getMutedTextColor } = this.fw;
+    const { ctx, width, height, palette } = this.fw;
+    ctx.fillStyle = palette.bg;
+    ctx.fillRect(0, 0, width, height);
     this.drawGrid();
     this.updateHud(fingers);
 
     if (fingers.count === 0) {
-      ctx.fillStyle = getMutedTextColor();
+      ctx.fillStyle = palette.rgba('dark', 0.45);
       ctx.font = '32px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -162,11 +164,12 @@ export class FingerTesterApp {
   }
 
   drawDemo(dt, time) {
-    const { ctx, width, height } = this.fw;
+    const { ctx, width, height, palette } = this.fw;
     const wave = this.demoWave;
 
-    // Transparent canvas so tile matches host theme; neutral crosshair reads in light and dark mode
-    ctx.strokeStyle = 'rgba(128, 128, 128, 0.28)';
+    ctx.fillStyle = palette.bg;
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = palette.rgba('border', 0.35);
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(width / 2, 0);
@@ -213,4 +216,5 @@ export class FingerTesterApp {
 export const APP_OPTIONS = {
   title: 'Finger Tester',
   backUrl: '../',
+  paletteKey: 'fingers',
 };

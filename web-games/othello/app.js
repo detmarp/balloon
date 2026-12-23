@@ -523,6 +523,7 @@ export class OthelloApp {
   }
 
   drawDisc(ctx, cx, cy, r, color, scaleX = 1, scaleY = 1) {
+    const p = this.fw.palette;
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(Math.max(0.04, scaleX), Math.max(0.04, scaleY));
@@ -536,10 +537,10 @@ export class OthelloApp {
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     if (color === 'B') {
-      ctx.fillStyle = '#111827';
+      ctx.fillStyle = p.dark;
       ctx.fill();
       ctx.lineWidth = 3;
-      ctx.strokeStyle = '#334155';
+      ctx.strokeStyle = p.rgba('bright', 0.22);
       ctx.stroke();
       // Subtle top sheen
       ctx.beginPath();
@@ -547,10 +548,10 @@ export class OthelloApp {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
       ctx.fill();
     } else {
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = p.bright;
       ctx.fill();
       ctx.lineWidth = 3;
-      ctx.strokeStyle = '#cbd5e1';
+      ctx.strokeStyle = p.rgba('dark', 0.22);
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(-r * 0.24, -r * 0.24, r * 0.26, 0, Math.PI * 2);
@@ -561,21 +562,22 @@ export class OthelloApp {
   }
 
   drawBoard(ctx, bx, by, bSize, showHints) {
+    const p = this.fw.palette;
     const cell = bSize / GRID;
     const discR = cell * 0.4;
 
     // Outer frame
     roundRect(ctx, bx - 6, by - 6, bSize + 12, bSize + 12, 18);
-    ctx.fillStyle = '#14532d';
+    ctx.fillStyle = p.border;
     ctx.fill();
 
-    // Green felt surface
+    // Board felt surface
     roundRect(ctx, bx, by, bSize, bSize, 12);
-    ctx.fillStyle = '#15803d';
+    ctx.fillStyle = p.surface;
     ctx.fill();
 
     // Grid lines
-    ctx.strokeStyle = 'rgba(20, 83, 45, 0.85)';
+    ctx.strokeStyle = p.rgba('border', 0.85);
     ctx.lineWidth = 3;
     ctx.beginPath();
     for (let i = 1; i < GRID; i++) {
@@ -587,7 +589,7 @@ export class OthelloApp {
     ctx.stroke();
 
     // Classic star dots
-    ctx.fillStyle = 'rgba(20, 83, 45, 0.95)';
+    ctx.fillStyle = p.rgba('border', 0.95);
     for (const [r, c] of [[2, 2], [2, 6], [6, 2], [6, 6]]) {
       ctx.beginPath();
       ctx.arc(bx + c * cell, by + r * cell, 5, 0, Math.PI * 2);
@@ -598,13 +600,13 @@ export class OthelloApp {
     if (this.lastMoveCell >= 0) {
       const r = Math.floor(this.lastMoveCell / GRID);
       const c = this.lastMoveCell % GRID;
-      ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
+      ctx.fillStyle = p.rgba('secondary', 0.25);
       ctx.fillRect(bx + c * cell + 2, by + r * cell + 2, cell - 4, cell - 4);
     }
 
     // Legal move hints (human turn only)
     if (showHints && this.state === 'turn' && this.activePlayer.type === 'human') {
-      ctx.fillStyle = this.turn === 'B' ? 'rgba(17, 24, 39, 0.34)' : 'rgba(255, 255, 255, 0.42)';
+      ctx.fillStyle = this.turn === 'B' ? p.rgba('dark', 0.34) : p.rgba('bright', 0.42);
       for (const m of this.legalMoves) {
         const r = Math.floor(m.index / GRID);
         const c = m.index % GRID;
@@ -649,26 +651,27 @@ export class OthelloApp {
   }
 
   drawMain(ctx) {
-    ctx.fillStyle = '#ffffff';
+    const p = this.fw.palette;
+    ctx.fillStyle = p.bg;
     ctx.fillRect(0, 0, this.fw.width, this.fw.height);
 
     this.drawDisc(ctx, 325, 195, 42, 'B');
     this.drawDisc(ctx, 475, 195, 42, 'W');
 
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = p.dark;
     ctx.font = 'bold 72px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('Othello', 400, 312);
 
     roundRect(ctx, PLAY_BTN.x, PLAY_BTN.y, PLAY_BTN.w, PLAY_BTN.h, 24);
-    ctx.fillStyle = '#16a34a';
+    ctx.fillStyle = p.primary;
     ctx.fill();
     ctx.lineWidth = 4;
-    ctx.strokeStyle = '#14532d';
+    ctx.strokeStyle = p.border;
     ctx.stroke();
 
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = p.bright;
     ctx.font = 'bold 42px system-ui, -apple-system, sans-serif';
     ctx.fillText('Play', PLAY_BTN.x + PLAY_BTN.w / 2, PLAY_BTN.y + PLAY_BTN.h / 2 + 2);
   }
@@ -678,13 +681,14 @@ export class OthelloApp {
   }
 
   drawGame(ctx) {
-    ctx.fillStyle = '#f8fafc';
+    const p = this.fw.palette;
+    ctx.fillStyle = p.bg;
     ctx.fillRect(0, 0, this.fw.width, this.fw.height);
 
     // Header strip
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = p.header;
     ctx.fillRect(0, 0, this.fw.width, HEADER_H);
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = p.border;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(0, HEADER_H);
@@ -693,13 +697,13 @@ export class OthelloApp {
 
     // "<" back button
     roundRect(ctx, BACK_BTN.x, BACK_BTN.y, BACK_BTN.w, BACK_BTN.h, 14);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = p.bright;
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = '#94a3b8';
+    ctx.strokeStyle = p.border;
     ctx.stroke();
 
-    ctx.strokeStyle = '#0f172a';
+    ctx.strokeStyle = p.dark;
     ctx.lineWidth = 5;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -712,7 +716,7 @@ export class OthelloApp {
     ctx.stroke();
 
     // Centered status text
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = p.dark;
     ctx.font = '600 28px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -721,7 +725,7 @@ export class OthelloApp {
     // Live disc counts on right of header
     const counts = countDiscs(this.board);
     this.drawDisc(ctx, 646, HEADER_H / 2, 14, 'B');
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = p.dark;
     ctx.font = '700 24px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(String(counts.B), 668, HEADER_H / 2 + 1);
@@ -736,20 +740,20 @@ export class OthelloApp {
     const label = this.getActionLabel();
     roundRect(ctx, ACTION_BTN.x, ACTION_BTN.y, ACTION_BTN.w, ACTION_BTN.h, 18);
     if (label === 'New Game') {
-      ctx.fillStyle = '#16a34a';
-      ctx.strokeStyle = '#14532d';
+      ctx.fillStyle = p.primary;
+      ctx.strokeStyle = p.border;
     } else if (label === 'Resign') {
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = p.bright;
       ctx.strokeStyle = '#ef4444';
     } else {
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#2563eb';
+      ctx.fillStyle = p.bright;
+      ctx.strokeStyle = p.secondary;
     }
     ctx.fill();
     ctx.lineWidth = 4;
     ctx.stroke();
 
-    ctx.fillStyle = label === 'New Game' ? '#ffffff' : (label === 'Resign' ? '#dc2626' : '#1d4ed8');
+    ctx.fillStyle = label === 'New Game' ? p.bright : (label === 'Resign' ? '#dc2626' : p.secondary);
     ctx.font = '600 28px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -761,4 +765,5 @@ export const APP_OPTIONS = {
   title: 'Othello',
   backUrl: '../',
   initialScreen: 'game',
+  paletteKey: 'othello',
 };

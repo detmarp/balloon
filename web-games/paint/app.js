@@ -208,7 +208,9 @@ export class PaintApp {
   }
 
   clearCanvas() {
-    this.bctx.fillStyle = '#ffffff';
+    const bg = this.fw.palette ? this.fw.palette.bg : '#ffffff';
+    this.lastDemoBg = bg;
+    this.bctx.fillStyle = bg;
     this.bctx.fillRect(0, 0, PAINT_W, this.fw.height);
     this.paintingPointers.clear();
   }
@@ -384,10 +386,11 @@ export class PaintApp {
   }
 
   drawToolbar(ctx) {
-    ctx.fillStyle = '#e5e7eb';
+    const p = this.fw.palette;
+    ctx.fillStyle = p.header;
     ctx.fillRect(BAR_X, 0, BAR_W, this.fw.height);
 
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = p.border;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(BAR_X, 0);
@@ -410,21 +413,21 @@ export class PaintApp {
         ctx.fillStyle = btn.hex;
         ctx.fill();
         ctx.lineWidth = selected ? 7 : 2;
-        ctx.strokeStyle = selected ? '#0f172a' : 'rgba(15, 23, 42, 0.25)';
+        ctx.strokeStyle = selected ? p.dark : p.rgba('dark', 0.25);
         ctx.stroke();
         if (selected) {
           roundRect(ctx, btn.x + 5, btn.y + 5, btn.w - 10, btn.h - 10, 11);
           ctx.lineWidth = 3;
-          ctx.strokeStyle = '#ffffff';
+          ctx.strokeStyle = p.bright;
           ctx.stroke();
         }
       } else if (btn.kind === 'brush') {
         const selected = this.brush.id === btn.id;
         roundRect(ctx, btn.x, btn.y, btn.w, btn.h, 16);
-        ctx.fillStyle = selected ? '#ffffff' : '#f1f5f9';
+        ctx.fillStyle = selected ? p.bright : p.surface;
         ctx.fill();
         ctx.lineWidth = selected ? 5 : 2;
-        ctx.strokeStyle = selected ? '#22c55e' : '#94a3b8';
+        ctx.strokeStyle = selected ? p.primary : p.border;
         ctx.stroke();
         ctx.beginPath();
         ctx.arc(cx, cy, btn.previewR, 0, Math.PI * 2);
@@ -432,18 +435,18 @@ export class PaintApp {
         ctx.fill();
         if (this.color.id === 'yellow') {
           ctx.lineWidth = 2;
-          ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+          ctx.strokeStyle = p.rgba('dark', 0.35);
           ctx.stroke();
         }
       } else if (btn.kind === 'trash') {
         const flashing = this.trashFlash > 0;
         roundRect(ctx, btn.x, btn.y, btn.w, btn.h, 16);
-        ctx.fillStyle = flashing ? '#fecaca' : '#f8fafc';
+        ctx.fillStyle = flashing ? '#fecaca' : p.bright;
         ctx.fill();
         ctx.lineWidth = flashing ? 5 : 2;
-        ctx.strokeStyle = flashing ? '#dc2626' : '#94a3b8';
+        ctx.strokeStyle = flashing ? p.secondary : p.border;
         ctx.stroke();
-        this.drawTrashIcon(ctx, cx, cy, flashing ? '#b91c1c' : '#334155');
+        this.drawTrashIcon(ctx, cx, cy, flashing ? p.secondary : p.dark);
       }
     }
   }
@@ -463,6 +466,10 @@ export class PaintApp {
   }
 
   drawDemo(dt) {
+    const bg = this.fw.palette ? this.fw.palette.bg : '#ffffff';
+    if (this.lastDemoBg !== bg) {
+      this.clearCanvas();
+    }
     if (this.trashFlash > 0) {
       this.trashFlash = Math.max(0, this.trashFlash - dt);
     }
@@ -474,4 +481,5 @@ export class PaintApp {
 export const APP_OPTIONS = {
   title: 'Paint',
   backUrl: '../',
+  paletteKey: 'paint',
 };
