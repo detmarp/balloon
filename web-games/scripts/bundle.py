@@ -16,6 +16,25 @@ def strip_esm(code: str) -> str:
     return code.strip()
 
 
+def collect_shared_imports(raw_js: str) -> list[str]:
+    found: list[str] = []
+    for match in re.finditer(r"from\s+['\"]\.\./shared/([\w.-]+\.js)['\"]", raw_js):
+        name = match.group(1)
+        if name not in found:
+            found.append(name)
+    return found
+
+
+def load_shared_blocks(names: list[str]) -> list[str]:
+    blocks: list[str] = []
+    for name in names:
+        mod_path = ROOT / 'shared' / name
+        if not mod_path.exists():
+            raise FileNotFoundError(f'Missing shared module: shared/{name}')
+        blocks.append(f'// --- shared/{name} ---\n{strip_esm(mod_path.read_text())}')
+    return blocks
+
+
 def find_app_class(raw_js: str, game_dir: str) -> str:
     match = re.search(r'^\s*export\s+class\s+(\w+)', raw_js, flags=re.MULTILINE)
     if not match:
@@ -55,6 +74,7 @@ def build(game_dir: str, inline: bool = False, out_path: str | None = None) -> s
             core_blocks.append(f'// --- core/{mod} ---\n{strip_esm(mod_path.read_text())}')
 
     raw_game_js = (game_path / 'app.js').read_text()
+    shared_blocks = load_shared_blocks(collect_shared_imports(raw_game_js))
     cls_name = find_app_class(raw_game_js, game_dir)
     game_js = strip_esm(raw_game_js)
     extra_opts = 'inlineCap: true, backUrl: null' if inline else 'backUrl: null'
@@ -67,7 +87,8 @@ def build(game_dir: str, inline: bool = False, out_path: str | None = None) -> s
     boot_js = f'runApp({cls_name}, {{ ...APP_OPTIONS, {extra_opts} }});'
 
     css_block = f'{shell_css}\n\n{game_css}' if game_css else shell_css
-    scripts = '\n\n'.join([palettes_js.strip()] + core_blocks + [f'// --- {game_dir}/app.js ---\n{game_js}\n\n{boot_js}']) if palettes_js else '\n\n'.join(core_blocks + [f'// --- {game_dir}/app.js ---\n{game_js}\n\n{boot_js}'])
+    parts = ([palettes_js.strip()] if palettes_js else []) + core_blocks + shared_blocks + [f'// --- {game_dir}/app.js ---\n{game_js}\n\n{boot_js}']
+    scripts = '\n\n'.join(parts)
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -107,6 +128,7 @@ def build_menu(inline: bool = False, out_path: str | None = None) -> str:
 
     # Wrap each unique app in its own closure returning { AppClass, options }
     factory_entries = []
+    shared_names: list[str] = []
     seen: set[str] = set()
     for g in games:
         rel = g['path']
@@ -115,12 +137,17 @@ def build_menu(inline: bool = False, out_path: str | None = None) -> str:
         seen.add(rel)
         clean_dir = rel.strip('./').strip('/')
         raw_js = (ROOT / clean_dir / 'app.js').read_text()
+        for name in collect_shared_imports(raw_js):
+            if name not in shared_names:
+                shared_names.append(name)
         cls_name = find_app_class(raw_js, clean_dir)
         game_js = strip_esm(raw_js)
         key_json = safe_json_for_script(rel)
         factory_entries.append(
             f'  {key_json}: function() {{\n{game_js}\n    return {{ AppClass: {cls_name}, options: APP_OPTIONS }};\n  }}'
         )
+
+    shared_blocks = load_shared_blocks(shared_names)
 
     if inline:
         # Avoid min-height:100% feedback inside inline embeds while letting tiles scroll naturally
@@ -143,7 +170,7 @@ def build_menu(inline: bool = False, out_path: str | None = None) -> str:
         f'const __MENU_CSS__ = {safe_json_for_script(css_block)};\n'
         f'const __SHELL_CSS__ = {safe_json_for_script(shell_css)};\n'
         f'const __INLINE_MODE__ = {inline_flag_js};\n\n'
-        + '\n\n'.join(core_blocks)
+        + '\n\n'.join(core_blocks + shared_blocks)
         + '\n\nconst __APP_FACTORIES__ = {\n'
         + ',\n'.join(factory_entries)
         + '\n};\n\n'

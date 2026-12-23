@@ -534,7 +534,7 @@ export class ColorsApp {
 
     const paletteKeys = fw.palettes && typeof fw.palettes.keys === 'function'
       ? fw.palettes.keys()
-      : ['menu', 'othello', 'life', 'tictactoe', 'colors', 'fingers', 'paint'];
+      : ['menu', 'apps', 'othello', 'life', 'tictactoe', 'colors', 'fingers', 'paint'];
     const targetOptionsHtml = ['custom', ...paletteKeys]
       .map((k) => `<option value="${k}">${k}</option>`)
       .join('');

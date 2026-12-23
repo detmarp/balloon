@@ -9,6 +9,16 @@
     "--bright": "#E8F3F2",
     "--dark": "#201913"
   },
+  "apps": {
+    "--primary": "#3290B5",
+    "--secondary": "#3B82F6",
+    "--header": "#E2E8F0",
+    "--border": "#CBD5E1",
+    "--bg": "#F8FAFC",
+    "--surface": "#BDBDBD",
+    "--bright": "#FFFFFF",
+    "--dark": "#0F172A"
+  },
   "othello": {
     "--primary": "#16A34A",
     "--secondary": "#2563EB",
@@ -68,5 +78,35 @@
     "--surface": "#F1F5F9",
     "--bright": "#FFFFFF",
     "--dark": "#0F172A"
+  },
+  "cards": {
+    "--primary": "#B91C1C",
+    "--secondary": "#1D4ED8",
+    "--header": "#114224",
+    "--border": "#0E351D",
+    "--bg": "#14532D",
+    "--surface": "#1B6B3A",
+    "--bright": "#FAF9F6",
+    "--dark": "#1A1A1E"
+  },
+  "chips": {
+    "--primary": "#DC2626",
+    "--secondary": "#EAB308",
+    "--header": "#0F3D24",
+    "--border": "#0B2E1B",
+    "--bg": "#124A2C",
+    "--surface": "#1A633B",
+    "--bright": "#F8FAFC",
+    "--dark": "#18181B"
+  },
+  "roulette": {
+    "--primary": "#DC2626",
+    "--secondary": "#EAB308",
+    "--header": "#0F3D24",
+    "--border": "#0B2E1B",
+    "--bg": "#114528",
+    "--surface": "#175C36",
+    "--bright": "#F8FAFC",
+    "--dark": "#141417"
   }
 }

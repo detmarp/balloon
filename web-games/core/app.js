@@ -32,7 +32,7 @@ const FALLBACK_PALETTE = {
   '--bright': '#FFFFFF',
   '--dark': '#0F172A',
 };
-const DEFAULT_PALETTE_KEYS = ['menu', 'othello', 'life', 'tictactoe', 'colors', 'fingers', 'paint'];
+const DEFAULT_PALETTE_KEYS = ['menu', 'apps', 'othello', 'life', 'tictactoe', 'colors', 'fingers', 'paint'];
 
 export function normalizeStorageKey(raw) {
   return String(raw || 'app')
@@ -167,6 +167,8 @@ export function setPaletteOverride(key, rawTokens, persist = true) {
   }
   if (key === 'menu') {
     applyMenuPalette();
+  } else if (key === 'apps') {
+    applyAppsPalette();
   }
   return buildPaletteObject(clean);
 }
@@ -178,6 +180,19 @@ export function applyMenuPalette(targetEl = null) {
     const p = getPalette('menu');
     for (const tok of PALETTE_TOKENS) {
       el.style.setProperty(tok, p.tokens[tok]);
+    }
+  } catch (_) {
+    // Ignore in headless environments
+  }
+}
+
+export function applyAppsPalette(targetEl = null) {
+  try {
+    const el = targetEl || (typeof document !== 'undefined' ? document.documentElement : null);
+    if (!el || !el.style || typeof el.style.setProperty !== 'function') return;
+    const p = getPalette('apps');
+    for (const tok of PALETTE_TOKENS) {
+      el.style.setProperty(`--app-${tok.slice(2)}`, p.tokens[tok]);
     }
   } catch (_) {
     // Ignore in headless environments
@@ -196,6 +211,7 @@ export function loadPalettesJson(url = '../palettes.json') {
         if (json && typeof json === 'object' && !Array.isArray(json)) {
           g.__EMBEDDED_PALETTES__ = json;
           applyMenuPalette();
+          applyAppsPalette();
           return json;
         }
         return null;
@@ -337,6 +353,7 @@ export function runApp(AppClass, options = {}) {
       get: getPalette,
       setOverride: setPaletteOverride,
       applyMenu: applyMenuPalette,
+      applyApps: applyAppsPalette,
       hexToRgb: hexToRgbArr,
       hexRgba,
       loadRemote: loadPalettesJson,
@@ -486,8 +503,11 @@ export function runApp(AppClass, options = {}) {
   lastDPR = window.devicePixelRatio || 1;
   sizeLayout(lastVW, lastVH, lastDPR);
 
-  if (!getEmbeddedPalettes() && !isDemo) {
-    loadPalettesJson('../palettes.json');
+  if (!isDemo) {
+    applyAppsPalette();
+    if (!getEmbeddedPalettes()) {
+      loadPalettesJson('../palettes.json');
+    }
   }
 
   const app = new AppClass(fw);

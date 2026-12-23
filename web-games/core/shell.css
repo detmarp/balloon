@@ -9,8 +9,8 @@ html, body {
   height: 100%;
   /* Avoid overflow: hidden on html, body: blanks the page in Antigravity Android WebView */
   overscroll-behavior: none;
-  background: var(--background, transparent);
-  color: var(--foreground, #1f2937);
+  background: var(--app-surface, #bdbdbd);
+  color: var(--app-dark, #0f172a);
   font-family: system-ui, -apple-system, sans-serif;
   font-size: 14px;
   -webkit-user-select: none;
@@ -18,19 +18,16 @@ html, body {
   -webkit-touch-callout: none;
 }
 
-@media (prefers-color-scheme: dark) {
-  html, body {
-    color: var(--foreground, #e5e7eb);
-  }
-}
-
 .fw-wrap {
   width: 100%;
-  min-height: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
   padding: 12px 8px;
+  background-color: var(--app-bg, #f8fafc);
+  background-image: linear-gradient(180deg, var(--app-bg, #f8fafc) 0%, var(--app-surface, #bdbdbd) 100%);
   display: flex;
   justify-content: center;
-  align-items: center;
+  align-items: flex-start;
 }
 
 .fw-layout {
@@ -48,8 +45,9 @@ html, body {
   min-height: 68px;
   padding: 12px;
   border-radius: 16px;
-  background: var(--card, rgba(128, 128, 128, 0.12));
-  border: 1px solid var(--border, rgba(128, 128, 128, 0.35));
+  background: var(--app-header, #e2e8f0);
+  border: 2px solid var(--app-border, #cbd5e1);
+  color: var(--app-dark, #0f172a);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -78,7 +76,7 @@ html, body {
   font-size: 15px;
   font-weight: 600;
   line-height: 1.2;
-  color: var(--foreground, inherit);
+  color: var(--app-dark, #0f172a);
 }
 
 .fw-close {
@@ -90,9 +88,9 @@ html, body {
   padding: 0;
   flex: 0 0 28px;
   border-radius: 8px;
-  border: 1px solid var(--border, rgba(128, 128, 128, 0.35));
-  background: transparent;
-  color: var(--muted-foreground, #6b7280);
+  border: 1px solid var(--app-border, #cbd5e1);
+  background: var(--app-surface, transparent);
+  color: var(--app-dark, #0f172a);
   font-family: system-ui, -apple-system, sans-serif;
   font-size: 18px;
   line-height: 1;
@@ -103,8 +101,7 @@ html, body {
 }
 
 .fw-close:hover {
-  color: var(--foreground, inherit);
-  border-color: var(--foreground, rgba(128, 128, 128, 0.7));
+  border-color: var(--app-primary, #3290b5);
 }
 
 .fw-close:active {
@@ -156,7 +153,8 @@ html, body {
 
 .fw-label {
   font-size: 12px;
-  color: var(--muted-foreground, #6b7280);
+  color: var(--app-dark, #0f172a);
+  opacity: 0.72;
   white-space: nowrap;
 }
 
@@ -167,7 +165,7 @@ html, body {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(--foreground, inherit);
+  color: var(--app-dark, #0f172a);
   white-space: nowrap;
 }
 
@@ -175,7 +173,7 @@ html, body {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  border: 1px solid rgba(128, 128, 128, 0.5);
+  border: 1px solid var(--app-border, rgba(128, 128, 128, 0.5));
   flex: 0 0 10px;
 }
 
@@ -201,19 +199,14 @@ html, body {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(--foreground, inherit);
+  color: var(--app-dark, #0f172a);
   white-space: nowrap;
 }
 
 .fw-empty {
   font-size: 12px;
-  color: var(--muted-foreground, #6b7280);
-}
-
-@media (prefers-color-scheme: dark) {
-  .fw-close, .fw-label, .fw-empty {
-    color: var(--muted-foreground, #9ca3af);
-  }
+  color: var(--app-dark, #0f172a);
+  opacity: 0.65;
 }
 
 .fw-spacer {
@@ -227,8 +220,8 @@ html, body {
   height: 300px;
   flex: 0 0 auto;
   border-radius: 16px;
-  background: var(--card, rgba(128, 128, 128, 0.12));
-  border: 2px solid rgba(34, 197, 94, 0.65);
+  background: var(--app-surface, #ffffff);
+  border: 2px solid var(--app-primary, #3290b5);
   overflow: hidden;
   cursor: crosshair;
   touch-action: none;
@@ -259,6 +252,7 @@ html, body {
   height: 100%;
   min-height: 0;
   padding: 0;
+  background: transparent;
 }
 
 .fw-pad.fw-pad-demo {

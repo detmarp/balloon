@@ -44,26 +44,13 @@ html, body {
   font-size: 24px;
   font-weight: 800;
   letter-spacing: -0.01em;
+  text-align: center;
   margin: 0;
   padding: 12px 16px;
   border-radius: 12px;
   background: var(--header);
   color: var(--dark);
   border: 2px solid var(--border);
-  border-bottom: 4px solid var(--primary);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.menu-title::after {
-  content: '';
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--secondary);
-  border: 2px solid var(--primary);
-  flex: 0 0 14px;
 }
 
 #menu {
