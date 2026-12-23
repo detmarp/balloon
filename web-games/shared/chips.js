@@ -9,6 +9,32 @@ export const TAP_MOVE_LIMIT = 14;
 export const HOLD_CONVERT_TIME = 0.42;
 export const REPEL_STRENGTH = 9;
 
+export const MAX_CHIPS_PER_PAYOUT_PILE = 14;
+export const MAX_CHIPS_PER_SORT_PILE = 12;
+export const SORT_GLIDE_DURATION = 0.25;
+
+// High-value rectangular plaques (max 2 on board, multiples of 10,000)
+export const PLAQUE_W = 148;
+export const PLAQUE_H = 74;
+export const PLAQUE_STEP = 10000;
+export const PLAQUE_MINT_THRESHOLD = 100000;
+export const PLAQUE_KEEP_CHIPS = 30000;
+export const PLAQUE_BREAK_THRESHOLD = 50000;
+export const MAX_PLAQUES = 2;
+export const PLAQUE_DOUBLE_TAP_WINDOW = 0.36;
+export const PLAQUE_TAP_MOVE_LIMIT = 14;
+export const PLAQUE_MERGE_DIST = 72;
+
+// Keep up to this many chips per denomination before folding excess groups into the next chip up
+export const SORT_MAX_KEEP = new Map([
+  [1, 5],
+  [5, 5],
+  [25, 4],
+  [100, 5],
+  [500, 3],
+  [1000, 5],
+]);
+
 // Standard casino chip denominations from 1 white up to 5,000 brown
 export const CHIP_DEFS = [
   { value: 1, label: '1', fill: '#F8FAFC', rim: '#CBD5E1', spot: '#475569', text: '#0F172A', start: 5 },
@@ -28,6 +54,30 @@ export function chipClamp(v, min, max) {
 
 export function formatChipValue(val) {
   return val.toLocaleString('en-US');
+}
+
+export function formatPlaqueShort(val) {
+  if (val >= 1000000000) {
+    const b = val / 1000000000;
+    return `${Number.isInteger(b) ? b : +b.toFixed(2)}B`;
+  }
+  if (val >= 1000000) {
+    const m = val / 1000000;
+    return `${Number.isInteger(m) ? m : +m.toFixed(2)}M`;
+  }
+  const k = Math.round(val / 1000);
+  return `${k}K`;
+}
+
+export function getPlaqueInnerBounds(bucket, scale = 0.5) {
+  const halfW = (PLAQUE_W * scale) / 2;
+  const halfH = (PLAQUE_H * scale) / 2;
+  return {
+    minX: bucket.x + halfW + 10,
+    maxX: bucket.x + bucket.w - halfW - 10,
+    minY: bucket.y + halfH + 22,
+    maxY: bucket.y + bucket.h - halfH - 76,
+  };
 }
 
 export function sumChips(chips) {
@@ -196,9 +246,11 @@ export function drawPileBubble(ctx, pile, opts = {}) {
   const fs = compact ? 16 : 21;
   const pillW = Math.max(compact ? 54 : 76, totalStr.length * (compact ? 11 : 14) + (compact ? 16 : 24));
   const pillH = compact ? 24 : 34;
+  // Clamp horizontally so wide totals near canvas edges never clip off-screen
+  const cx = chipClamp(pile.x, pillW / 2 + 8, 800 - pillW / 2 - 8);
   const py = pile.y + chipR * scale + (compact ? 4 : 7);
 
-  roundRect(ctx, pile.x - pillW / 2, py, pillW, pillH, pillH / 2);
+  roundRect(ctx, cx - pillW / 2, py, pillW, pillH, pillH / 2);
   ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
   ctx.fill();
   ctx.lineWidth = 1.5;
@@ -208,7 +260,96 @@ export function drawPileBubble(ctx, pile, opts = {}) {
   ctx.font = `700 ${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(totalStr, pile.x, py + pillH / 2 + 1);
+  ctx.fillText(totalStr, cx, py + pillH / 2 + 1);
+}
+
+export function drawPlaque(ctx, plaque, isDragged = false, isMergeTarget = false, isWin = false) {
+  const scale = isDragged ? Math.max(plaque.scale, 0.94) * 1.05 : plaque.scale;
+  const isBig = plaque.value >= 1000000;
+  const isBillion = plaque.value >= 100000000;
+  const body = isBillion ? '#3B0764' : isBig ? '#1E3A5F' : '#134E4A';
+  const rim = isBillion ? '#F59E0B' : isBig ? '#FACC15' : '#5EEAD4';
+  const skirt = isBillion ? '#1E0333' : isBig ? '#0F1D30' : '#092B29';
+  const label = formatPlaqueShort(plaque.value);
+
+  ctx.save();
+  ctx.translate(plaque.x, plaque.y);
+  ctx.scale(scale, scale);
+
+  const hw = PLAQUE_W / 2;
+  const hh = PLAQUE_H / 2;
+
+  // Drop shadow
+  roundRect(ctx, -hw + (isDragged ? 4 : 2), -hh + (isDragged ? 12 : 7), PLAQUE_W, PLAQUE_H, 14);
+  ctx.fillStyle = isDragged ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.28)';
+  ctx.fill();
+
+  if (isMergeTarget) {
+    roundRect(ctx, -hw - 8, -hh - 8, PLAQUE_W + 16, PLAQUE_H + 16, 18);
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.95)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  } else if (isWin) {
+    roundRect(ctx, -hw - 8, -hh - 8, PLAQUE_W + 16, PLAQUE_H + 16, 18);
+    ctx.strokeStyle = '#4ADE80';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+  }
+
+  // Side thickness skirt
+  roundRect(ctx, -hw, -hh + 6, PLAQUE_W, PLAQUE_H, 14);
+  ctx.fillStyle = skirt;
+  ctx.fill();
+
+  // Main plaque face
+  roundRect(ctx, -hw, -hh, PLAQUE_W, PLAQUE_H, 14);
+  ctx.fillStyle = body;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = rim;
+  ctx.stroke();
+
+  // Inner casino inlay border
+  roundRect(ctx, -hw + 8, -hh + 8, PLAQUE_W - 16, PLAQUE_H - 16, 9);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+  ctx.stroke();
+
+  // Side decorative stripe notches
+  ctx.fillStyle = rim;
+  ctx.fillRect(-hw + 3, -12, 4, 24);
+  ctx.fillRect(hw - 7, -12, 4, 24);
+
+  // Short crisp face value
+  ctx.fillStyle = '#F8FAFC';
+  const fs = label.length >= 6 ? 24 : label.length >= 5 ? 28 : 32;
+  ctx.font = `800 ${fs}px system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, 1);
+
+  ctx.restore();
+}
+
+export function drawPlaqueBubble(ctx, plaque) {
+  const totalStr = formatChipValue(plaque.value);
+  const fs = 21;
+  const pillW = Math.max(88, totalStr.length * 14 + 24);
+  const pillH = 34;
+  const cx = chipClamp(plaque.x, pillW / 2 + 8, 800 - pillW / 2 - 8);
+  const py = plaque.y + (PLAQUE_H * plaque.scale) / 2 + 7;
+
+  roundRect(ctx, cx - pillW / 2, py, pillW, pillH, pillH / 2);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.42)';
+  ctx.stroke();
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = `700 ${fs}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(totalStr, cx, py + pillH / 2 + 1);
 }
 
 export function drawEffectRings(ctx, effects) {
@@ -228,7 +369,7 @@ export function drawEffectRings(ctx, effects) {
   }
 }
 
-// Reusable tactile chip-stacking engine shared across Chips, Roulette, and future table games
+// Reusable tactile chip-stacking engine (with opt-in plaques, smart Sort, and 0.25s glide tweens)
 export class ChipTable {
   constructor(opts = {}) {
     this.chipR = opts.chipR ?? CHIP_R;
@@ -248,7 +389,7 @@ export class ChipTable {
     this.dragMinY = opts.dragMinY ?? 0;
     this.dragMaxY = opts.dragMaxY ?? 800;
 
-    // Optional integration hooks for host apps (e.g., Roulette betting spots, Chips buckets)
+    // Optional integration hooks for host apps (e.g., Chips buckets, Roulette betting spots)
     this.fullSizeBubbles = !!opts.fullSizeBubbles;
     this.scaleForPile = opts.scaleForPile ?? (() => 1);
     this.isLocked = opts.isLocked ?? (() => false);
@@ -258,16 +399,52 @@ export class ChipTable {
     this.zoneForPile = opts.zoneForPile ?? null;
     this.repelDistForPile = opts.repelDistForPile ?? null;
     this.popTarget = opts.popTarget ?? null;
+    this.onPop = opts.onPop ?? null;
     this.onDragMove = opts.onDragMove ?? null;
     this.onDropPile = opts.onDropPile ?? null;
     this.canInteract = opts.canInteract ?? (() => true);
 
+    // Smart Sort + visual glide settings
+    this.sortMaxKeep = opts.sortMaxKeep ?? SORT_MAX_KEEP;
+    this.maxChipsPerSortPile = opts.maxChipsPerSortPile ?? MAX_CHIPS_PER_SORT_PILE;
+    this.sortGlideDuration = opts.sortGlideDuration ?? SORT_GLIDE_DURATION;
+    this.sortRowCap = opts.sortRowCap ?? 7;
+    this.sortRowGapY = opts.sortRowGapY ?? 124;
+    this.maxChipsPerPayoutPile = opts.maxChipsPerPayoutPile ?? MAX_CHIPS_PER_PAYOUT_PILE;
+
+    // Opt-in high-value plaque mechanics (max 2 plaques, 50K-100K bounds, 10K rounding)
+    this.enablePlaques = !!opts.enablePlaques;
+    this.plaqueRestY = opts.plaqueRestY ?? 532;
+    this.plaqueMintThreshold = opts.plaqueMintThreshold ?? PLAQUE_MINT_THRESHOLD;
+    this.plaqueKeepChips = opts.plaqueKeepChips ?? PLAQUE_KEEP_CHIPS;
+    this.plaqueBreakThreshold = opts.plaqueBreakThreshold ?? PLAQUE_BREAK_THRESHOLD;
+    this.plaqueStep = opts.plaqueStep ?? PLAQUE_STEP;
+    this.maxPlaques = opts.maxPlaques ?? MAX_PLAQUES;
+    this.plaqueScaleFor = opts.plaqueScaleFor ?? ((pl) => (pl.bucket ? 0.5 : 1));
+    this.plaqueBoundsFor = opts.plaqueBoundsFor ?? null;
+    this.canDragPlaque = opts.canDragPlaque ?? ((pl) => this.canDragPile(pl));
+    this.isPlaqueWin = opts.isPlaqueWin ?? (() => false);
+    this.isPlaqueSplitBlocked = opts.isPlaqueSplitBlocked ?? (() => this.plaques.some((pl) => !!pl.bucket));
+    this.onDropPlaque = opts.onDropPlaque ?? null;
+    this.isPileFree = opts.isPileFree ?? ((p) => !p.bucket);
+    this.isPlaqueFree = opts.isPlaqueFree ?? ((pl) => !pl.bucket);
+    this.chipDropToPlaque = opts.chipDropToPlaque ?? this.enablePlaques;
+
     this.nextPileId = 1;
     this.piles = [];
     this.effects = [];
+    this.sortGlides = [];
     this.drag = null; // { pointerId, pile, startX, startY, offsetX, offsetY, holdTime, converted, moved, snapTargetId }
     this.lastTap = { time: -10, x: 0, y: 0, pileId: null };
     this.activePointers = new Map();
+
+    // Plaque runtime state
+    this.plaques = [];
+    this.nextPlaqueId = 1;
+    this.plaqueDrag = null;
+    this.hoverPlaqueId = null;
+    this.plaquePointers = new Set();
+    this.lastPlaqueTap = { time: -10, x: 0, y: 0, plaqueId: null };
   }
 
   makePile(x, y, chips, extra = {}) {
@@ -284,9 +461,29 @@ export class ChipTable {
     return pile;
   }
 
+  makePlaque(x, y, value, extra = {}) {
+    const plaque = {
+      id: this.nextPlaqueId++,
+      x,
+      y,
+      tx: x,
+      ty: y,
+      value,
+      bucket: null,
+      ...extra,
+    };
+    plaque.scale = extra.scale ?? this.plaqueScaleFor(plaque);
+    return plaque;
+  }
+
   resetBankroll() {
     this.drag = null;
     this.effects = [];
+    this.sortGlides = [];
+    this.plaques = [];
+    this.plaqueDrag = null;
+    this.hoverPlaqueId = null;
+    this.lastPlaqueTap = { time: -10, x: 0, y: 0, plaqueId: null };
     this.piles = CHIP_DEFS.map((def, i) => {
       const x = this.trayX(i);
       const chips = Array(def.start).fill(def.value);
@@ -296,6 +493,7 @@ export class ChipTable {
 
   sortTray(keepPile = () => false) {
     this.drag = null;
+    this.sortGlides = [];
     const kept = [];
     const counts = new Map(CHIP_DEFS.map((d) => [d.value, 0]));
     for (const p of this.piles) {
@@ -318,6 +516,176 @@ export class ChipTable {
     });
   }
 
+  // Consolidate excess lower denominations upward with 0.25s visual-only glide tweens.
+  // Logical piles sit immediately at their final destinations so interaction works mid-glide.
+  sortSmart() {
+    const betPiles = this.piles.filter((p) => !this.isPileFree(p) && p.chips.length > 0);
+    const counts = new Map(CHIP_DEFS.map((d) => [d.value, 0]));
+    const oldChips = [];
+    let freeCount = 0;
+
+    for (const p of this.piles) {
+      if (!this.isPileFree(p)) continue;
+      for (let i = 0; i < p.chips.length; i++) {
+        const v = p.chips[i];
+        counts.set(v, (counts.get(v) || 0) + 1);
+        oldChips.push({ value: v, x: p.x, y: p.y - i * this.stackStepY, used: false });
+        freeCount += 1;
+      }
+    }
+
+    const freePlaques = this.enablePlaques ? this.plaques.filter((pl) => this.isPlaqueFree(pl)) : [];
+    if (freeCount === 0 && freePlaques.length === 0) return false;
+
+    for (let i = 0; i < CHIP_DEFS.length - 1; i++) {
+      const def = CHIP_DEFS[i];
+      const next = CHIP_DEFS[i + 1];
+      const maxKeep = this.sortMaxKeep.get(def.value) ?? 5;
+      const ratio = Math.round(next.value / def.value);
+      const count = counts.get(def.value) || 0;
+      if (count > maxKeep && count >= ratio) {
+        const excess = count - maxKeep;
+        const groups = Math.ceil(excess / ratio);
+        const usableGroups = Math.min(groups, Math.floor(count / ratio));
+        if (usableGroups > 0) {
+          counts.set(def.value, count - usableGroups * ratio);
+          counts.set(next.value, (counts.get(next.value) || 0) + usableGroups);
+        }
+      }
+    }
+
+    const freeStacks = [];
+    for (const def of CHIP_DEFS) {
+      let remaining = counts.get(def.value) || 0;
+      while (remaining > 0) {
+        const chunk = Math.min(remaining, this.maxChipsPerSortPile);
+        freeStacks.push({ value: def.value, chips: Array(chunk).fill(def.value) });
+        remaining -= chunk;
+      }
+    }
+
+    const takeSource = (value, tx, ty) => {
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (let i = 0; i < oldChips.length; i++) {
+        const oc = oldChips[i];
+        if (oc.used || oc.value !== value) continue;
+        const d = (oc.x - tx) * (oc.x - tx) + (oc.y - ty) * (oc.y - ty);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx === -1) {
+        for (let i = 0; i < oldChips.length; i++) {
+          const oc = oldChips[i];
+          if (oc.used) continue;
+          const d = (oc.x - tx) * (oc.x - tx) + (oc.y - ty) * (oc.y - ty);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+      }
+      if (bestIdx === -1) return null;
+      oldChips[bestIdx].used = true;
+      return oldChips[bestIdx];
+    };
+
+    const newFreePiles = [];
+    const nextGlides = [];
+    for (let idx = 0; idx < freeStacks.length; idx++) {
+      const row = Math.floor(idx / this.sortRowCap);
+      const col = idx % this.sortRowCap;
+      const rowCount = Math.min(this.sortRowCap, freeStacks.length - row * this.sortRowCap);
+      const spacing = rowCount <= 7 ? 108 : 96;
+      const startX = 400 - ((rowCount - 1) * spacing) / 2;
+      const tx = chipClamp(startX + col * spacing, this.minX, this.maxX);
+      const ty = chipClamp(this.trayY - row * this.sortRowGapY, this.minY, this.maxY);
+      const s = freeStacks[idx];
+      const p = this.makePile(tx, ty, s.chips, { homeDenom: s.value, bucket: null });
+      p.tx = tx;
+      p.ty = ty;
+      newFreePiles.push(p);
+
+      // Build per-chip visual glide tweens; skip piles whose chips didn't move
+      const pileGlides = [];
+      let anyMoved = false;
+      for (let i = 0; i < s.chips.length; i++) {
+        const destY = ty - i * this.stackStepY;
+        const src = takeSource(s.value, tx, destY);
+        const sx = src ? src.x : tx;
+        const sy = src ? src.y : destY;
+        if (Math.hypot(sx - tx, sy - destY) > 1.5) anyMoved = true;
+        pileGlides.push({
+          pileId: p.id,
+          value: s.chips[i],
+          sx,
+          sy,
+          tx,
+          ty: destY,
+          isTop: i === s.chips.length - 1,
+          hasBelow: i > 0,
+          consumed: false,
+          t: 0,
+          dur: this.sortGlideDuration,
+        });
+      }
+      if (anyMoved) nextGlides.push(...pileGlides);
+    }
+
+    // Glide a capped number of absorbed lower chips into the nearest consolidated pile
+    const leftovers = oldChips.filter((oc) => !oc.used).slice(0, 24);
+    for (const oc of leftovers) {
+      let bestPile = null;
+      let bestDist = Infinity;
+      for (const p of newFreePiles) {
+        if (p.homeDenom <= oc.value) continue;
+        const d = (p.x - oc.x) * (p.x - oc.x) + (p.y - oc.y) * (p.y - oc.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPile = p;
+        }
+      }
+      if (bestPile) {
+        nextGlides.unshift({
+          pileId: null,
+          value: oc.value,
+          sx: oc.x,
+          sy: oc.y,
+          tx: bestPile.x,
+          ty: bestPile.y,
+          isTop: true,
+          hasBelow: false,
+          consumed: true,
+          t: 0,
+          dur: this.sortGlideDuration,
+        });
+      }
+    }
+
+    this.drag = null;
+    this.piles = betPiles.concat(newFreePiles);
+    this.sortGlides = nextGlides;
+
+    if (this.enablePlaques) {
+      if (this.autoMintPlaques()) {
+        this.sortGlides = [];
+      }
+      const remainingFree = this.plaques.filter((pl) => this.isPlaqueFree(pl));
+      if (remainingFree.length === 1) {
+        remainingFree[0].tx = 400;
+        remainingFree[0].ty = this.plaqueRestY;
+      } else if (remainingFree.length === 2) {
+        remainingFree[0].tx = 300;
+        remainingFree[0].ty = this.plaqueRestY;
+        remainingFree[1].tx = 500;
+        remainingFree[1].ty = this.plaqueRestY;
+      }
+    }
+    return true;
+  }
+
   bringPileToTop(pile) {
     const idx = this.piles.indexOf(pile);
     if (idx >= 0 && idx < this.piles.length - 1) {
@@ -329,7 +697,33 @@ export class ChipTable {
   getTotalValue() {
     let total = 0;
     for (const p of this.piles) total += sumChips(p.chips);
+    if (this.enablePlaques) {
+      for (const pl of this.plaques) total += pl.value;
+    }
     return total;
+  }
+
+  hasFreeItems() {
+    if (this.piles.some((p) => this.isPileFree(p) && p.chips.length > 0)) return true;
+    return this.enablePlaques && this.plaques.some((pl) => this.isPlaqueFree(pl));
+  }
+
+  clearSortGlides() {
+    this.sortGlides = [];
+  }
+
+  cancelGlidesForPile(pileId) {
+    if (this.sortGlides.length === 0) return;
+    this.sortGlides = this.sortGlides.filter((g) => g.pileId !== pileId);
+  }
+
+  updateSortGlides(dt) {
+    if (this.sortGlides.length === 0) return;
+    for (let i = this.sortGlides.length - 1; i >= 0; i--) {
+      const g = this.sortGlides[i];
+      g.t += dt / g.dur;
+      if (g.t >= 1) this.sortGlides.splice(i, 1);
+    }
   }
 
   hitTestPile(x, y) {
@@ -364,16 +758,15 @@ export class ChipTable {
     }
     const topY = pile.y - pile.chips.length * this.stackStepY;
     const popped = this.makePile(pile.x, topY, poppedChips);
+    if (this.onPop) this.onPop(pile, popped);
     if (this.popTarget) {
       const tgt = this.popTarget(pile, popped);
       popped.tx = tgt.x;
       popped.ty = tgt.y;
     } else if (pile.y >= 540) {
-      // Pop tray chips upward onto the open felt
       popped.tx = chipClamp(pile.x, this.minX, this.maxX);
       popped.ty = chipClamp(pile.y - (this.repelDist + 20), this.minY, 520);
     } else {
-      // Pop table chips cleanly to the side so they don't immediately re-snap
       const dir = pile.x > 620 ? -1 : 1;
       popped.tx = chipClamp(pile.x + dir * (this.repelDist + 6), this.minX, this.maxX);
       popped.ty = chipClamp(pile.y, this.minY, this.maxY);
@@ -410,6 +803,290 @@ export class ChipTable {
     return { minX: this.minX, maxX: this.maxX, minY: this.minY, maxY: this.maxY };
   }
 
+  getPlaqueBounds(plaque) {
+    if (this.plaqueBoundsFor) {
+      const b = this.plaqueBoundsFor(plaque);
+      if (b) return b;
+    }
+    const hw = PLAQUE_W / 2;
+    const hh = PLAQUE_H / 2;
+    return {
+      minX: hw + 14,
+      maxX: 800 - hw - 14,
+      minY: this.minY,
+      maxY: 800 - (hh + 7 + 34 + 8),
+    };
+  }
+
+  hitTestPlaque(x, y) {
+    const ordered = this.plaques.slice().sort((a, b) => b.y - a.y || b.id - a.id);
+    for (const pl of ordered) {
+      const hw = (PLAQUE_W * pl.scale) / 2 + 8;
+      const hh = (PLAQUE_H * pl.scale) / 2 + 8;
+      if (x >= pl.x - hw && x <= pl.x + hw && y >= pl.y - hh && y <= pl.y + hh) {
+        return pl;
+      }
+    }
+    return null;
+  }
+
+  hitTestFreePlaque(x, y) {
+    const ordered = this.plaques
+      .filter((pl) => this.isPlaqueFree(pl))
+      .sort((a, b) => b.y - a.y || b.id - a.id);
+    for (const pl of ordered) {
+      const hw = (PLAQUE_W * pl.scale) / 2 + 10;
+      const hh = (PLAQUE_H * pl.scale) / 2 + 10;
+      if (x >= pl.x - hw && x <= pl.x + hw && y >= pl.y - hh && y <= pl.y + hh) {
+        return pl;
+      }
+    }
+    return null;
+  }
+
+  spawnLooseChipAmount(amount, originX = 400, originY = this.trayY - 24) {
+    const chips = amountToChips(amount, Infinity);
+    for (let i = 0; i < chips.length; i += this.maxChipsPerPayoutPile) {
+      const chunk = chips.slice(i, i + this.maxChipsPerPayoutPile);
+      const offsetX = ((Math.floor(i / this.maxChipsPerPayoutPile) % 5) - 2) * 86;
+      const pile = this.makePile(originX, originY, chunk, { bucket: null });
+      pile.tx = chipClamp(originX + offsetX, this.minX, this.maxX);
+      pile.ty = chipClamp(this.minY + 120, this.minY, this.maxY);
+      this.piles.push(pile);
+    }
+  }
+
+  // Enforce hard plaque bounds on free piles: dissolve <50K plaques, mint/top up at >=100K chips
+  autoMintPlaques() {
+    if (!this.enablePlaques) return false;
+    let changed = false;
+
+    const keptPlaques = [];
+    for (const pl of this.plaques) {
+      if (this.isPlaqueFree(pl) && pl.value < this.plaqueBreakThreshold) {
+        this.spawnLooseChipAmount(pl.value, pl.x, this.trayY - 24);
+        changed = true;
+      } else {
+        keptPlaques.push(pl);
+      }
+    }
+    this.plaques = keptPlaques;
+
+    let freeChipTotal = 0;
+    const lockedPiles = [];
+    for (const p of this.piles) {
+      if (!this.isPileFree(p)) lockedPiles.push(p);
+      else freeChipTotal += sumChips(p.chips);
+    }
+    if (freeChipTotal < this.plaqueMintThreshold) return changed;
+
+    const freePlaques = this.plaques.filter((pl) => this.isPlaqueFree(pl));
+    if (freePlaques.length === 0 && this.plaques.length >= this.maxPlaques) {
+      return changed;
+    }
+
+    const mint = Math.floor((freeChipTotal - this.plaqueKeepChips) / this.plaqueStep) * this.plaqueStep;
+    if (mint <= 0) return changed;
+    const leftover = freeChipTotal - mint;
+
+    if (freePlaques.length > 0) {
+      freePlaques.slice().sort((a, b) => b.value - a.value)[0].value += mint;
+    } else {
+      this.plaques.push(this.makePlaque(400, this.plaqueRestY, mint, { bucket: null }));
+    }
+
+    this.piles = lockedPiles;
+    if (leftover > 0) {
+      this.spawnLooseChipAmount(leftover, 400, this.trayY - 24);
+    }
+    return true;
+  }
+
+  // Double-tap splits a plaque in half (disabled if any plaque is in a betting area)
+  doubleTapPlaque(plaque) {
+    if (!this.enablePlaques || !plaque) return false;
+    if (this.isPlaqueSplitBlocked()) return false;
+
+    const units = Math.round(plaque.value / this.plaqueStep);
+    const halfSmall = Math.floor(units / 2) * this.plaqueStep;
+    const halfLarge = plaque.value - halfSmall;
+    if (halfSmall <= 0) return false;
+
+    if (this.plaques.length === 1) {
+      if (halfSmall >= this.plaqueBreakThreshold) {
+        plaque.value = halfLarge;
+        plaque.tx = chipClamp(plaque.x - 92, PLAQUE_W / 2 + 14, 800 - PLAQUE_W / 2 - 14);
+        const second = this.makePlaque(plaque.x, plaque.y, halfSmall, { bucket: null });
+        second.tx = chipClamp(plaque.x + 92, PLAQUE_W / 2 + 14, 800 - PLAQUE_W / 2 - 14);
+        second.ty = plaque.y;
+        this.plaques.push(second);
+      } else if (halfLarge >= this.plaqueBreakThreshold) {
+        plaque.value = halfLarge;
+        this.spawnLooseChipAmount(halfSmall, plaque.x, this.trayY - 24);
+      } else {
+        this.plaques = this.plaques.filter((pl) => pl.id !== plaque.id);
+        this.spawnLooseChipAmount(plaque.value, plaque.x, this.trayY - 24);
+      }
+      return true;
+    }
+
+    const other = this.plaques.find((pl) => pl.id !== plaque.id);
+    if (!other) return false;
+    other.value += halfLarge;
+    if (halfSmall >= this.plaqueBreakThreshold) {
+      plaque.value = halfSmall;
+    } else {
+      this.plaques = this.plaques.filter((pl) => pl.id !== plaque.id);
+      this.spawnLooseChipAmount(halfSmall, plaque.x, this.trayY - 24);
+    }
+    return true;
+  }
+
+  // Drop >=10,000 chips onto a free plaque: add 10K multiples, leave <10K change as chips
+  tryAbsorbPileIntoPlaque(pile) {
+    if (!this.enablePlaques || !this.chipDropToPlaque || !pile) return false;
+    const hitPlaque = this.hitTestFreePlaque(pile.x, pile.y);
+    if (!hitPlaque) return false;
+    const total = sumChips(pile.chips);
+    const add = Math.floor(total / this.plaqueStep) * this.plaqueStep;
+    if (add <= 0) return false;
+
+    const change = total - add;
+    hitPlaque.value += add;
+    pile.chips = [];
+    if (change > 0) {
+      const changeX = chipClamp(hitPlaque.x, this.minX, this.maxX);
+      const changeY = chipClamp(hitPlaque.y + PLAQUE_H / 2 + this.chipR + 24, this.minY, this.maxY);
+      const changePile = this.makePile(hitPlaque.x, hitPlaque.y + 18, amountToChips(change, Infinity), { bucket: null });
+      changePile.tx = changeX;
+      changePile.ty = changeY;
+      this.piles.push(changePile);
+    }
+    return true;
+  }
+
+  handlePlaqueInput(touches, simTime) {
+    if (!this.enablePlaques) return touches;
+
+    const currentIds = new Set(touches.map((t) => t.id));
+    const newTouches = [];
+    for (const t of touches) {
+      if (!this.plaquePointers.has(t.id)) newTouches.push(t);
+      this.plaquePointers.add(t.id);
+    }
+
+    const unclaimed = [];
+    const canPick = this.canInteract() && !this.plaqueDrag && !this.drag;
+    for (const t of newTouches) {
+      if (canPick) {
+        const hit = this.hitTestPlaque(t.x, t.y);
+        if (hit && this.canDragPlaque(hit)) {
+          this.plaqueDrag = {
+            pointerId: t.id,
+            plaque: hit,
+            startX: t.x,
+            startY: t.y,
+            offsetX: hit.x - t.x,
+            offsetY: hit.y - t.y,
+            moved: false,
+            mergeTargetId: null,
+          };
+          continue;
+        }
+      }
+      unclaimed.push(t);
+    }
+
+    if (this.plaqueDrag) {
+      const d = this.plaqueDrag;
+      const pl = d.plaque;
+      const pt = touches.find((t) => t.id === d.pointerId);
+      if (pt) {
+        if (Math.hypot(pt.x - d.startX, pt.y - d.startY) > PLAQUE_TAP_MOVE_LIMIT) {
+          d.moved = true;
+        }
+        pl.x = pt.x + d.offsetX;
+        pl.y = pt.y + d.offsetY;
+        pl.tx = pl.x;
+        pl.ty = pl.y;
+        const mergeTarget = d.moved
+          ? this.plaques.find(
+              (other) =>
+                other !== pl &&
+                this.canDragPlaque(other) &&
+                Math.hypot(pl.x - other.x, pl.y - other.y) <= PLAQUE_MERGE_DIST
+            )
+          : null;
+        d.mergeTargetId = mergeTarget ? mergeTarget.id : null;
+      } else {
+        if (!d.moved) {
+          const dtTap = simTime - this.lastPlaqueTap.time;
+          if (dtTap <= PLAQUE_DOUBLE_TAP_WINDOW && this.lastPlaqueTap.plaqueId === pl.id) {
+            this.doubleTapPlaque(pl);
+            this.lastPlaqueTap = { time: -10, x: 0, y: 0, plaqueId: null };
+          } else {
+            this.lastPlaqueTap = { time: simTime, x: d.startX, y: d.startY, plaqueId: pl.id };
+          }
+        } else {
+          const mergeTarget = this.plaques.find(
+            (other) =>
+              other !== pl &&
+              this.canDragPlaque(other) &&
+              Math.hypot(pl.x - other.x, pl.y - other.y) <= PLAQUE_MERGE_DIST
+          );
+          if (mergeTarget) {
+            mergeTarget.value += pl.value;
+            this.plaques = this.plaques.filter((item) => item.id !== pl.id);
+          } else if (!this.onDropPlaque || !this.onDropPlaque(pl, d)) {
+            const b = this.getPlaqueBounds(pl);
+            pl.tx = chipClamp(pl.x, b.minX, b.maxX);
+            pl.ty = chipClamp(pl.y, b.minY, b.maxY);
+          }
+        }
+        this.plaqueDrag = null;
+      }
+    }
+
+    for (const id of Array.from(this.plaquePointers)) {
+      if (!currentIds.has(id)) this.plaquePointers.delete(id);
+    }
+
+    return unclaimed;
+  }
+
+  updatePlaques(dt) {
+    if (!this.enablePlaques) return;
+    const ease = 1 - Math.exp(-14 * dt);
+    const dragged = this.plaqueDrag ? this.plaqueDrag.plaque : null;
+    for (const pl of this.plaques) {
+      if (pl === dragged) continue;
+      const b = this.getPlaqueBounds(pl);
+      pl.tx = chipClamp(pl.tx, b.minX, b.maxX);
+      pl.ty = chipClamp(pl.ty, b.minY, b.maxY);
+      pl.x += (pl.tx - pl.x) * ease;
+      pl.y += (pl.ty - pl.y) * ease;
+      const targetScale = this.plaqueScaleFor(pl);
+      pl.scale += (targetScale - pl.scale) * ease;
+    }
+
+    if (this.plaques.length === 2) {
+      const [a, b] = this.plaques;
+      if (a !== dragged && b !== dragged && this.isPlaqueFree(a) && this.isPlaqueFree(b) && this.canInteract()) {
+        const dx = b.tx - a.tx;
+        const dy = b.ty - a.ty;
+        const minX = PLAQUE_W + 18;
+        if (Math.abs(dy) < PLAQUE_H && Math.abs(dx) < minX) {
+          const push = (minX - Math.abs(dx)) * Math.min(1, 8 * dt) * 0.5;
+          const sign = dx >= 0 ? 1 : -1;
+          const ba = this.getPlaqueBounds(a);
+          const bb = this.getPlaqueBounds(b);
+          a.tx = chipClamp(a.tx - sign * push, ba.minX, ba.maxX);
+          b.tx = chipClamp(b.tx + sign * push, bb.minX, bb.maxX);
+        }
+      }
+    }
+  }
+
   applyRepel(dt) {
     const draggedPile = this.drag ? this.drag.pile : null;
     const n = this.piles.length;
@@ -420,7 +1097,6 @@ export class ChipTable {
       const za = this.zoneForPile ? this.zoneForPile(a) : null;
       const ra = this.repelDistForPile ? this.repelDistForPile(a) : this.repelDist;
 
-      // Gently clamp piles inside their zone even when alone (e.g., drifting away from bucket edges)
       a.tx = chipClamp(a.tx, ba.minX, ba.maxX);
       a.ty = chipClamp(a.ty, ba.minY, ba.maxY);
 
@@ -454,7 +1130,6 @@ export class ChipTable {
 
   spawnEffect(pile, kind, chipValue) {
     const def = CHIP_MAP.get(chipValue) || CHIP_DEFS[0];
-    // High-contrast ring color so dark black/brown chips read clearly on felt
     const color = chipValue === 100 || chipValue === 5000 ? '#FDE68A' : def.fill;
     const s = this.scaleForPile(pile);
     this.effects.push({
@@ -503,6 +1178,8 @@ export class ChipTable {
   update(dt) {
     this.applyRepel(dt);
     this.updateEffects(dt);
+    this.updateSortGlides(dt);
+    this.updatePlaques(dt);
     const ease = 1 - Math.exp(-14 * dt);
     const draggedPile = this.drag ? this.drag.pile : null;
     for (const p of this.piles) {
@@ -514,7 +1191,7 @@ export class ChipTable {
     }
   }
 
-  // Handle pointer input for chips (pass newTouches if caller intercepted buttons first)
+  // Handle pointer input for plaques + chips (pass newTouches if caller intercepted buttons first)
   handleInput(dt, touches, simTime, newTouches = null) {
     const currentIds = new Set(touches.map((t) => t.id));
     let starts = newTouches;
@@ -530,12 +1207,18 @@ export class ChipTable {
       }
     }
 
+    if (this.enablePlaques) {
+      const afterPlaques = this.handlePlaqueInput(touches, simTime);
+      starts = starts.filter((t) => afterPlaques.includes(t));
+    }
+
     if (this.canInteract()) {
       for (const t of starts) {
-        if (this.drag) continue;
+        if (this.drag || this.plaqueDrag) continue;
         const hit = this.hitTestPile(t.x, t.y);
         if (!hit || hit.chips.length === 0 || !this.canDragPile(hit)) continue;
 
+        this.cancelGlidesForPile(hit.id);
         this.drag = {
           pointerId: t.id,
           pile: hit,
@@ -578,12 +1261,19 @@ export class ChipTable {
         dragged.ty = ny;
 
         if (this.drag.moved) {
+          if (this.enablePlaques && this.chipDropToPlaque && this.canInteract() && sumChips(dragged.chips) >= this.plaqueStep) {
+            const pl = this.hitTestFreePlaque(dragged.x, dragged.y);
+            this.hoverPlaqueId = pl ? pl.id : null;
+          } else {
+            this.hoverPlaqueId = null;
+          }
           if (this.onDragMove) this.onDragMove(dragged, this.drag);
           const target = this.findSnapTarget(dragged.x, dragged.y, dragged);
           this.drag.snapTargetId = target ? target.id : null;
         }
       } else {
         const d = this.drag;
+        this.hoverPlaqueId = null;
         if (!d.moved) {
           if (!d.converted) {
             const dtTap = simTime - this.lastTap.time;
@@ -596,7 +1286,8 @@ export class ChipTable {
             }
           }
         } else {
-          const handled = this.onDropPile ? this.onDropPile(dragged, d) : false;
+          const absorbed = this.canInteract() ? this.tryAbsorbPileIntoPlaque(dragged) : false;
+          const handled = absorbed || (this.onDropPile ? this.onDropPile(dragged, d) : false);
           if (!handled) {
             const target = this.findSnapTarget(dragged.x, dragged.y, dragged);
             if (target) {
@@ -624,8 +1315,13 @@ export class ChipTable {
   renderPiles(ctx, extraDraw = null) {
     const draggedPile = this.drag ? this.drag.pile : null;
     const snapId = this.drag ? this.drag.snapTargetId : null;
+    const glidingIds = new Set();
+    for (const g of this.sortGlides) {
+      if (g.pileId !== null) glidingIds.add(g.pileId);
+    }
+
     const drawOrder = this.piles
-      .filter((pl) => pl !== draggedPile)
+      .filter((pl) => pl !== draggedPile && !glidingIds.has(pl.id))
       .sort((a, b) => a.y - b.y || a.id - b.id);
 
     for (const pile of drawOrder) {
@@ -651,6 +1347,30 @@ export class ChipTable {
 
     if (extraDraw) extraDraw(ctx);
 
+    // Visual-only 0.25s ease-out Sort glides
+    for (const g of this.sortGlides) {
+      const prog = chipClamp(g.t, 0, 1);
+      const ease = 1 - Math.pow(1 - prog, 3);
+      const x = g.sx + (g.tx - g.sx) * ease;
+      const y = g.sy + (g.ty - g.sy) * ease;
+      if (!g.hasBelow) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x + 2, y + 9, this.chipR, 0, Math.PI * 2);
+        ctx.fillStyle = g.consumed ? 'rgba(0, 0, 0, 0.16)' : 'rgba(0, 0, 0, 0.24)';
+        ctx.fill();
+        ctx.restore();
+      }
+      if (g.consumed) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - prog);
+        drawChip(ctx, x, y, this.chipR, g.value, true, false, this.stackStepY);
+        ctx.restore();
+      } else {
+        drawChip(ctx, x, y, this.chipR, g.value, g.isTop, g.hasBelow, this.stackStepY);
+      }
+    }
+
     drawEffectRings(ctx, this.effects);
 
     // Draw total value bubbles in a final pass so they stay readable above nearby chips
@@ -667,6 +1387,27 @@ export class ChipTable {
         scale: this.scaleForPile(draggedPile),
         fullSizeBubble: this.fullSizeBubbles,
       });
+    }
+
+    // Draw plaques (Y-sorted; dragged plaque always on top) and exact clamped value bubbles
+    if (this.enablePlaques && this.plaques.length > 0) {
+      const draggedPlaque = this.plaqueDrag ? this.plaqueDrag.plaque : null;
+      const mergeId = this.plaqueDrag ? this.plaqueDrag.mergeTargetId : null;
+      const plaqueOrder = this.plaques
+        .filter((pl) => pl !== draggedPlaque)
+        .sort((a, b) => a.y - b.y || a.id - b.id);
+      for (const pl of plaqueOrder) {
+        drawPlaque(ctx, pl, false, pl.id === mergeId || pl.id === this.hoverPlaqueId, this.isPlaqueWin(pl));
+      }
+      if (draggedPlaque) {
+        drawPlaque(ctx, draggedPlaque, true, false, false);
+      }
+      for (const pl of plaqueOrder) {
+        drawPlaqueBubble(ctx, pl);
+      }
+      if (draggedPlaque) {
+        drawPlaqueBubble(ctx, draggedPlaque);
+      }
     }
   }
 }
