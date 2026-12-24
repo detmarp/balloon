@@ -6,7 +6,7 @@
   {"title": "Cards", "path": "./cards/", "status": "wip", "order": 5},
   {"title": "Chips", "path": "./chips/", "status": "wip", "order": 6},
   {"title": "Roulette", "path": "./roulette/", "status": "wip", "order": 7},
-  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 8},
+  {"title": "Alchemy", "path": "./alchemy/", "status": "wip", "order": 8},
   {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 9},
   {"title": "Paint", "path": "./paint/", "status": "wip", "order": 10},
   {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 11},

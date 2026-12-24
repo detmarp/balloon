@@ -108,5 +108,15 @@
     "--surface": "#175C36",
     "--bright": "#F8FAFC",
     "--dark": "#141417"
+  },
+  "alchemy": {
+    "--primary": "#7C3AED",
+    "--secondary": "#F59E0B",
+    "--header": "#EDE9FE",
+    "--border": "#C4B5FD",
+    "--bg": "#9A86FE",
+    "--surface": "#FFFFFF",
+    "--bright": "#FFFFFF",
+    "--dark": "#1E1B4B"
   }
 }

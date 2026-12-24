@@ -36,10 +36,12 @@ export function createFingerTracker(pad, logicalSize = 800, hooks = {}) {
     return i;
   }
 
+  const coordEl = (hooks && hooks.coordEl) || (pad && typeof pad.querySelector === 'function' && pad.querySelector('canvas')) || pad;
+
   function localPoint(e) {
-    const rect = pad.getBoundingClientRect();
-    const w = rect.width || pad.offsetWidth || 1;
-    const h = rect.height || pad.offsetHeight || 1;
+    const rect = coordEl.getBoundingClientRect();
+    const w = rect.width || coordEl.offsetWidth || 1;
+    const h = rect.height || coordEl.offsetHeight || 1;
     return {
       x: ((e.clientX - rect.left) / w) * logicalSize,
       y: ((e.clientY - rect.top) / h) * logicalSize,

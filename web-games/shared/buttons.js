@@ -26,10 +26,17 @@ export class CanvasButton {
     this.pointerId = null;
     this.pressed = false;
     this.cancelled = false;
+    this.hitPad = opts.hitPad ?? 4;
   }
 
   contains(x, y) {
-    return hitTest(this, x, y);
+    const pad = this.hitPad;
+    if (pad <= 0) return hitTest(this, x, y);
+    return hitTest(
+      { x: this.x - pad, y: this.y - pad, w: this.w + pad * 2, h: this.h + pad * 2 },
+      x,
+      y
+    );
   }
 
   draw(ctx, palette) {

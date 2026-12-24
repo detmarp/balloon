@@ -35,6 +35,25 @@ def load_shared_blocks(names: list[str]) -> list[str]:
     return blocks
 
 
+def collect_local_imports(raw_js: str) -> list[str]:
+    found: list[str] = []
+    for match in re.finditer(r"from\s+['\"]\./([\w.-]+\.js)['\"]", raw_js):
+        name = match.group(1)
+        if name not in found:
+            found.append(name)
+    return found
+
+
+def load_local_blocks(game_dir: str, names: list[str]) -> list[str]:
+    blocks: list[str] = []
+    for name in names:
+        mod_path = ROOT / game_dir / name
+        if not mod_path.exists():
+            raise FileNotFoundError(f'Missing local module: {game_dir}/{name}')
+        blocks.append(f'// --- {game_dir}/{name} ---\n{strip_esm(mod_path.read_text())}')
+    return blocks
+
+
 def find_app_class(raw_js: str, game_dir: str) -> str:
     match = re.search(r'^\s*export\s+class\s+(\w+)', raw_js, flags=re.MULTILINE)
     if not match:
@@ -75,6 +94,7 @@ def build(game_dir: str, inline: bool = False, out_path: str | None = None) -> s
 
     raw_game_js = (game_path / 'app.js').read_text()
     shared_blocks = load_shared_blocks(collect_shared_imports(raw_game_js))
+    local_blocks = load_local_blocks(game_dir, collect_local_imports(raw_game_js))
     cls_name = find_app_class(raw_game_js, game_dir)
     game_js = strip_esm(raw_game_js)
     extra_opts = 'inlineCap: true, backUrl: null' if inline else 'backUrl: null'
@@ -87,7 +107,7 @@ def build(game_dir: str, inline: bool = False, out_path: str | None = None) -> s
     boot_js = f'runApp({cls_name}, {{ ...APP_OPTIONS, {extra_opts} }});'
 
     css_block = f'{shell_css}\n\n{game_css}' if game_css else shell_css
-    parts = ([palettes_js.strip()] if palettes_js else []) + core_blocks + shared_blocks + [f'// --- {game_dir}/app.js ---\n{game_js}\n\n{boot_js}']
+    parts = ([palettes_js.strip()] if palettes_js else []) + core_blocks + shared_blocks + local_blocks + [f'// --- {game_dir}/app.js ---\n{game_js}\n\n{boot_js}']
     scripts = '\n\n'.join(parts)
 
     html = f"""<!DOCTYPE html>
@@ -140,11 +160,13 @@ def build_menu(inline: bool = False, out_path: str | None = None) -> str:
         for name in collect_shared_imports(raw_js):
             if name not in shared_names:
                 shared_names.append(name)
+        local_blocks = load_local_blocks(clean_dir, collect_local_imports(raw_js))
         cls_name = find_app_class(raw_js, clean_dir)
         game_js = strip_esm(raw_js)
+        body_js = '\n\n'.join(local_blocks + [game_js])
         key_json = safe_json_for_script(rel)
         factory_entries.append(
-            f'  {key_json}: function() {{\n{game_js}\n    return {{ AppClass: {cls_name}, options: APP_OPTIONS }};\n  }}'
+            f'  {key_json}: function() {{\n{body_js}\n    return {{ AppClass: {cls_name}, options: APP_OPTIONS }};\n  }}'
         )
 
     shared_blocks = load_shared_blocks(shared_names)
@@ -161,7 +183,7 @@ def build_menu(inline: bool = False, out_path: str | None = None) -> str:
     )
 
     if inline:
-        html = html.replace('<title>Web Games</title>', '<title>Web Games (Inline)</title>')
+        html = html.replace('<title>Web things</title>', '<title>Web things (Inline)</title>')
 
     inline_flag_js = 'true' if inline else 'false'
     bootstrap = (

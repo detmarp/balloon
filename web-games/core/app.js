@@ -371,18 +371,26 @@ export function runApp(AppClass, options = {}) {
       load(fallback = null) {
         if (isDemo) return fallback;
         const all = readStorageBlob();
-        return Object.prototype.hasOwnProperty.call(all, appStorageKey) ? all[appStorageKey] : fallback;
+        if (Object.prototype.hasOwnProperty.call(all, appStorageKey)) return all[appStorageKey];
+        const g = typeof window !== 'undefined' ? window : globalThis;
+        const mem = g.__WEB_GAMES_MEM_STORAGE__;
+        return mem && Object.prototype.hasOwnProperty.call(mem, appStorageKey) ? mem[appStorageKey] : fallback;
       },
       save(data) {
         if (isDemo) return false;
+        const g = typeof window !== 'undefined' ? window : globalThis;
+        if (!g.__WEB_GAMES_MEM_STORAGE__ || typeof g.__WEB_GAMES_MEM_STORAGE__ !== 'object') {
+          g.__WEB_GAMES_MEM_STORAGE__ = {};
+        }
+        g.__WEB_GAMES_MEM_STORAGE__[appStorageKey] = data;
         try {
-          if (typeof localStorage === 'undefined' || !localStorage) return false;
+          if (typeof localStorage === 'undefined' || !localStorage) return true;
           const all = readStorageBlob();
           all[appStorageKey] = data;
           localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
           return true;
         } catch (_) {
-          return false;
+          return true;
         }
       },
     },
