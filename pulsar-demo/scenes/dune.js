@@ -1,0 +1,557 @@
+import { Quasar } from '../../quasar/index.js';
+
+const MIN_NODES = 4;
+const MAX_NODES = 20;
+const DEFAULT_NODES = 8;
+const NODE_RADIUS = 25; // 50 logical units diameter
+const NODE_HIT_SIZE = 100; // invisible square touch area around each circle
+
+const NODE_COLOR_CLEAR = '#bef224'; // bright chartreuse (distinct from #32cd32 lime lines)
+const NODE_COLOR_CROSSED = '#ff5a26'; // bright red-orange (distinct from #ef4444 red lines)
+
+function drawButton(g, btn, label, disabled = false) {
+  const { x, y, w, h, down, inside, draggedOutside } = btn;
+  const r = 14;
+
+  g.beginPath();
+  if (typeof g.roundRect === 'function') {
+    g.roundRect(x, y, w, h, r);
+  } else {
+    g.rect(x, y, w, h);
+  }
+
+  if (disabled) {
+    g.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  } else if (down && inside) {
+    g.fillStyle = '#dbeafe';
+  } else if (draggedOutside) {
+    g.fillStyle = 'rgba(255, 255, 255, 0.6)';
+  } else {
+    g.fillStyle = '#ffffff';
+  }
+  g.fill();
+
+  g.strokeStyle = disabled ? '#9ca3af' : draggedOutside ? '#6b7280' : '#111827';
+  g.lineWidth = !disabled && down && inside ? 4.5 : 3;
+  g.stroke();
+
+  g.fillStyle = disabled ? '#9ca3af' : draggedOutside ? '#4b5563' : '#111827';
+  g.font = '700 28px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(label, x + w / 2, y + h / 2 + (!disabled && down && inside ? 2 : 0));
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function orient(ax, ay, bx, by, cx, cy) {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+function onSegment(ax, ay, bx, by, px, py) {
+  return (
+    px >= Math.min(ax, bx) - 1e-6 &&
+    px <= Math.max(ax, bx) + 1e-6 &&
+    py >= Math.min(ay, by) - 1e-6 &&
+    py <= Math.max(ay, by) + 1e-6
+  );
+}
+
+function segmentsIntersect(a, b, c, d) {
+  const o1 = orient(a.x, a.y, b.x, b.y, c.x, c.y);
+  const o2 = orient(a.x, a.y, b.x, b.y, d.x, d.y);
+  const o3 = orient(c.x, c.y, d.x, d.y, a.x, a.y);
+  const o4 = orient(c.x, c.y, d.x, d.y, b.x, b.y);
+
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) {
+    return true;
+  }
+
+  const eps = 1e-6;
+  if (Math.abs(o1) < eps && onSegment(a.x, a.y, b.x, b.y, c.x, c.y)) return true;
+  if (Math.abs(o2) < eps && onSegment(a.x, a.y, b.x, b.y, d.x, d.y)) return true;
+  if (Math.abs(o3) < eps && onSegment(c.x, c.y, d.x, d.y, a.x, a.y)) return true;
+  if (Math.abs(o4) < eps && onSegment(c.x, c.y, d.x, d.y, b.x, b.y)) return true;
+  return false;
+}
+
+function inCircumcircle(ax, ay, bx, by, cx, cy, px, py) {
+  const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  if (Math.abs(d) < 1e-12) return false;
+  const a2 = ax * ax + ay * ay;
+  const b2 = bx * bx + by * by;
+  const c2 = cx * cx + cy * cy;
+  const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+  const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+  const r2 = (ax - ux) * (ax - ux) + (ay - uy) * (ay - uy);
+  const dist2 = (px - ux) * (px - ux) + (py - uy) * (py - uy);
+  return dist2 <= r2 + 1e-12;
+}
+
+/**
+ * Generate a full planar graph for N nodes via 2D Bowyer-Watson Delaunay triangulation:
+ * - Scatters N points in 2D with minimum spacing (so interior nodes form naturally).
+ * - Computes the full Delaunay triangulation (up to 3N - 6 edges, guaranteed planar).
+ * - Discards the 2D positions; caller places the N nodes shuffled on the circle.
+ */
+function buildPlanarEdges(n) {
+  // 1. Sample N well-spaced random 2D points in [0, 1] x [0, 1]
+  const pts = [];
+  const minDistSq = 0.012;
+  for (let i = 0; i < n; i += 1) {
+    let px = Math.random();
+    let py = Math.random();
+    for (let tries = 0; tries < 25; tries += 1) {
+      const cx = Math.random();
+      const cy = Math.random();
+      let ok = true;
+      for (const q of pts) {
+        const dx = cx - q.x;
+        const dy = cy - q.y;
+        if (dx * dx + dy * dy < minDistSq) {
+          ok = false;
+          break;
+        }
+      }
+      px = cx;
+      py = cy;
+      if (ok) break;
+    }
+    pts.push({ x: px, y: py });
+  }
+
+  // 2. Super-triangle enclosing [0, 1] x [0, 1]
+  const s0 = n;
+  const s1 = n + 1;
+  const s2 = n + 2;
+  pts.push({ x: -10, y: -10 }, { x: 20, y: -10 }, { x: 0.5, y: 20 });
+
+  let triangles = [[s0, s1, s2]];
+
+  // 3. Bowyer-Watson incremental insertion
+  for (let i = 0; i < n; i += 1) {
+    const p = pts[i];
+    const bad = [];
+    const good = [];
+
+    for (const t of triangles) {
+      const a = pts[t[0]];
+      const b = pts[t[1]];
+      const c = pts[t[2]];
+      if (inCircumcircle(a.x, a.y, b.x, b.y, c.x, c.y, p.x, p.y)) {
+        bad.push(t);
+      } else {
+        good.push(t);
+      }
+    }
+
+    // Boundary edges of the polygonal hole (edges appearing in exactly 1 bad triangle)
+    const edgeCounts = new Map();
+    for (const t of bad) {
+      const triEdges = [
+        [t[0], t[1]],
+        [t[1], t[2]],
+        [t[2], t[0]],
+      ];
+      for (const [u, v] of triEdges) {
+        const key = u < v ? `${u},${v}` : `${v},${u}`;
+        const entry = edgeCounts.get(key);
+        if (entry) {
+          entry.count += 1;
+        } else {
+          edgeCounts.set(key, { u, v, count: 1 });
+        }
+      }
+    }
+
+    for (const entry of edgeCounts.values()) {
+      if (entry.count === 1) {
+        good.push([entry.u, entry.v, i]);
+      }
+    }
+    triangles = good;
+  }
+
+  // 4. Extract unique edges from triangles that don't touch the super-triangle
+  const seen = new Set();
+  const edges = [];
+  for (const t of triangles) {
+    if (t[0] >= n || t[1] >= n || t[2] >= n) continue;
+    const triEdges = [
+      [t[0], t[1]],
+      [t[1], t[2]],
+      [t[2], t[0]],
+    ];
+    for (const [u, v] of triEdges) {
+      const a = Math.min(u, v);
+      const b = Math.max(u, v);
+      const key = `${a},${b}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        edges.push({ a, b, crossed: false });
+      }
+    }
+  }
+
+  return edges;
+}
+
+export class DuneScene {
+  constructor(ctx) {
+    this.ctx = ctx;
+    const isApp = ctx.pulsar.mode === 'app';
+
+    this.q = new Quasar(ctx.el, {
+      context: '2d',
+      shortEdge: 800,
+      interactive: isApp,
+    });
+
+    this.count = DEFAULT_NODES;
+    this.generation = 0;
+    this.nodes = [];
+    this.edges = [];
+    this._needsInit = true;
+  }
+
+  _newGame(w, h, playTop, pad) {
+    this.generation += 1;
+    this.nodes = [];
+
+    const margin = 24;
+    const playW = Math.max(120, w - pad * 2);
+    const playH = Math.max(120, h - playTop - pad);
+    const cx = w / 2;
+    const cy = playTop + playH / 2;
+
+    const maxRx = playW / 2 - NODE_RADIUS - margin;
+    const maxRy = playH / 2 - NODE_RADIUS - margin;
+    const ringR = Math.max(40, Math.min(maxRx, maxRy, 310));
+
+    this.edges = buildPlanarEdges(this.count);
+
+    // Compute the N circle slot positions starting at 12 o'clock clockwise
+    const slots = [];
+    for (let i = 0; i < this.count; i += 1) {
+      const angle = -Math.PI / 2 + (i / this.count) * Math.PI * 2;
+      slots.push({
+        x: cx + Math.cos(angle) * ringR,
+        y: cy + Math.sin(angle) * ringR,
+      });
+    }
+
+    // Create nodes
+    for (let i = 0; i < this.count; i += 1) {
+      this.nodes.push({
+        id: i,
+        x: 0,
+        y: 0,
+        startX: 0,
+        startY: 0,
+        crossed: false,
+        dragPointerId: null,
+        dragOffsetX: 0,
+        dragOffsetY: 0,
+      });
+    }
+
+    // Uniform Fisher-Yates card shuffle of node IDs into the N circle slots
+    // (retry a few times if a small-N shuffle happens to land uncrossed)
+    const order = [];
+    for (let i = 0; i < this.count; i += 1) order.push(i);
+
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      for (let i = order.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = order[i];
+        order[i] = order[j];
+        order[j] = tmp;
+      }
+
+      for (let slotIdx = 0; slotIdx < this.count; slotIdx += 1) {
+        const node = this.nodes[order[slotIdx]];
+        const pos = slots[slotIdx];
+        node.x = pos.x;
+        node.y = pos.y;
+        node.startX = pos.x;
+        node.startY = pos.y;
+      }
+
+      this._updateCrossings();
+      if (this.edges.some((e) => e.crossed)) break;
+    }
+  }
+
+  _retry() {
+    for (const node of this.nodes) {
+      node.x = node.startX;
+      node.y = node.startY;
+      node.dragPointerId = null;
+    }
+  }
+
+  _updateCrossings() {
+    const byId = new Array(this.nodes.length);
+    for (const node of this.nodes) {
+      node.crossed = false;
+      byId[node.id] = node;
+    }
+    for (const edge of this.edges) {
+      edge.crossed = false;
+    }
+
+    for (let i = 0; i < this.edges.length; i += 1) {
+      const e1 = this.edges[i];
+      const a = byId[e1.a];
+      const b = byId[e1.b];
+      if (!a || !b) continue;
+
+      for (let j = i + 1; j < this.edges.length; j += 1) {
+        const e2 = this.edges[j];
+        // Adjacent edges sharing a node do not count as crossing
+        if (e1.a === e2.a || e1.a === e2.b || e1.b === e2.a || e1.b === e2.b) {
+          continue;
+        }
+        const c = byId[e2.a];
+        const d = byId[e2.b];
+        if (!c || !d) continue;
+
+        if (segmentsIntersect(a, b, c, d)) {
+          e1.crossed = true;
+          e2.crossed = true;
+          a.crossed = true;
+          b.crossed = true;
+          c.crossed = true;
+          d.crossed = true;
+        }
+      }
+    }
+
+    return byId;
+  }
+
+  draw() {
+    const touch = this.q.frame();
+    const g = this.q.ctx;
+    if (!g) return;
+
+    const isApp = this.ctx.pulsar.mode === 'app';
+    const w = this.q.logicalWidth;
+    const h = this.q.logicalHeight;
+    const pad = 28;
+
+    // Row 1 layout: title + Back button
+    const row1Y = pad;
+    const row1H = 64;
+    const backW = 140;
+
+    // Row 2 layout: [-  N  +]   [Retry]  [New Game]
+    const row2Y = row1Y + row1H + 18;
+    const row2H = 64;
+    const stepBtnW = 64;
+    const countW = 64;
+    const retryW = 136;
+    const newGameW = 196;
+
+    const minusX = pad;
+    const countX = minusX + stepBtnW;
+    const plusX = countX + countW;
+    const retryX = plusX + stepBtnW + 28;
+    const newGameX = retryX + retryW + 16;
+
+    const playTop = row2Y + row2H + 24;
+
+    if (this._needsInit) {
+      this._needsInit = false;
+      this._newGame(w, h, playTop, pad);
+    }
+
+    // Evaluate buttons (active in app mode, static rects in tile preview)
+    const evalBtn = (id, x, y, bw, bh) =>
+      isApp
+        ? this.q.rect(id, x, y, bw, bh, touch)
+        : { id, x, y, w: bw, h: bh, down: false, inside: false, draggedOutside: false, tapped: false };
+
+    const backBtn = evalBtn('dune-back', w - pad - backW, row1Y, backW, row1H);
+    if (backBtn.tapped) {
+      this.ctx.pulsar.back();
+      return;
+    }
+
+    const minusBtn = evalBtn('dune-minus', minusX, row2Y, stepBtnW, row2H);
+    const plusBtn = evalBtn('dune-plus', plusX, row2Y, stepBtnW, row2H);
+    const retryBtn = evalBtn('dune-retry', retryX, row2Y, retryW, row2H);
+    const newGameBtn = evalBtn('dune-new', newGameX, row2Y, newGameW, row2H);
+
+    if (minusBtn.tapped && this.count > MIN_NODES) {
+      this.count -= 1;
+      this._newGame(w, h, playTop, pad);
+    } else if (plusBtn.tapped && this.count < MAX_NODES) {
+      this.count += 1;
+      this._newGame(w, h, playTop, pad);
+    } else if (newGameBtn.tapped) {
+      this._newGame(w, h, playTop, pad);
+    } else if (retryBtn.tapped) {
+      this._retry();
+    }
+
+    // Update draggable nodes
+    if (isApp) {
+      const fingersById = new Map();
+      for (const f of touch.fingers) fingersById.set(f.id, f);
+
+      const claimed = new Set();
+      // 1. Continue active drags
+      for (const node of this.nodes) {
+        if (node.dragPointerId !== null) {
+          const f = fingersById.get(node.dragPointerId);
+          if (f) {
+            claimed.add(f.id);
+            node.x = clamp(f.x + node.dragOffsetX, pad + NODE_RADIUS, w - pad - NODE_RADIUS);
+            node.y = clamp(f.y + node.dragOffsetY, playTop + NODE_RADIUS, h - pad - NODE_RADIUS);
+          } else {
+            node.dragPointerId = null;
+          }
+        }
+      }
+
+      // 2. Check new grabs top-most first via invisible 100x100 Quasar touch rects
+      const halfHit = NODE_HIT_SIZE / 2;
+      const promoted = [];
+      for (let i = this.nodes.length - 1; i >= 0; i -= 1) {
+        const node = this.nodes[i];
+        const rectId = `dune-node-${this.generation}-${node.id}`;
+        const filteredTouch =
+          claimed.size === 0
+            ? touch
+            : {
+                ...touch,
+                fingers: touch.fingers.filter((f) => !claimed.has(f.id)),
+                down: touch.down.filter((f) => !claimed.has(f.id)),
+                up: touch.up.filter((f) => !claimed.has(f.id)),
+              };
+        const r = this.q.rect(rectId, node.x - halfHit, node.y - halfHit, NODE_HIT_SIZE, NODE_HIT_SIZE, filteredTouch);
+        if (node.dragPointerId === null && r.justDown && r.pointer) {
+          claimed.add(r.pointer.id);
+          node.dragPointerId = r.pointer.id;
+          node.dragOffsetX = node.x - r.pointer.x;
+          node.dragOffsetY = node.y - r.pointer.y;
+          promoted.push(node);
+        }
+      }
+
+      // Bring newly-grabbed nodes to the top of the draw order (drawn last, hit-tested first)
+      for (const node of promoted) {
+        const idx = this.nodes.indexOf(node);
+        if (idx >= 0 && idx < this.nodes.length - 1) {
+          this.nodes.splice(idx, 1);
+          this.nodes.push(node);
+        }
+      }
+    }
+
+    const nodesById = this._updateCrossings();
+
+    // Header background: warm desert sand; playfield below divider: dark dusty brown
+    const dividerY = playTop - 10;
+    g.fillStyle = '#f5e6c8';
+    g.fillRect(0, 0, w, dividerY);
+
+    g.fillStyle = '#2c221b';
+    g.fillRect(0, dividerY, w, Math.max(0, h - dividerY));
+
+    // Row 1: Title + Back
+    g.fillStyle = '#111827';
+    g.font = '700 44px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
+    g.fillText('Dune', pad, row1Y + row1H / 2);
+
+    if (isApp) {
+      drawButton(g, backBtn, 'Back');
+    }
+
+    // Row 2: [-  count  +]   [Retry]  [New Game]
+    drawButton(g, minusBtn, '−', this.count <= MIN_NODES);
+
+    g.fillStyle = '#111827';
+    g.font = '700 32px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(String(this.count), countX + countW / 2, row2Y + row2H / 2);
+
+    drawButton(g, plusBtn, '+', this.count >= MAX_NODES);
+    drawButton(g, retryBtn, 'Retry');
+    drawButton(g, newGameBtn, 'New Game');
+
+    // Crisp divider between header and playfield
+    g.strokeStyle = '#1f1712';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(0, dividerY);
+    g.lineTo(w, dividerY);
+    g.stroke();
+
+    // Draw connecting lines underneath nodes (green uncrossed first, red crossed on top)
+    g.lineCap = 'round';
+    g.lineWidth = 4.5;
+
+    g.strokeStyle = '#32cd32';
+    g.beginPath();
+    for (const edge of this.edges) {
+      if (edge.crossed) continue;
+      const a = nodesById[edge.a];
+      const b = nodesById[edge.b];
+      if (!a || !b) continue;
+      g.moveTo(a.x, a.y);
+      g.lineTo(b.x, b.y);
+    }
+    g.stroke();
+
+    g.strokeStyle = '#ef4444';
+    g.beginPath();
+    for (const edge of this.edges) {
+      if (!edge.crossed) continue;
+      const a = nodesById[edge.a];
+      const b = nodesById[edge.b];
+      if (!a || !b) continue;
+      g.moveTo(a.x, a.y);
+      g.lineTo(b.x, b.y);
+    }
+    g.stroke();
+
+    // Draw draggable circles with green (all clear) or red (any crossed) glow
+    for (const node of this.nodes) {
+      const dragging = node.dragPointerId !== null;
+      const glowRgb = node.crossed ? '239, 68, 68' : '50, 205, 50';
+
+      g.beginPath();
+      g.arc(node.x, node.y, NODE_RADIUS + 14, 0, Math.PI * 2);
+      g.fillStyle = `rgba(${glowRgb}, 0.22)`;
+      g.fill();
+
+      g.beginPath();
+      g.arc(node.x, node.y, NODE_RADIUS + 7, 0, Math.PI * 2);
+      g.fillStyle = `rgba(${glowRgb}, 0.45)`;
+      g.fill();
+
+      g.beginPath();
+      g.arc(node.x, node.y, NODE_RADIUS, 0, Math.PI * 2);
+      g.fillStyle = node.crossed ? NODE_COLOR_CROSSED : NODE_COLOR_CLEAR;
+      g.fill();
+
+      g.strokeStyle = '#111827';
+      g.lineWidth = dragging ? 5 : 3;
+      g.stroke();
+    }
+  }
+
+  destroy() {
+    if (this.q) {
+      this.q.destroy();
+      this.q = null;
+    }
+  }
+}

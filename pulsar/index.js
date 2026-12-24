@@ -1,4 +1,12 @@
+const MIN_DT = 0.005;
 const MAX_DT = 0.1;
+const MAX_TRAIL = 8;
+
+function getNow() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
 
 function canUseHashRouter() {
   try {
@@ -50,9 +58,7 @@ export class Pulsar {
     this.el = null;
 
     this._scenes = new Map();
-    this._history = [];
-    this._internalDepth = 0;
-    this._pendingBack = false;
+    this._trail = [];
     this._routerBlocked = false;
 
     this.currentName = null;
@@ -92,6 +98,30 @@ export class Pulsar {
     return this;
   }
 
+  listScenes({ includeRoot = true } = {}) {
+    const out = [];
+    for (const entry of this._scenes.values()) {
+      if (!includeRoot && entry.name === this.root) continue;
+      out.push({
+        name: entry.name,
+        SceneClass: entry.SceneClass,
+        title: entry.title,
+        config: entry.config,
+      });
+    }
+    return out;
+  }
+
+  get previousName() {
+    if (this._trail.length > 1) {
+      return this._trail[this._trail.length - 2];
+    }
+    if (this.currentName && this.currentName !== this.root) {
+      return this.root;
+    }
+    return null;
+  }
+
   start() {
     if (this._started || this._destroyed) return this;
     this._started = true;
@@ -102,10 +132,10 @@ export class Pulsar {
       window.addEventListener('hashchange', this._onRouteChange);
       window.addEventListener('popstate', this._onRouteChange);
       const initial = this._resolveRouteName(readHashName());
-      this._history = [initial];
+      this._trail = [initial];
       if (canUseHistoryPush()) {
         try {
-          window.history.replaceState({ pulsarDepth: 0 }, '', window.location.href);
+          window.history.replaceState({ pulsarScene: initial }, '', window.location.href);
         } catch (_) {
           // Ignore if replaceState is restricted
         }
@@ -113,7 +143,7 @@ export class Pulsar {
       this._mount(initial);
     } else {
       const initial = this._resolveRouteName(this.root);
-      this._history = [initial];
+      this._trail = [initial];
       this._mount(initial);
     }
 
@@ -134,17 +164,7 @@ export class Pulsar {
     const isRoot = name === this.root;
     const replace = typeof options.replace === 'boolean' ? options.replace : isRoot;
 
-    if (replace) {
-      if (isRoot) {
-        this._history = [name];
-      } else if (this._history.length > 0) {
-        this._history[this._history.length - 1] = name;
-      } else {
-        this._history = [name];
-      }
-    } else {
-      this._history.push(name);
-    }
+    this._recordTrail(name, replace);
 
     if (this.useRouter && !this._routerBlocked && typeof window !== 'undefined') {
       this._updateRoute(name, replace);
@@ -161,62 +181,49 @@ export class Pulsar {
   back(fallback = null) {
     if (this._destroyed) return this;
 
-    if (this.useRouter && !this._routerBlocked && typeof window !== 'undefined') {
-      if (this._internalDepth > 0) {
-        this._pendingBack = true;
-        window.history.back();
-        return this;
+    if (this._trail.length > 1) {
+      this._trail.pop();
+      const prev = this._trail[this._trail.length - 1];
+      if (this.useRouter && !this._routerBlocked && typeof window !== 'undefined') {
+        this._updateRoute(prev, true);
       }
-      const target = fallback && this._scenes.has(fallback) ? fallback : this.root;
-      if (target && target !== this.currentName) {
-        this.goto(target);
-      }
-      return this;
-    }
-
-    if (this._history.length > 1) {
-      this._history.pop();
-      const prev = this._history[this._history.length - 1];
       this._mount(prev);
       return this;
     }
 
     const target = fallback && this._scenes.has(fallback) ? fallback : this.root;
     if (target && target !== this.currentName) {
-      this._history = [target];
-      this._mount(target);
+      return this.goto(target, { replace: true });
     }
     return this;
   }
 
   tick(now) {
     if (this._destroyed || !this._started) return;
-    const ts = typeof now === 'number'
-      ? now
-      : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const ts = typeof now === 'number' ? now : getNow();
 
     if (this._lastNow === null) {
       this._lastNow = ts;
-      this.step(0);
+      this.step(this._effectiveMinDt());
       return;
     }
 
     const rawDt = Math.max(0, (ts - this._lastNow) / 1000);
     this._lastNow = ts;
-    this.step(Math.min(rawDt, MAX_DT));
+    this.step(rawDt);
   }
 
   step(dt) {
     if (this._destroyed || !this._started) return;
     if (!this._sceneWantsDraw()) return;
 
-    const clamped = Math.max(0, Math.min(Number(dt) || 0, MAX_DT));
-    const effectiveMinDt = this.currentEntry?.minDt ?? this.minDt;
+    const rawDt = Math.max(0, Number(dt) || 0);
+    const throttleDt = this.currentEntry?.minDt ?? this.minDt;
 
-    if (effectiveMinDt > 0 && clamped > 0) {
-      this._accumDt += clamped;
-      if (this._accumDt < effectiveMinDt) return;
-      const stepDt = Math.min(this._accumDt, MAX_DT);
+    if (throttleDt > 0) {
+      this._accumDt += rawDt;
+      if (this._accumDt < throttleDt) return;
+      const stepDt = Math.max(MIN_DT, Math.min(this._accumDt, MAX_DT));
       this._accumDt = 0;
       this.time += stepDt;
       this.sceneTime += stepDt;
@@ -224,9 +231,10 @@ export class Pulsar {
       return;
     }
 
-    this.time += clamped;
-    this.sceneTime += clamped;
-    this.current.draw(clamped, this.sceneTime);
+    const stepDt = Math.max(MIN_DT, Math.min(rawDt, MAX_DT));
+    this.time += stepDt;
+    this.sceneTime += stepDt;
+    this.current.draw(stepDt, this.sceneTime);
   }
 
   destroy() {
@@ -248,7 +256,30 @@ export class Pulsar {
     }
 
     this.el = null;
-    this._history = [];
+    this._trail = [];
+  }
+
+  _recordTrail(name, replace) {
+    if (name === this.root) {
+      this._trail = [this.root];
+      return;
+    }
+
+    const existingIdx = this._trail.indexOf(name);
+    if (existingIdx >= 0) {
+      this._trail.length = existingIdx + 1;
+      return;
+    }
+
+    if (replace && this._trail.length > 0) {
+      this._trail[this._trail.length - 1] = name;
+    } else {
+      this._trail.push(name);
+    }
+
+    if (this._trail.length > MAX_TRAIL) {
+      this._trail = [this._trail[0], ...this._trail.slice(-(MAX_TRAIL - 1))];
+    }
   }
 
   _ensureMountEl() {
@@ -257,9 +288,13 @@ export class Pulsar {
       const host = this._hostEl || document.body;
       const rootEl = document.createElement('div');
       rootEl.className = 'pulsar-root';
-      rootEl.style.position = 'relative';
-      rootEl.style.width = '100%';
-      rootEl.style.minHeight = '100dvh';
+      rootEl.style.position = 'fixed';
+      rootEl.style.top = '0';
+      rootEl.style.left = '0';
+      rootEl.style.right = '0';
+      rootEl.style.bottom = '0';
+      rootEl.style.overflowX = 'hidden';
+      rootEl.style.overflowY = 'auto';
       host.appendChild(rootEl);
       this.el = rootEl;
       this._ownsRootEl = true;
@@ -300,13 +335,9 @@ export class Pulsar {
       if (nextUrl !== currentUrl) {
         try {
           if (replace) {
-            const nextDepth = isRoot ? 0 : this._internalDepth;
-            window.history.replaceState({ pulsarDepth: nextDepth }, '', nextUrl);
-            this._internalDepth = nextDepth;
+            window.history.replaceState({ pulsarScene: name }, '', nextUrl);
           } else {
-            const nextDepth = this._internalDepth + 1;
-            window.history.pushState({ pulsarDepth: nextDepth }, '', nextUrl);
-            this._internalDepth = nextDepth;
+            window.history.pushState({ pulsarScene: name }, '', nextUrl);
           }
           return;
         } catch (_) {
@@ -321,10 +352,8 @@ export class Pulsar {
         if (replace && typeof window.location.replace === 'function') {
           const base = `${window.location.pathname}${window.location.search}`;
           window.location.replace(`${base}${targetHash}`);
-          if (isRoot) this._internalDepth = 0;
         } else {
           window.location.hash = targetHash;
-          this._internalDepth += 1;
         }
       } catch (_) {
         this._routerBlocked = true;
@@ -332,19 +361,10 @@ export class Pulsar {
     }
   }
 
-  _onRouteChange(ev) {
+  _onRouteChange() {
     if (this._destroyed || !this._started) return;
-    if (ev && ev.state && typeof ev.state.pulsarDepth === 'number') {
-      this._internalDepth = ev.state.pulsarDepth;
-      this._pendingBack = false;
-    } else if (this._pendingBack) {
-      this._internalDepth = Math.max(0, this._internalDepth - 1);
-      this._pendingBack = false;
-    }
     const target = this._resolveRouteName(readHashName());
-    if (target === this.root) {
-      this._internalDepth = 0;
-    }
+    this._recordTrail(target, false);
     if (target === this.currentName && this.current) return;
     this._mount(target);
   }
@@ -396,11 +416,20 @@ export class Pulsar {
     this.current = new entry.SceneClass(ctx);
 
     if (this._sceneWantsDraw()) {
-      this.current.draw(0, 0);
+      const initialDt = this._effectiveMinDt();
+      this._lastNow = getNow();
+      this.time += initialDt;
+      this.sceneTime = initialDt;
+      this.current.draw(initialDt, this.sceneTime);
       if (!this.externalRaf) {
         this._startRaf();
       }
     }
+  }
+
+  _effectiveMinDt() {
+    const throttleDt = this.currentEntry?.minDt ?? this.minDt;
+    return Math.max(MIN_DT, Math.min(throttleDt || MIN_DT, MAX_DT));
   }
 
   _sceneWantsDraw() {
@@ -411,7 +440,9 @@ export class Pulsar {
 
   _startRaf() {
     if (this._rafId !== null || typeof requestAnimationFrame !== 'function') return;
-    this._lastNow = null;
+    if (this._lastNow === null) {
+      this._lastNow = getNow();
+    }
     this._rafId = requestAnimationFrame(this._onRaf);
   }
 
