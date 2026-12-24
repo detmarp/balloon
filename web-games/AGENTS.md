@@ -29,6 +29,7 @@ Reusable micro-framework and square-canvas mini-apps hosted cleanly as static fi
 ## Design Conventions
 - Give every game a `screens.demo` attract mode with subtle randomization (speed, pattern, timing, pauses, or AI mistakes) so looping tiles stay lively.
 - Demo Paint offscreen buffers may run at low res (`0.5×`) while preserving logical `680×800` coordinates.
+- For apps with large sets of procedural icons/sprites, extract drawing code into a dedicated sibling module (e.g., `icons.js`) using reusable shape helpers and a capped palette (~20 colors); `scripts/bundle.py` auto-inlines sibling `./*.js` imports.
 - Prefer unified player/entity interfaces (`beginTurn()` / `update(dt, context)`) and explicit state machines with `stateTime` for animated transitions.
 - When changing `core/` or any game app, verify syntax with `node --input-type=module --check`, run focused Node smoke tests, and rebuild both a fresh versioned standalone app file (if editing a single app) and a **fresh versioned** standalone menu (`web_games_menu_v<N>.html`) via `scripts/bundle.py`.
-- In every reply that modifies code, include a quick one-line link to the latest fresh versioned `web_games_menu_v<N>.html` so it can be opened expanded without hitting mobile cache.
+- In every reply that modifies code, include fresh versioned preview links for the app (and each alternate default mode, if applicable) plus `web_games_menu_v<N>.html` so they open without hitting mobile cache. Skip preview rebuilds/links for config-only or doc-only edits.
