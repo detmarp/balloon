@@ -8,7 +8,5 @@
   {"title": "Roulette", "path": "./roulette/", "status": "wip", "order": 7},
   {"title": "Alchemy", "path": "./alchemy/", "status": "wip", "order": 8},
   {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 9},
-  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 10},
-  {"title": "Finger Tester", "path": "./finger-tester/", "status": "wip", "order": 11},
-  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 12}
+  {"title": "Paint", "path": "./paint/", "status": "wip", "order": 10}
 ]
