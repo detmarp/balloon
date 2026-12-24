@@ -106,7 +106,7 @@ export class MenuScene {
   }
 }
 
-function buildScreen(ctx, { title, backFallback, extraButtons = [] }) {
+function buildScreen(ctx, { title, backTarget = null, extraButtons = [] }) {
   const screen = document.createElement('div');
   screen.className = 'pd-screen';
 
@@ -122,7 +122,11 @@ function buildScreen(ctx, { title, backFallback, extraButtons = [] }) {
   backBtn.className = 'pd-btn';
   backBtn.textContent = 'Back';
   backBtn.addEventListener('click', () => {
-    ctx.pulsar.back(backFallback);
+    if (backTarget) {
+      ctx.pulsar.goto(backTarget);
+    } else {
+      ctx.pulsar.home();
+    }
   });
   actions.appendChild(backBtn);
 
@@ -145,7 +149,6 @@ export class Scene1 {
   constructor(ctx) {
     buildScreen(ctx, {
       title: 'Scene 1',
-      backFallback: 'menu',
       extraButtons: [
         { label: 'Go to 1A', target: 'scene1a' },
         { label: 'Go to 1B', target: 'scene1b' },
@@ -158,7 +161,6 @@ export class Scene2 {
   constructor(ctx) {
     buildScreen(ctx, {
       title: 'Scene 2',
-      backFallback: 'menu',
     });
   }
 }
@@ -167,7 +169,7 @@ export class Scene1A {
   constructor(ctx) {
     buildScreen(ctx, {
       title: 'Scene 1A',
-      backFallback: 'scene1',
+      backTarget: 'scene1',
     });
   }
 }
@@ -176,7 +178,7 @@ export class Scene1B {
   constructor(ctx) {
     buildScreen(ctx, {
       title: 'Scene 1B',
-      backFallback: 'scene1',
+      backTarget: 'scene1',
     });
   }
 }

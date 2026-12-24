@@ -120,7 +120,7 @@ export class Pulsar {
     return this;
   }
 
-  goto(name) {
+  goto(name, options = {}) {
     if (this._destroyed) return this;
     if (!this._scenes.has(name)) {
       throw new Error(`Pulsar.goto: unknown scene "${name}".`);
@@ -131,13 +131,31 @@ export class Pulsar {
     }
     if (this.currentName === name && this.current) return this;
 
-    this._history.push(name);
+    const isRoot = name === this.root;
+    const replace = typeof options.replace === 'boolean' ? options.replace : isRoot;
+
+    if (replace) {
+      if (isRoot) {
+        this._history = [name];
+      } else if (this._history.length > 0) {
+        this._history[this._history.length - 1] = name;
+      } else {
+        this._history = [name];
+      }
+    } else {
+      this._history.push(name);
+    }
+
     if (this.useRouter && !this._routerBlocked && typeof window !== 'undefined') {
-      this._pushRoute(name);
+      this._updateRoute(name, replace);
     }
     this._mount(name);
 
     return this;
+  }
+
+  home() {
+    return this.goto(this.root, { replace: true });
   }
 
   back(fallback = null) {
@@ -271,7 +289,7 @@ export class Pulsar {
     throw new Error('Pulsar has no registered scenes.');
   }
 
-  _pushRoute(name) {
+  _updateRoute(name, replace) {
     const isRoot = name === this.root;
     const targetHash = isRoot ? '' : `#${encodeURIComponent(name)}`;
 
@@ -281,12 +299,18 @@ export class Pulsar {
       const currentUrl = `${base}${window.location.hash}`;
       if (nextUrl !== currentUrl) {
         try {
-          const nextDepth = this._internalDepth + 1;
-          window.history.pushState({ pulsarDepth: nextDepth }, '', nextUrl);
-          this._internalDepth = nextDepth;
+          if (replace) {
+            const nextDepth = isRoot ? 0 : this._internalDepth;
+            window.history.replaceState({ pulsarDepth: nextDepth }, '', nextUrl);
+            this._internalDepth = nextDepth;
+          } else {
+            const nextDepth = this._internalDepth + 1;
+            window.history.pushState({ pulsarDepth: nextDepth }, '', nextUrl);
+            this._internalDepth = nextDepth;
+          }
           return;
         } catch (_) {
-          // Fall back to hash assignment below when pushState is restricted
+          // Fall back to hash/location below when History API is restricted
         }
       }
       return;
@@ -294,8 +318,14 @@ export class Pulsar {
 
     if (window.location.hash !== targetHash) {
       try {
-        window.location.hash = targetHash;
-        this._internalDepth += 1;
+        if (replace && typeof window.location.replace === 'function') {
+          const base = `${window.location.pathname}${window.location.search}`;
+          window.location.replace(`${base}${targetHash}`);
+          if (isRoot) this._internalDepth = 0;
+        } else {
+          window.location.hash = targetHash;
+          this._internalDepth += 1;
+        }
       } catch (_) {
         this._routerBlocked = true;
       }
@@ -312,6 +342,9 @@ export class Pulsar {
       this._pendingBack = false;
     }
     const target = this._resolveRouteName(readHashName());
+    if (target === this.root) {
+      this._internalDepth = 0;
+    }
     if (target === this.currentName && this.current) return;
     this._mount(target);
   }
