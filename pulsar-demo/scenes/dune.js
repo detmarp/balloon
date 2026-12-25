@@ -9,9 +9,11 @@ const NODE_HIT_SIZE = 100; // invisible square touch area around each circle
 const NODE_COLOR_CLEAR = '#bef224'; // bright chartreuse (distinct from #32cd32 lime lines)
 const NODE_COLOR_CROSSED = '#ff5a26'; // bright red-orange (distinct from #ef4444 red lines)
 
-function drawButton(g, btn, label, disabled = false) {
+function drawButton(g, btn, label, disabled = false, theme = null, captureHold = false) {
   const { x, y, w, h, down, inside, draggedOutside } = btn;
   const r = 14;
+  const active = !disabled && down && (captureHold || inside);
+  const dimOutside = !captureHold && draggedOutside;
 
   g.beginPath();
   if (typeof g.roundRect === 'function') {
@@ -22,25 +24,33 @@ function drawButton(g, btn, label, disabled = false) {
 
   if (disabled) {
     g.fillStyle = 'rgba(255, 255, 255, 0.45)';
-  } else if (down && inside) {
+  } else if (theme) {
+    g.fillStyle = active ? theme.activeFill : dimOutside ? theme.dragFill : theme.fill;
+  } else if (active) {
     g.fillStyle = '#dbeafe';
-  } else if (draggedOutside) {
+  } else if (dimOutside) {
     g.fillStyle = 'rgba(255, 255, 255, 0.6)';
   } else {
     g.fillStyle = '#ffffff';
   }
   g.fill();
 
-  g.strokeStyle = disabled ? '#9ca3af' : draggedOutside ? '#6b7280' : '#111827';
-  g.lineWidth = !disabled && down && inside ? 4.5 : 3;
+  g.strokeStyle = disabled ? '#9ca3af' : dimOutside ? '#6b7280' : '#111827';
+  g.lineWidth = active ? 4.5 : 3;
   g.stroke();
 
-  g.fillStyle = disabled ? '#9ca3af' : draggedOutside ? '#4b5563' : '#111827';
+  g.fillStyle = disabled ? '#9ca3af' : dimOutside ? '#4b5563' : '#111827';
   g.font = '700 28px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(label, x + w / 2, y + h / 2 + (!disabled && down && inside ? 2 : 0));
+  g.fillText(label, x + w / 2, y + h / 2 + (active ? 2 : 0));
 }
+
+const HINT_BTN_THEME = {
+  fill: '#fde68a',
+  activeFill: '#f59e0b',
+  dragFill: 'rgba(253, 230, 138, 0.6)',
+};
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -174,8 +184,8 @@ function buildPlanarEdges(n) {
     triangles = good;
   }
 
-  // 4. Extract unique edges from triangles that don't touch the super-triangle
-  const seen = new Set();
+  // 4. Extract unique edges + exact outer hull edges (edges in exactly 1 valid Delaunay triangle)
+  const edgeTriCount = new Map();
   const edges = [];
   for (const t of triangles) {
     if (t[0] >= n || t[1] >= n || t[2] >= n) continue;
@@ -188,14 +198,45 @@ function buildPlanarEdges(n) {
       const a = Math.min(u, v);
       const b = Math.max(u, v);
       const key = `${a},${b}`;
-      if (!seen.has(key)) {
-        seen.add(key);
+      const prev = edgeTriCount.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        edgeTriCount.set(key, { a, b, count: 1 });
         edges.push({ a, b, crossed: false });
       }
     }
   }
 
-  return edges;
+  // Walk hull edges (count === 1) in cyclic order
+  const hullAdj = new Map();
+  for (const entry of edgeTriCount.values()) {
+    if (entry.count === 1) {
+      if (!hullAdj.has(entry.a)) hullAdj.set(entry.a, []);
+      if (!hullAdj.has(entry.b)) hullAdj.set(entry.b, []);
+      hullAdj.get(entry.a).push(entry.b);
+      hullAdj.get(entry.b).push(entry.a);
+    }
+  }
+
+  const hull = [];
+  if (hullAdj.size >= 3) {
+    const start = hullAdj.keys().next().value;
+    let prev = -1;
+    let curr = start;
+    for (let step = 0; step < n + 1; step += 1) {
+      hull.push(curr);
+      const nexts = hullAdj.get(curr);
+      if (!nexts || nexts.length < 2) break;
+      const nxt = nexts[0] === prev ? nexts[1] : nexts[0];
+      if (nxt === start) break;
+      if (hull.includes(nxt)) break;
+      prev = curr;
+      curr = nxt;
+    }
+  }
+
+  return { edges, hull };
 }
 
 export class DuneScene {
@@ -213,12 +254,178 @@ export class DuneScene {
     this.generation = 0;
     this.nodes = [];
     this.edges = [];
+    this.hull = [];
     this._needsInit = true;
+    this._hintAdj = null;
+    this._hintFaces = [];
+    this._hintFaceIdx = 0;
+    this._hintAttemptTime = 0;
+    this._hintStallTime = 0;
+    this._hintRepelDisabled = false;
+  }
+
+  _resetHintState() {
+    this._hintAdj = null;
+    this._hintFaces = [];
+    this._hintFaceIdx = 0;
+    this._hintAttemptTime = 0;
+    this._hintStallTime = 0;
+    this._hintRepelDisabled = false;
+  }
+
+  _initHintSolver() {
+    const n = this.nodes.length;
+    const adj = Array.from({ length: n }, () => []);
+    for (const e of this.edges) {
+      adj[e.a].push(e.b);
+      adj[e.b].push(e.a);
+    }
+
+    const candidates = [];
+    if (this.hull && this.hull.length >= 3) {
+      candidates.push(this.hull);
+    }
+
+    this._hintAdj = adj;
+    this._hintFaces = candidates;
+    this._hintFaceIdx = 0;
+    this._hintAttemptTime = 0;
+    this._hintStallTime = 0;
+    this._hintRepelDisabled = false;
+  }
+
+  // Strictly convex rounded-box (superellipse, p = 3.2) so the outer ring keeps a boxy
+  // shape filling the playfield while guaranteeing no 3 hull nodes are ever collinear.
+  _pointOnBoxPerimeter(t, left, top, right, bottom) {
+    const cx = (left + right) / 2;
+    const cy = (top + bottom) / 2;
+    const rx = Math.max(1, (right - left) / 2);
+    const ry = Math.max(1, (bottom - top) / 2);
+    const theta = -Math.PI / 2 + t * Math.PI * 2;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    const exp = 2 / 3.2;
+    const sx = Math.sign(cosT) * Math.pow(Math.abs(cosT), exp);
+    const sy = Math.sign(sinT) * Math.pow(Math.abs(sinT), exp);
+    return {
+      x: cx + sx * rx,
+      y: cy + sy * ry,
+    };
+  }
+
+  _stepHint(dt, w, h, playTop, pad) {
+    if (!this._hintAdj) {
+      this._initHintSolver();
+    }
+    if (this._hintFaces.length === 0) return;
+
+    const hasCrossings = this.edges.some((e) => e.crossed);
+    const byId = new Array(this.nodes.length);
+    for (const node of this.nodes) byId[node.id] = node;
+
+    const face = this._hintFaces[this._hintFaceIdx % this._hintFaces.length];
+    const pinnedSet = new Set(face);
+
+    // Outer rounded box inside the playfield below the header
+    const margin = 30;
+    const left = pad + NODE_RADIUS + margin;
+    const right = w - pad - NODE_RADIUS - margin;
+    const top = playTop + NODE_RADIUS + margin;
+    const bottom = h - pad - NODE_RADIUS - margin;
+
+    // Space all outer-hull nodes evenly around the strictly convex squircle perimeter
+    const anchors = new Map();
+    const k = face.length;
+    for (let i = 0; i < k; i += 1) {
+      anchors.set(face[i], this._pointOnBoxPerimeter(i / k, left, top, right, bottom));
+    }
+
+    // Slow, graceful migration
+    const pinAlpha = 1 - Math.exp(-0.95 * dt);
+    const freeAlpha = 1 - Math.exp(-1.2 * dt);
+    const repelMinDist = Math.max(
+      85,
+      Math.min(130, (Math.min(right - left, bottom - top) / Math.sqrt(this.nodes.length)) * 0.68)
+    );
+
+    if (hasCrossings) {
+      this._hintAttemptTime += dt;
+      if (this._hintAttemptTime > 5.0) {
+        this._hintRepelDisabled = true;
+      }
+    }
+
+    // Use gentle interior spacing repulsion early on, fading to pure Tutte if crossings linger
+    let repelWeight = 0;
+    if (!this._hintRepelDisabled) {
+      if (!hasCrossings || this._hintAttemptTime < 3.0) {
+        repelWeight = 0.2;
+      } else {
+        repelWeight = Math.max(0, 0.2 * (1 - (this._hintAttemptTime - 3.0) / 2.0));
+      }
+    }
+
+    const nextPos = new Map();
+
+    for (const node of this.nodes) {
+      if (node.dragPointerId !== null) continue;
+      if (pinnedSet.has(node.id)) {
+        const target = anchors.get(node.id);
+        nextPos.set(node.id, {
+          x: node.x + (target.x - node.x) * pinAlpha,
+          y: node.y + (target.y - node.y) * pinAlpha,
+        });
+      } else {
+        const neighbors = this._hintAdj[node.id];
+        if (!neighbors || neighbors.length === 0) continue;
+        let sx = 0;
+        let sy = 0;
+        for (const nbId of neighbors) {
+          const nb = byId[nbId];
+          sx += nb.x;
+          sy += nb.y;
+        }
+        let tx = sx / neighbors.length;
+        let ty = sy / neighbors.length;
+
+        // Gentle short-range repulsion so interior nodes spread out instead of clumping
+        if (repelWeight > 0) {
+          let rx = 0;
+          let ry = 0;
+          for (const other of this.nodes) {
+            if (other.id === node.id) continue;
+            const dx = node.x - other.x;
+            const dy = node.y - other.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 0.001 && dist < repelMinDist) {
+              const push = (repelMinDist - dist) * repelWeight;
+              rx += (dx / dist) * push;
+              ry += (dy / dist) * push;
+            }
+          }
+          tx += rx;
+          ty += ry;
+        }
+
+        nextPos.set(node.id, {
+          x: node.x + (tx - node.x) * freeAlpha,
+          y: node.y + (ty - node.y) * freeAlpha,
+        });
+      }
+    }
+
+    for (const node of this.nodes) {
+      const np = nextPos.get(node.id);
+      if (!np) continue;
+      node.x = clamp(np.x, pad + NODE_RADIUS, w - pad - NODE_RADIUS);
+      node.y = clamp(np.y, playTop + NODE_RADIUS, h - pad - NODE_RADIUS);
+    }
   }
 
   _newGame(w, h, playTop, pad) {
     this.generation += 1;
     this.nodes = [];
+    this._resetHintState();
 
     const margin = 24;
     const playW = Math.max(120, w - pad * 2);
@@ -230,7 +437,9 @@ export class DuneScene {
     const maxRy = playH / 2 - NODE_RADIUS - margin;
     const ringR = Math.max(40, Math.min(maxRx, maxRy, 310));
 
-    this.edges = buildPlanarEdges(this.count);
+    const built = buildPlanarEdges(this.count);
+    this.edges = built.edges;
+    this.hull = built.hull;
 
     // Compute the N circle slot positions starting at 12 o'clock clockwise
     const slots = [];
@@ -285,6 +494,7 @@ export class DuneScene {
   }
 
   _retry() {
+    this._resetHintState();
     for (const node of this.nodes) {
       node.x = node.startX;
       node.y = node.startY;
@@ -332,7 +542,7 @@ export class DuneScene {
     return byId;
   }
 
-  draw() {
+  draw(dt = 0.016) {
     const touch = this.q.frame();
     const g = this.q.ctx;
     if (!g) return;
@@ -347,19 +557,21 @@ export class DuneScene {
     const row1H = 64;
     const backW = 140;
 
-    // Row 2 layout: [-  N  +]   [Retry]  [New Game]
+    // Row 2 layout: [-  N  +]  [Retry] [New Game]   [Hint]
     const row2Y = row1Y + row1H + 18;
     const row2H = 64;
     const stepBtnW = 64;
     const countW = 64;
-    const retryW = 136;
-    const newGameW = 196;
+    const retryW = 126;
+    const newGameW = 184;
+    const hintW = 132;
 
     const minusX = pad;
     const countX = minusX + stepBtnW;
     const plusX = countX + countW;
-    const retryX = plusX + stepBtnW + 28;
-    const newGameX = retryX + retryW + 16;
+    const retryX = plusX + stepBtnW + 22;
+    const newGameX = retryX + retryW + 14;
+    const hintX = w - pad - hintW;
 
     const playTop = row2Y + row2H + 24;
 
@@ -384,6 +596,7 @@ export class DuneScene {
     const plusBtn = evalBtn('dune-plus', plusX, row2Y, stepBtnW, row2H);
     const retryBtn = evalBtn('dune-retry', retryX, row2Y, retryW, row2H);
     const newGameBtn = evalBtn('dune-new', newGameX, row2Y, newGameW, row2H);
+    const hintBtn = evalBtn('dune-hint', hintX, row2Y, hintW, row2H);
 
     if (minusBtn.tapped && this.count > MIN_NODES) {
       this.count -= 1;
@@ -397,12 +610,20 @@ export class DuneScene {
       this._retry();
     }
 
+    // Capturing hold-to-hint: stays active from press inside Hint until finger lifts anywhere
+    if (isApp && hintBtn.down) {
+      this._stepHint(dt, w, h, playTop, pad);
+    }
+
     // Update draggable nodes
     if (isApp) {
       const fingersById = new Map();
       for (const f of touch.fingers) fingersById.set(f.id, f);
 
       const claimed = new Set();
+      if (hintBtn.down && hintBtn.pointer) {
+        claimed.add(hintBtn.pointer.id);
+      }
       // 1. Continue active drags
       for (const node of this.nodes) {
         if (node.dragPointerId !== null) {
@@ -473,7 +694,7 @@ export class DuneScene {
       drawButton(g, backBtn, 'Back');
     }
 
-    // Row 2: [-  count  +]   [Retry]  [New Game]
+    // Row 2: [-  count  +]  [Retry] [New Game]   [Hint]
     drawButton(g, minusBtn, '−', this.count <= MIN_NODES);
 
     g.fillStyle = '#111827';
@@ -485,6 +706,7 @@ export class DuneScene {
     drawButton(g, plusBtn, '+', this.count >= MAX_NODES);
     drawButton(g, retryBtn, 'Retry');
     drawButton(g, newGameBtn, 'New Game');
+    drawButton(g, hintBtn, 'Hint', false, HINT_BTN_THEME, true);
 
     // Crisp divider between header and playfield
     g.strokeStyle = '#1f1712';
@@ -522,20 +744,63 @@ export class DuneScene {
     }
     g.stroke();
 
-    // Draw draggable circles with green (all clear) or red (any crossed) glow
+    // Find neighbors of any currently-dragged node
+    const draggedIds = new Set();
+    for (const node of this.nodes) {
+      if (node.dragPointerId !== null) draggedIds.add(node.id);
+    }
+    const draggedNeighborIds = new Set();
+    if (draggedIds.size > 0) {
+      for (const edge of this.edges) {
+        if (draggedIds.has(edge.a)) draggedNeighborIds.add(edge.b);
+        if (draggedIds.has(edge.b)) draggedNeighborIds.add(edge.a);
+      }
+    }
+
+    // Draw draggable circles with halos:
+    // - Dragged node: big 120-diameter (r=60) white halo visible around finger
+    // - Connected neighbors of dragged node: tight white halo
+    // - Other nodes: tight green (all clear) or red (any crossed) halo
     for (const node of this.nodes) {
       const dragging = node.dragPointerId !== null;
-      const glowRgb = node.crossed ? '239, 68, 68' : '50, 205, 50';
+      const isNeighbor = !dragging && draggedNeighborIds.has(node.id);
 
-      g.beginPath();
-      g.arc(node.x, node.y, NODE_RADIUS + 14, 0, Math.PI * 2);
-      g.fillStyle = `rgba(${glowRgb}, 0.22)`;
-      g.fill();
+      if (dragging) {
+        g.beginPath();
+        g.arc(node.x, node.y, 60, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(255, 255, 255, 0.22)';
+        g.fill();
+        g.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+        g.lineWidth = 3;
+        g.stroke();
 
-      g.beginPath();
-      g.arc(node.x, node.y, NODE_RADIUS + 7, 0, Math.PI * 2);
-      g.fillStyle = `rgba(${glowRgb}, 0.45)`;
-      g.fill();
+        g.beginPath();
+        g.arc(node.x, node.y, 44, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(255, 255, 255, 0.26)';
+        g.fill();
+      } else if (isNeighbor) {
+        g.beginPath();
+        g.arc(node.x, node.y, NODE_RADIUS + 14, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(255, 255, 255, 0.35)';
+        g.fill();
+
+        g.beginPath();
+        g.arc(node.x, node.y, NODE_RADIUS + 7, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        g.fill();
+      } else {
+        const glowRgb = node.crossed ? '239, 68, 68' : '50, 205, 50';
+
+        g.beginPath();
+        g.arc(node.x, node.y, NODE_RADIUS + 14, 0, Math.PI * 2);
+        g.fillStyle = `rgba(${glowRgb}, 0.22)`;
+        g.fill();
+
+        g.beginPath();
+        g.arc(node.x, node.y, NODE_RADIUS + 7, 0, Math.PI * 2);
+        g.fillStyle = `rgba(${glowRgb}, 0.45)`;
+        g.fill();
+      }
 
       g.beginPath();
       g.arc(node.x, node.y, NODE_RADIUS, 0, Math.PI * 2);

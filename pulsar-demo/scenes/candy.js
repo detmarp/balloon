@@ -110,7 +110,7 @@ export class CandyScene {
 
       g.fillStyle = swatch.fill;
       g.beginPath();
-      g.arc(f.x, f.y, 62, 0, Math.PI * 2);
+      g.arc(f.x, f.y, 124, 0, Math.PI * 2);
       g.fill();
 
       g.strokeStyle = '#111827';

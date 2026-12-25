@@ -319,6 +319,8 @@ export class Quasar {
     el.style.overscrollBehavior = 'none';
     el.style.overflowX = 'hidden';
     el.style.overflowY = 'hidden';
+    el.scrollTop = 0;
+    el.scrollLeft = 0;
 
     const prevent = (ev) => {
       if (typeof ev.preventDefault === 'function') ev.preventDefault();
@@ -350,11 +352,14 @@ export class Quasar {
   _toLogical(ev) {
     const rect = this.canvas && typeof this.canvas.getBoundingClientRect === 'function'
       ? this.canvas.getBoundingClientRect()
-      : { left: 0, top: 0 };
-    const s = this.scale || 1;
+      : { left: 0, top: 0, width: this.cssWidth || 1, height: this.cssHeight || 1 };
+    const rw = rect.width || this.cssWidth || 1;
+    const rh = rect.height || this.cssHeight || 1;
+    const lw = this.logicalWidth || rw;
+    const lh = this.logicalHeight || rh;
     return {
-      x: ((ev.clientX ?? 0) - rect.left) / s,
-      y: ((ev.clientY ?? 0) - rect.top) / s,
+      x: (((ev.clientX ?? 0) - rect.left) / rw) * lw,
+      y: (((ev.clientY ?? 0) - rect.top) / rh) * lh,
     };
   }
 
