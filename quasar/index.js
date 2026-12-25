@@ -92,8 +92,26 @@ export class Quasar {
       ? window.devicePixelRatio
       : 1;
 
+    if (this.shortEdge) {
+      this.scale = Math.min(cssW, cssH) / this.shortEdge;
+      this.logicalWidth = cssW / this.scale;
+      this.logicalHeight = cssH / this.scale;
+    } else {
+      this.scale = 1;
+      this.logicalWidth = cssW;
+      this.logicalHeight = cssH;
+    }
+
     let bufW = Math.max(1, Math.round(cssW * rawDpr));
     let bufH = Math.max(1, Math.round(cssH * rawDpr));
+
+    if (this.shortEdge) {
+      const nativeShort = Math.min(bufW, bufH);
+      if (nativeShort > this.shortEdge) {
+        bufW = Math.max(1, Math.round(this.logicalWidth));
+        bufH = Math.max(1, Math.round(this.logicalHeight));
+      }
+    }
 
     if (this.maxBuffer && Math.max(bufW, bufH) > this.maxBuffer) {
       const cap = this.maxBuffer / Math.max(bufW, bufH);
@@ -112,16 +130,6 @@ export class Quasar {
     this.width = bufW;
     this.height = bufH;
     this.dpr = rawDpr;
-
-    if (this.shortEdge) {
-      this.scale = Math.min(cssW, cssH) / this.shortEdge;
-      this.logicalWidth = cssW / this.scale;
-      this.logicalHeight = cssH / this.scale;
-    } else {
-      this.scale = 1;
-      this.logicalWidth = cssW;
-      this.logicalHeight = cssH;
-    }
 
     if (this.ctx && typeof this.ctx.setTransform === 'function') {
       const sx = bufW / this.logicalWidth;
