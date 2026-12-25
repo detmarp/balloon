@@ -1,7 +1,5 @@
 import { Pulsar } from '../../pulsar/index.js';
 
-const TILE_COUNT = 20;
-
 export class MenuScene {
   constructor(ctx) {
     this.ctx = ctx;
@@ -21,15 +19,10 @@ export class MenuScene {
     grid.className = 'pd-grid';
 
     const registered = ctx.pulsar.listScenes({ includeRoot: false });
-    const tiles = registered.length > 0
-      ? Array.from({ length: TILE_COUNT }, (_, i) => {
-          const scene = registered[i % registered.length];
-          return {
-            scene,
-            label: scene.config?.label || scene.title || scene.name,
-          };
-        })
-      : [];
+    const tiles = registered.map((scene) => ({
+      scene,
+      label: scene.config?.label || scene.title || scene.name,
+    }));
 
     const pendingChildren = [];
     for (const item of tiles) {

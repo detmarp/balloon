@@ -83,6 +83,7 @@ export class Pulsar {
       externalRaf = false,
       minDt = 0,
       state = {},
+      storageKey = null,
     } = options;
 
     this.mode = !el || (typeof document !== 'undefined' && el === document.body) ? 'app' : 'embed';
@@ -92,6 +93,7 @@ export class Pulsar {
     this.externalRaf = Boolean(externalRaf);
     this.minDt = Math.max(0, Number(minDt) || 0);
     this.state = state;
+    this.storageKey = this.mode === 'app' && storageKey ? String(storageKey) : null;
 
     this._hostEl = el;
     this._ownsRootEl = false;
@@ -100,6 +102,7 @@ export class Pulsar {
     this._scenes = new Map();
     this._trail = [];
     this._params = {};
+    this._memoryStorage = {};
     this._routerBlocked = false;
 
     this.currentName = null;
@@ -219,6 +222,27 @@ export class Pulsar {
       this._updateRoute(this.currentName, true);
     }
     return this;
+  }
+
+  save(data) {
+    if (this._destroyed || this.mode !== 'app' || !this.storageKey || !this.currentName) {
+      return this;
+    }
+    const map = this._readStorageMap();
+    if (data === null || data === undefined) {
+      delete map[this.currentName];
+    } else {
+      map[this.currentName] = data;
+    }
+    this._writeStorageMap(map);
+    return this;
+  }
+
+  getSaveBlob() {
+    if (this._destroyed || this.mode !== 'app' || !this.storageKey) {
+      return {};
+    }
+    return this._readStorageMap();
   }
 
   goto(name, options = {}) {
@@ -470,6 +494,50 @@ export class Pulsar {
     }
   }
 
+  _readStorageMap() {
+    if (this.mode !== 'app' || !this.storageKey) return {};
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        const raw = localStorage.getItem(this.storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            this._memoryStorage = parsed;
+            return { ...parsed };
+          }
+        } else {
+          return { ...this._memoryStorage };
+        }
+      }
+    } catch (_) {
+      // Fall back to in-memory storage in restricted/sandboxed WebViews
+    }
+    return { ...this._memoryStorage };
+  }
+
+  _writeStorageMap(map) {
+    if (this.mode !== 'app' || !this.storageKey) return;
+    let json = '';
+    try {
+      json = JSON.stringify(map);
+      this._memoryStorage = JSON.parse(json);
+    } catch (_) {
+      return;
+    }
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) return;
+      localStorage.setItem(this.storageKey, json);
+    } catch (_) {
+      // Ignore quota or security errors in restricted/sandboxed WebViews
+    }
+  }
+
+  _readSaved(name) {
+    if (this.mode !== 'app' || !this.storageKey || !name) return null;
+    const map = this._readStorageMap();
+    return Object.prototype.hasOwnProperty.call(map, name) ? map[name] : null;
+  }
+
   _mount(name) {
     const entry = this._scenes.get(name);
     if (!entry) {
@@ -489,9 +557,12 @@ export class Pulsar {
       document.title = entry.title;
     }
 
+    const saved = this._readSaved(name);
+
     const ctx = {
       ...this._params,
       params: { ...this._params },
+      saved,
       pulsar: this,
       el: this.el,
       state: this.state,

@@ -8,10 +8,12 @@ import { ArgyleScene } from './scenes/argyle.js';
 import { BrandyScene } from './scenes/brandy.js';
 import { CandyScene } from './scenes/candy.js';
 import { DuneScene } from './scenes/dune.js';
+import { SettingsScene } from './scenes/settings.js';
 
 export function createPulsarDemo(options = {}) {
   const pulsar = new Pulsar({
     root: 'menu',
+    storageKey: 'pulsar-demo:save',
     ...options,
   });
 
@@ -24,7 +26,8 @@ export function createPulsarDemo(options = {}) {
     .register('argyle', ArgyleScene, { title: 'Argyle — Pulsar Demo', config: { label: 'Argyle' } })
     .register('brandy', BrandyScene, { title: 'Brandy — Pulsar Demo', config: { label: 'Brandy' } })
     .register('candy', CandyScene, { title: 'Candy — Pulsar Demo', config: { label: 'Candy' } })
-    .register('dune', DuneScene, { title: 'Dune — Pulsar Demo', config: { label: 'Dune' } });
+    .register('dune', DuneScene, { title: 'Dune — Pulsar Demo', config: { label: 'Dune' } })
+    .register('settings', SettingsScene, { title: 'Settings — Pulsar Demo', config: { label: 'Settings' } });
 
   return pulsar;
 }

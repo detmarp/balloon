@@ -239,6 +239,70 @@ function buildPlanarEdges(n) {
   return { edges, hull };
 }
 
+function round4(v) {
+  return Math.round(v * 10000) / 10000;
+}
+
+function parseSavedDuneState(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { n, edges, hull, starts, nodes } = raw;
+  if (!Number.isInteger(n) || n < MIN_NODES || n > MAX_NODES) return null;
+
+  if (!Array.isArray(edges) || edges.length === 0) return null;
+  const cleanEdges = [];
+  for (const e of edges) {
+    let a;
+    let b;
+    if (Array.isArray(e) && e.length >= 2) {
+      a = e[0];
+      b = e[1];
+    } else if (e && typeof e === 'object') {
+      a = e.a;
+      b = e.b;
+    } else {
+      return null;
+    }
+    if (!Number.isInteger(a) || !Number.isInteger(b)) return null;
+    if (a < 0 || a >= n || b < 0 || b >= n || a === b) return null;
+    cleanEdges.push({ a, b });
+  }
+
+  if (!Array.isArray(hull) || hull.length < 3) return null;
+  const hullSeen = new Set();
+  const cleanHull = [];
+  for (const v of hull) {
+    if (!Number.isInteger(v) || v < 0 || v >= n || hullSeen.has(v)) return null;
+    hullSeen.add(v);
+    cleanHull.push(v);
+  }
+
+  if (!Array.isArray(starts) || starts.length !== n) return null;
+  const cleanStarts = [];
+  for (const pt of starts) {
+    if (!Array.isArray(pt) || pt.length < 2) return null;
+    if (typeof pt[0] !== 'number' || !Number.isFinite(pt[0])) return null;
+    if (typeof pt[1] !== 'number' || !Number.isFinite(pt[1])) return null;
+    cleanStarts.push([pt[0], pt[1]]);
+  }
+
+  if (!Array.isArray(nodes) || nodes.length !== n) return null;
+  const cleanNodes = [];
+  for (const pt of nodes) {
+    if (!Array.isArray(pt) || pt.length < 2) return null;
+    if (typeof pt[0] !== 'number' || !Number.isFinite(pt[0])) return null;
+    if (typeof pt[1] !== 'number' || !Number.isFinite(pt[1])) return null;
+    cleanNodes.push([pt[0], pt[1]]);
+  }
+
+  return {
+    n,
+    edges: cleanEdges,
+    hull: cleanHull,
+    starts: cleanStarts,
+    nodes: cleanNodes,
+  };
+}
+
 export class DuneScene {
   constructor(ctx) {
     this.ctx = ctx;
@@ -250,13 +314,27 @@ export class DuneScene {
       interactive: isApp,
     });
 
-    const parsedN = ctx.n !== undefined ? Number.parseInt(ctx.n, 10) : Number.NaN;
-    this.count = Number.isFinite(parsedN)
-      ? clamp(parsedN, MIN_NODES, MAX_NODES)
-      : DEFAULT_NODES;
+    const validatedSaved = isApp ? parseSavedDuneState(ctx.saved) : null;
+    this._pendingRestore = null;
 
-    if (isApp && ctx.n !== undefined) {
+    if (ctx.n !== undefined) {
+      const parsedN = Number.parseInt(ctx.n, 10);
+      const clampedUrlN = Number.isFinite(parsedN)
+        ? clamp(parsedN, MIN_NODES, MAX_NODES)
+        : DEFAULT_NODES;
+      this.count = clampedUrlN;
+      if (validatedSaved && validatedSaved.n === clampedUrlN) {
+        this._pendingRestore = validatedSaved;
+      }
+      if (isApp) {
+        this._syncCountParam();
+      }
+    } else if (validatedSaved) {
+      this.count = validatedSaved.n;
+      this._pendingRestore = validatedSaved;
       this._syncCountParam();
+    } else {
+      this.count = DEFAULT_NODES;
     }
 
     this.generation = 0;
@@ -270,6 +348,8 @@ export class DuneScene {
     this._hintAttemptTime = 0;
     this._hintStallTime = 0;
     this._hintRepelDisabled = false;
+    this._hintWasDown = false;
+    this._dragDirty = false;
   }
 
   _syncCountParam() {
@@ -435,10 +515,84 @@ export class DuneScene {
     }
   }
 
+  _saveState(w, h, playTop, pad) {
+    if (this.ctx.pulsar.mode !== 'app' || typeof this.ctx.pulsar.save !== 'function') return;
+    const n = this.count;
+    if (this.nodes.length !== n) return;
+
+    const playW = Math.max(1, w - pad * 2);
+    const playH = Math.max(1, h - playTop - pad);
+    const cx = w / 2;
+    const cy = playTop + playH / 2;
+
+    const byId = new Array(n);
+    for (const node of this.nodes) {
+      byId[node.id] = node;
+    }
+
+    const starts = new Array(n);
+    const nodes = new Array(n);
+    for (let i = 0; i < n; i += 1) {
+      const node = byId[i];
+      if (!node) return;
+      starts[i] = [round4((node.startX - cx) / playW), round4((node.startY - cy) / playH)];
+      nodes[i] = [round4((node.x - cx) / playW), round4((node.y - cy) / playH)];
+    }
+
+    this.ctx.pulsar.save({
+      n,
+      edges: this.edges.map((e) => [e.a, e.b]),
+      hull: this.hull.slice(),
+      starts,
+      nodes,
+    });
+  }
+
+  _restoreState(saved, w, h, playTop, pad) {
+    this.generation += 1;
+    this._resetHintState();
+    this._hintWasDown = false;
+    this._dragDirty = false;
+
+    this.count = saved.n;
+    this.edges = saved.edges.map((e) => ({ a: e.a, b: e.b, crossed: false }));
+    this.hull = saved.hull.slice();
+
+    const playW = Math.max(1, w - pad * 2);
+    const playH = Math.max(1, h - playTop - pad);
+    const cx = w / 2;
+    const cy = playTop + playH / 2;
+    const minX = pad + NODE_RADIUS;
+    const maxX = w - pad - NODE_RADIUS;
+    const minY = playTop + NODE_RADIUS;
+    const maxY = h - pad - NODE_RADIUS;
+
+    this.nodes = [];
+    for (let i = 0; i < saved.n; i += 1) {
+      const [snx, sny] = saved.starts[i];
+      const [nx, ny] = saved.nodes[i];
+      this.nodes.push({
+        id: i,
+        x: clamp(cx + nx * playW, minX, maxX),
+        y: clamp(cy + ny * playH, minY, maxY),
+        startX: clamp(cx + snx * playW, minX, maxX),
+        startY: clamp(cy + sny * playH, minY, maxY),
+        crossed: false,
+        dragPointerId: null,
+        dragOffsetX: 0,
+        dragOffsetY: 0,
+      });
+    }
+
+    this._updateCrossings();
+  }
+
   _newGame(w, h, playTop, pad) {
     this.generation += 1;
     this.nodes = [];
     this._resetHintState();
+    this._hintWasDown = false;
+    this._dragDirty = false;
 
     const margin = 24;
     const playW = Math.max(120, w - pad * 2);
@@ -504,14 +658,21 @@ export class DuneScene {
       this._updateCrossings();
       if (this.edges.some((e) => e.crossed)) break;
     }
+
+    this._saveState(w, h, playTop, pad);
   }
 
-  _retry() {
+  _retry(w, h, playTop, pad) {
     this._resetHintState();
+    this._hintWasDown = false;
+    this._dragDirty = false;
     for (const node of this.nodes) {
       node.x = node.startX;
       node.y = node.startY;
       node.dragPointerId = null;
+    }
+    if (w !== undefined) {
+      this._saveState(w, h, playTop, pad);
     }
   }
 
@@ -590,7 +751,13 @@ export class DuneScene {
 
     if (this._needsInit) {
       this._needsInit = false;
-      this._newGame(w, h, playTop, pad);
+      if (isApp && this._pendingRestore) {
+        const saved = this._pendingRestore;
+        this._pendingRestore = null;
+        this._restoreState(saved, w, h, playTop, pad);
+      } else {
+        this._newGame(w, h, playTop, pad);
+      }
     }
 
     // Evaluate buttons (active in app mode, static rects in tile preview)
@@ -622,12 +789,18 @@ export class DuneScene {
     } else if (newGameBtn.tapped) {
       this._newGame(w, h, playTop, pad);
     } else if (retryBtn.tapped) {
-      this._retry();
+      this._retry(w, h, playTop, pad);
     }
 
     // Capturing hold-to-hint: stays active from press inside Hint until finger lifts anywhere
-    if (isApp && hintBtn.down) {
-      this._stepHint(dt, w, h, playTop, pad);
+    if (isApp) {
+      if (hintBtn.down) {
+        this._stepHint(dt, w, h, playTop, pad);
+        this._hintWasDown = true;
+      } else if (this._hintWasDown) {
+        this._hintWasDown = false;
+        this._saveState(w, h, playTop, pad);
+      }
     }
 
     // Update draggable nodes
@@ -647,6 +820,7 @@ export class DuneScene {
             claimed.add(f.id);
             node.x = clamp(f.x + node.dragOffsetX, pad + NODE_RADIUS, w - pad - NODE_RADIUS);
             node.y = clamp(f.y + node.dragOffsetY, playTop + NODE_RADIUS, h - pad - NODE_RADIUS);
+            this._dragDirty = true;
           } else {
             node.dragPointerId = null;
           }
@@ -674,6 +848,7 @@ export class DuneScene {
           node.dragPointerId = r.pointer.id;
           node.dragOffsetX = node.x - r.pointer.x;
           node.dragOffsetY = node.y - r.pointer.y;
+          this._dragDirty = true;
           promoted.push(node);
         }
       }
@@ -685,6 +860,11 @@ export class DuneScene {
           this.nodes.splice(idx, 1);
           this.nodes.push(node);
         }
+      }
+
+      if (touch.count === 0 && this._dragDirty) {
+        this._dragDirty = false;
+        this._saveState(w, h, playTop, pad);
       }
     }
 
