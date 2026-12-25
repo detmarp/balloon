@@ -250,7 +250,15 @@ export class DuneScene {
       interactive: isApp,
     });
 
-    this.count = DEFAULT_NODES;
+    const parsedN = ctx.n !== undefined ? Number.parseInt(ctx.n, 10) : Number.NaN;
+    this.count = Number.isFinite(parsedN)
+      ? clamp(parsedN, MIN_NODES, MAX_NODES)
+      : DEFAULT_NODES;
+
+    if (isApp && ctx.n !== undefined) {
+      this._syncCountParam();
+    }
+
     this.generation = 0;
     this.nodes = [];
     this.edges = [];
@@ -262,6 +270,11 @@ export class DuneScene {
     this._hintAttemptTime = 0;
     this._hintStallTime = 0;
     this._hintRepelDisabled = false;
+  }
+
+  _syncCountParam() {
+    if (this.ctx.pulsar.mode !== 'app' || typeof this.ctx.pulsar.setParam !== 'function') return;
+    this.ctx.pulsar.setParam('n', this.count === DEFAULT_NODES ? null : this.count);
   }
 
   _resetHintState() {
@@ -600,9 +613,11 @@ export class DuneScene {
 
     if (minusBtn.tapped && this.count > MIN_NODES) {
       this.count -= 1;
+      this._syncCountParam();
       this._newGame(w, h, playTop, pad);
     } else if (plusBtn.tapped && this.count < MAX_NODES) {
       this.count += 1;
+      this._syncCountParam();
       this._newGame(w, h, playTop, pad);
     } else if (newGameBtn.tapped) {
       this._newGame(w, h, playTop, pad);

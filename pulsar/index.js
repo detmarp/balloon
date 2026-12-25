@@ -28,10 +28,50 @@ function canUseHistoryPush() {
   }
 }
 
-function readHashName() {
-  if (typeof window === 'undefined' || !window.location) return '';
+function readHashRoute() {
+  if (typeof window === 'undefined' || !window.location) {
+    return { name: '', query: '' };
+  }
   const raw = window.location.hash || '';
-  return raw.startsWith('#') ? decodeURIComponent(raw.slice(1)) : raw;
+  const body = raw.startsWith('#') ? raw.slice(1) : raw;
+  const qIdx = body.indexOf('?');
+  const rawName = qIdx >= 0 ? body.slice(0, qIdx) : body;
+  const query = qIdx >= 0 ? body.slice(qIdx + 1) : '';
+  let name = rawName;
+  try {
+    name = decodeURIComponent(rawName);
+  } catch (_) {}
+  return { name, query };
+}
+
+function readUrlParams() {
+  const out = {};
+  if (typeof window === 'undefined' || !window.location) return out;
+  try {
+    const search = window.location.search || '';
+    if (search.length > 1) {
+      for (const [k, v] of new URLSearchParams(search)) {
+        out[k] = v;
+      }
+    }
+    const { query } = readHashRoute();
+    if (query) {
+      for (const [k, v] of new URLSearchParams(query)) {
+        out[k] = v;
+      }
+    }
+  } catch (_) {}
+  return out;
+}
+
+function serializeParams(params) {
+  if (!params) return '';
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === null || v === undefined || v === '') continue;
+    sp.set(k, String(v));
+  }
+  return sp.toString();
 }
 
 export class Pulsar {
@@ -59,6 +99,7 @@ export class Pulsar {
 
     this._scenes = new Map();
     this._trail = [];
+    this._params = {};
     this._routerBlocked = false;
 
     this.currentName = null;
@@ -131,7 +172,8 @@ export class Pulsar {
     if (this.useRouter && typeof window !== 'undefined') {
       window.addEventListener('hashchange', this._onRouteChange);
       window.addEventListener('popstate', this._onRouteChange);
-      const initial = this._resolveRouteName(readHashName());
+      const initial = this._resolveRouteName(readHashRoute().name);
+      this._params = readUrlParams();
       this._trail = [initial];
       if (canUseHistoryPush()) {
         try {
@@ -143,10 +185,39 @@ export class Pulsar {
       this._mount(initial);
     } else {
       const initial = this._resolveRouteName(this.root);
+      this._params = {};
       this._trail = [initial];
       this._mount(initial);
     }
 
+    return this;
+  }
+
+  setParam(key, value) {
+    if (this._destroyed || !key) return this;
+    if (value === null || value === undefined || value === '') {
+      delete this._params[key];
+    } else {
+      this._params[key] = String(value);
+    }
+    if (this.useRouter && !this._routerBlocked && this.currentName && typeof window !== 'undefined') {
+      this._updateRoute(this.currentName, true);
+    }
+    return this;
+  }
+
+  setParams(patch = {}) {
+    if (this._destroyed || !patch) return this;
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null || value === undefined || value === '') {
+        delete this._params[key];
+      } else {
+        this._params[key] = String(value);
+      }
+    }
+    if (this.useRouter && !this._routerBlocked && this.currentName && typeof window !== 'undefined') {
+      this._updateRoute(this.currentName, true);
+    }
     return this;
   }
 
@@ -163,6 +234,15 @@ export class Pulsar {
 
     const isRoot = name === this.root;
     const replace = typeof options.replace === 'boolean' ? options.replace : isRoot;
+
+    this._params = {};
+    if (options.params) {
+      for (const [k, v] of Object.entries(options.params)) {
+        if (v !== null && v !== undefined && v !== '') {
+          this._params[k] = String(v);
+        }
+      }
+    }
 
     this._recordTrail(name, replace);
 
@@ -184,6 +264,7 @@ export class Pulsar {
     if (this._trail.length > 1) {
       this._trail.pop();
       const prev = this._trail[this._trail.length - 1];
+      this._params = {};
       if (this.useRouter && !this._routerBlocked && typeof window !== 'undefined') {
         this._updateRoute(prev, true);
       }
@@ -326,12 +407,15 @@ export class Pulsar {
 
   _updateRoute(name, replace) {
     const isRoot = name === this.root;
-    const targetHash = isRoot ? '' : `#${encodeURIComponent(name)}`;
+    const query = serializeParams(this._params);
+    const targetSearch = isRoot && query ? `?${query}` : '';
+    const targetHash = isRoot
+      ? ''
+      : `#${encodeURIComponent(name)}${query ? `?${query}` : ''}`;
 
     if (canUseHistoryPush()) {
-      const base = `${window.location.pathname}${window.location.search}`;
-      const nextUrl = `${base}${targetHash}`;
-      const currentUrl = `${base}${window.location.hash}`;
+      const nextUrl = `${window.location.pathname}${targetSearch}${targetHash}`;
+      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       if (nextUrl !== currentUrl) {
         try {
           if (replace) {
@@ -350,8 +434,7 @@ export class Pulsar {
     if (window.location.hash !== targetHash) {
       try {
         if (replace && typeof window.location.replace === 'function') {
-          const base = `${window.location.pathname}${window.location.search}`;
-          window.location.replace(`${base}${targetHash}`);
+          window.location.replace(`${window.location.pathname}${targetSearch}${targetHash}`);
         } else {
           window.location.hash = targetHash;
         }
@@ -363,7 +446,8 @@ export class Pulsar {
 
   _onRouteChange() {
     if (this._destroyed || !this._started) return;
-    const target = this._resolveRouteName(readHashName());
+    const target = this._resolveRouteName(readHashRoute().name);
+    this._params = readUrlParams();
     this._recordTrail(target, false);
     if (target === this.currentName && this.current) return;
     this._mount(target);
@@ -406,6 +490,8 @@ export class Pulsar {
     }
 
     const ctx = {
+      ...this._params,
+      params: { ...this._params },
       pulsar: this,
       el: this.el,
       state: this.state,
