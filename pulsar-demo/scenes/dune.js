@@ -731,6 +731,19 @@ export class DuneScene {
     g.lineTo(w, dividerY);
     g.stroke();
 
+    // Find currently-dragged nodes and their connected neighbors
+    const draggedIds = new Set();
+    for (const node of this.nodes) {
+      if (node.dragPointerId !== null) draggedIds.add(node.id);
+    }
+    const draggedNeighborIds = new Set();
+    if (draggedIds.size > 0) {
+      for (const edge of this.edges) {
+        if (draggedIds.has(edge.a)) draggedNeighborIds.add(edge.b);
+        if (draggedIds.has(edge.b)) draggedNeighborIds.add(edge.a);
+      }
+    }
+
     // Draw connecting lines underneath nodes (green uncrossed first, red crossed on top)
     g.lineCap = 'round';
     g.lineWidth = 4.5;
@@ -759,17 +772,56 @@ export class DuneScene {
     }
     g.stroke();
 
-    // Find neighbors of any currently-dragged node
-    const draggedIds = new Set();
-    for (const node of this.nodes) {
-      if (node.dragPointerId !== null) draggedIds.add(node.id);
-    }
-    const draggedNeighborIds = new Set();
+    // Draw white halo + crisp top pass on lines connecting any dragged node to its neighbors
     if (draggedIds.size > 0) {
+      const traceDraggedEdges = () => {
+        g.beginPath();
+        for (const edge of this.edges) {
+          if (!draggedIds.has(edge.a) && !draggedIds.has(edge.b)) continue;
+          const a = nodesById[edge.a];
+          const b = nodesById[edge.b];
+          if (!a || !b) continue;
+          g.moveTo(a.x, a.y);
+          g.lineTo(b.x, b.y);
+        }
+      };
+
+      g.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      g.lineWidth = 18;
+      traceDraggedEdges();
+      g.stroke();
+
+      g.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+      g.lineWidth = 10;
+      traceDraggedEdges();
+      g.stroke();
+
+      g.lineWidth = 4.5;
+      g.strokeStyle = '#32cd32';
+      g.beginPath();
       for (const edge of this.edges) {
-        if (draggedIds.has(edge.a)) draggedNeighborIds.add(edge.b);
-        if (draggedIds.has(edge.b)) draggedNeighborIds.add(edge.a);
+        if (edge.crossed) continue;
+        if (!draggedIds.has(edge.a) && !draggedIds.has(edge.b)) continue;
+        const a = nodesById[edge.a];
+        const b = nodesById[edge.b];
+        if (!a || !b) continue;
+        g.moveTo(a.x, a.y);
+        g.lineTo(b.x, b.y);
       }
+      g.stroke();
+
+      g.strokeStyle = '#ef4444';
+      g.beginPath();
+      for (const edge of this.edges) {
+        if (!edge.crossed) continue;
+        if (!draggedIds.has(edge.a) && !draggedIds.has(edge.b)) continue;
+        const a = nodesById[edge.a];
+        const b = nodesById[edge.b];
+        if (!a || !b) continue;
+        g.moveTo(a.x, a.y);
+        g.lineTo(b.x, b.y);
+      }
+      g.stroke();
     }
 
     // Draw draggable circles with halos:

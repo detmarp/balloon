@@ -31,6 +31,7 @@ export class MenuScene {
         })
       : [];
 
+    const pendingChildren = [];
     for (const item of tiles) {
       const tile = document.createElement('div');
       tile.className = 'pd-tile';
@@ -49,24 +50,27 @@ export class MenuScene {
 
       tile.append(stage, overlay);
       grid.appendChild(tile);
-
-      // Each tile runs an actual instance of the registered scene in an embedded Pulsar
-      const child = new Pulsar({
-        el: stage,
-        root: item.scene.name,
-        router: false,
-        externalRaf: true,
-      });
-      child.register(item.scene.name, item.scene.SceneClass, {
-        config: item.scene.config,
-      });
-      child.start();
-      this.children.push(child);
+      pendingChildren.push({ stage, scene: item.scene });
     }
 
     scroll.appendChild(grid);
     page.append(header, scroll);
     ctx.el.appendChild(page);
+
+    for (const { stage, scene } of pendingChildren) {
+      // Each tile runs an actual instance of the registered scene in an embedded Pulsar
+      const child = new Pulsar({
+        el: stage,
+        root: scene.name,
+        router: false,
+        externalRaf: true,
+      });
+      child.register(scene.name, scene.SceneClass, {
+        config: scene.config,
+      });
+      child.start();
+      this.children.push(child);
+    }
   }
 
   draw(dt) {
