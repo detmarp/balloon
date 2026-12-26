@@ -13,8 +13,8 @@ return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationB
 })();
 
 // --- pulsar-demo/version.js ---
-const APP_VERSION = 'v61';
-const APP_BUILD_TIME = 1798258761296;
+const APP_VERSION = 'v62';
+const APP_BUILD_TIME = 1798260169126;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -3279,7 +3279,7 @@ class EtchScene {
         const p = this.camera.position;
         const t = this.lookAtTarget;
         this.infoEl.textContent =
-          `built ${formatTimeAgo(APP_BUILD_TIME)}\n` +
+          `${APP_VERSION} - ${formatTimeAgo(APP_BUILD_TIME)}\n` +
           `pos:  ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}\n` +
           `look: ${t.x.toFixed(1)}, ${t.y.toFixed(1)}, ${t.z.toFixed(1)}`;
       }

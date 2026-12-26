@@ -1,7 +1,7 @@
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { formatTimeAgo } from '../../pulsar/index.js';
 import { Quasar } from '../../quasar/index.js';
-import { APP_BUILD_TIME } from '../version.js';
+import { APP_VERSION, APP_BUILD_TIME } from '../version.js';
 
 const MAJOR_FOV_DEG = 50;
 const MIN_RADIUS = 1.2;
@@ -417,7 +417,7 @@ export class EtchScene {
         const p = this.camera.position;
         const t = this.lookAtTarget;
         this.infoEl.textContent =
-          `built ${formatTimeAgo(APP_BUILD_TIME)}\n` +
+          `${APP_VERSION} - ${formatTimeAgo(APP_BUILD_TIME)}\n` +
           `pos:  ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}\n` +
           `look: ${t.x.toFixed(1)}, ${t.y.toFixed(1)}, ${t.z.toFixed(1)}`;
       }
