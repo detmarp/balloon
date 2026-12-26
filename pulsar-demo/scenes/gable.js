@@ -90,6 +90,7 @@ export class GableScene {
       bustBtn.classList.toggle('is-on', this.bustsOn);
       bustBtn.textContent = this.bustsOn ? 'Busts: On' : 'Busts: Off';
       this._gen01.setBustsVisible(this.bustsOn);
+      this._gen03.setBustsVisible(this.bustsOn);
     });
     this.rs.addControl(bustBtn);
   }

@@ -1,2 +1,2 @@
-export const APP_VERSION = 'v116';
-export const APP_BUILD_TIME = 1798314520064;
+export const APP_VERSION = 'v123';
+export const APP_BUILD_TIME = 1798320509048;

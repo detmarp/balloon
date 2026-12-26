@@ -7,6 +7,7 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { formatTimeAgo } from '../pulsar/index.js';
 import { Quasar } from '../quasar/index.js';
+export { redshiftBuildLoftGeo, redshiftMergeColoredGeos, redshiftMat4 } from './geom.js';
 
 const REDSHIFT_DEFAULT_FOV_DEG = 50;
 const REDSHIFT_MIN_RADIUS = 1.2;

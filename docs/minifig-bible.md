@@ -67,3 +67,9 @@ All keepers use cohesive lofted superellipse uppers, separate soles, and a reces
 - **Eyebrows:** 2 skull-hugging parameterized types (`tapered` 4-quad arch, `bushy` faceted wedge) — no half-circles or flat minus bars.
 - **Teeth:** Horseshoe dental-arch curve with subtle smile-arc bottom edge (mostly upper-only).
 - **Per-bone vertex-color baking:** 1 shared `MeshStandardMaterial({ vertexColors: true })` across the cast.
+
+## Generation 03 Fundamental Architecture (v103–v118)
+- **Universal Continuous Décolletage + Blended Shoulders (Fundamental):** Every humanoid figure uses one continuous skin torso → collarbones → rounded shoulder caps → neck mesh (`gableBuildDecolletageTorsoGeo03`, parameterized by `bodyBuild: 'female' | 'male' | 'slim'`). Never use separate peg necks or `SphereGeometry` shoulder balls; upper arms taper cleanly into the torso's shoulder socket.
+- **Chunky Layered Clothing Geometry:** Clothes are physical 3D shells (`gableBuildClothingShellGeo03`, `+0.017–0.022m` chunky Clash-of-Clans thickness with inner walls and beveled neckline rims) layered outside the skin torso rather than painted vertex colors.
+- **Odd-Slice Mirrored Head + Local Nose Patch:** `S = 27` odd vertical slices place a flat symmetric quad strip down the centerline, with mirrored quad diagonals across `x = 0`, a watertight `7 × 6` (`3 + 1 + 3`) local nose/bridge/nostril patch (`cute`, `slim`, `button`, `broad`, `prominent`, `none`), recessed almond or black beady eyes, and horseshoe-curved upper teeth (`gableBuildCurvedToothArchGeo03`).
+- **Shared Redshift Primitives:** `redshift/geom.js` owns reusable `redshiftBuildLoftGeo`, `redshiftMergeColoredGeos`, and `redshiftMat4` for figures, flora, props, buildings, vehicles, and fauna.
