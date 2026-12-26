@@ -13,6 +13,8 @@ Living art-direction, taste, and iteration log for the **Gable** 3D minifigure l
 
 ## 2. Things to Avoid (Confirmed Dislikes)
 - **Playmobil / wooden-doll look** (spherical heads + tiny button noses + painted-on sticker faces).
+- **South Park Canadian mouths** (split-head slits that wrap all the way around the sides/back of the head — **unacceptable**). Mouths must be carved **only out of the front of the face** (wide Cookie-Monster wedges or smaller carved pockets) while keeping cheeks, sides, and back solid and continuous.
+- **Grotesque capsule noses** (tall/hooked capsules). Use either **no nose**, a **real-ish sculpted blob nose** (pinched narrower at the top bridge, gently flattened on the bottom), or a soft **Ernie-style oval nose**.
 - **Primitive-bashed feet** (box + sphere jammed together without a cohesive sculpted upper/sole/ankle cutout).
 - **Baked raw vertex dumps** — keep parts procedural (shared loft/extrude engine + compact parametric recipes) so silhouettes, proportions, and polygon counts stay easy to tweak, and cache `BufferGeometry` by part ID at runtime.
 
@@ -30,7 +32,7 @@ All keepers use cohesive lofted superellipse uppers, separate soles, and a reces
 7. **Tan (`#16`) — Desert Chukka:** Clean mid-ankle soft-beveled boot.
 
 ### Heads
-- *No keepers locked yet.* The 20 bare LEGO-meets-Muppet heads in `v88` moved in the right direction (non-spherical foam shapes + 3D-built mouths), to be refined in the next pass.
+- *No keepers locked yet.* In Gen-00 (`v88`), only **Orange (Ernie)** and **Green (Dr. Bunsen)** worked well. Moving past literal Muppet copies into original stylized silhouettes with front-only carved mouths and optional pinched-top/flat-bottom sculpted noses (`v89`).
 
 ## 4. Cast & Future Styling Goals
 - Initial 4-figure test cast (21st-century American styling):
@@ -45,8 +47,23 @@ All keepers use cohesive lofted superellipse uppers, separate soles, and a reces
 - When retiring a generation and reusing filenames/classes, suffix them with two-digit generation numbers (`00`, `01`, `02`, …, up to `19`+) so older generations stay frozen and collision-free in the concatenated bundle.
 
 ### Generation Log
-- **Gen `00` (`v85`–`v88`):**
+- **Gen `00` (`v85`–`v89`):**
   - `v85`: First 4 minifigures (~1.85m, `8×8` ground grid) — too spherical/Playmobil/wooden-doll, useful baseline.
   - `v86`: Added shared soft oval contact shadow blobs at `y = 0.005`.
   - `v87`: 20 sculpted crayon-colored shoes with hollow ankle sockets — **7 keepers** selected (Red, Yellow, Cyan, Indigo, Purple, Brown, Tan).
-  - `v88`: 20 bare LEGO-meets-Muppet sculpted heads with 3D mouths floating above the shoes — right direction, none locked as keepers yet.
+  - `v88`: First 20 bare sculpted heads — split-head wrap-around mouths rejected ("South Park Canadian"), capsule noses rejected; Orange (Ernie) and Green (Bunsen) worked best.
+  - `v89`: Redid all 20 bare heads in place with continuous single-mesh front-only carved 3D mouths and pinched-top/flat-bottom sculpted blob noses.
+
+## Favorite Gen-01 Faces (0-indexed from Red = 0)
+- **0** (Red — clean capsule, bead eyes, tapered brows, higher mouth)
+- **4** (Green — pear melon, glasses-only, higher mouth)
+- **7** (Sky Blue — tall narrow cranium, lidded muppet eyes, soft sculpted lips, tapered brows)
+- **11** (Magenta — open smile, upper dental-arch teeth, soft sculpted lips, tapered brows)
+- **14** (Brown — Clash flat-top block, bead eyes, upper dental-arch teeth, bushy angled brows, sculpted nose)
+- **18** (White — minimalist sculpted egg, bead eyes, higher mouth)
+
+## Proportions & Toolkit (Gen 02+)
+- **Higher waist:** ~0.86–0.90m hip/pelvis height on ~1.84m figures (less stubby than Gen 00's 0.71m).
+- **Eyebrows:** 2 skull-hugging parameterized types (`tapered` 4-quad arch, `bushy` faceted wedge) — no half-circles or flat minus bars.
+- **Teeth:** Horseshoe dental-arch curve with subtle smile-arc bottom edge (mostly upper-only).
+- **Per-bone vertex-color baking:** 1 shared `MeshStandardMaterial({ vertexColors: true })` across the cast.
