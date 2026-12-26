@@ -11,6 +11,7 @@ import { DuneScene } from './scenes/dune.js';
 import { EtchScene } from './scenes/etch.js';
 import { FacetScene } from './scenes/facet.js';
 import { GableScene } from './scenes/gable.js';
+import { HavenScene } from './scenes/haven.js';
 import { SettingsScene } from './scenes/settings.js';
 
 export function createPulsarDemo(options = {}) {
@@ -33,6 +34,7 @@ export function createPulsarDemo(options = {}) {
     .register('etch', EtchScene, { title: 'Etch — Pulsar Demo', config: { label: 'Etch' } })
     .register('facet', FacetScene, { title: 'Facet — Pulsar Demo', config: { label: 'Facet' } })
     .register('gable', GableScene, { title: 'Gable — Pulsar Demo', config: { label: 'Gable' } })
+    .register('haven', HavenScene, { title: 'Haven — Pulsar Demo', config: { label: 'Haven' } })
     .register('settings', SettingsScene, { title: 'Settings — Pulsar Demo', config: { label: 'Settings' } });
 
   return pulsar;

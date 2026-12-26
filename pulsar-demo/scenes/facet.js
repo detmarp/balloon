@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { Redshift, redshiftAnchorToSurface } from '../../redshift/index.js';
+import { Redshift, redshiftAnchorToFaceDir, redshiftSurfaceMatrixDir } from '../../redshift/index.js';
 import { createMinifig, createMinifigMaterial, minifigGetCast } from '../../redshift/kit/minifig/index.js';
+import { worldBuildPropGeo } from '../../redshift/kit/world/index.js';
 import { APP_VERSION, APP_BUILD_TIME } from '../version.js';
 
 const FACET_MIN_DEPTH = 0;
@@ -319,15 +320,18 @@ function buildGoldbergGeometry(depth, radius) {
     ny /= nlen;
     nz /= nlen;
 
-    // Face inradius (average distance from polygon center to edge midpoints)
+    // Face inradius + unit tangent directions from center toward each of the face's 5 or 6 edge midpoints
     let inradiusSum = 0;
+    const edgeDirs = new Array(n);
     for (let i = 0; i < n; i++) {
       const a = dualVerts[ordered[i]];
       const b = dualVerts[ordered[(i + 1) % n]];
       const mx = (a[0] + b[0]) * 0.5 - cx;
       const my = (a[1] + b[1]) * 0.5 - cy;
       const mz = (a[2] + b[2]) * 0.5 - cz;
-      inradiusSum += Math.hypot(mx, my, mz);
+      const mlen = Math.hypot(mx, my, mz) || 1;
+      inradiusSum += mlen;
+      edgeDirs[i] = [mx / mlen, my / mlen, mz / mlen];
     }
     faces.push({
       id: v,
@@ -335,6 +339,8 @@ function buildGoldbergGeometry(depth, radius) {
       center: [cx, cy, cz],
       normal: [nx, ny, nz],
       inradius: inradiusSum / n,
+      edgeDirs,
+      neighbors: Array.from(adj[v]),
       distFromPent: dist[v],
     });
 
@@ -441,6 +447,46 @@ function buildGoldbergGeometry(depth, radius) {
   };
 }
 
+// World prop variants available to scatter across non-adjacent Facet hexes (via InstancedMesh)
+const FACET_WORLD_CATALOG = [
+  { key: 'tallGrass',     type: 'tallGrass' },
+  { key: 'flowers',       type: 'flowers' },
+  { key: 'mushroom',      type: 'mushroom' },
+  { key: 'flatTurf',      type: 'flatTurf' },
+  { key: 'marsh',         type: 'marsh' },
+  { key: 'fern',          type: 'fern' },
+  { key: 'pebbles',       type: 'pebbles' },
+  { key: 'littleRock',    type: 'littleRock' },
+  { key: 'rockCluster',   type: 'rockCluster' },
+  { key: 'flatStone',     type: 'flatStone' },
+  { key: 'fallenLog',     type: 'fallenLog' },
+  { key: 'pine_summer',   type: 'pine',    opts: { biome: 'summer' } },
+  { key: 'oak_summer',    type: 'oak',     opts: { biome: 'summer' } },
+  { key: 'oak_spring',    type: 'oak',     opts: { biome: 'spring' } },
+  { key: 'oak_autumn',    type: 'oak',     opts: { biome: 'autumn' } },
+  { key: 'pine_snow',     type: 'pine',    opts: { biome: 'snow' } },
+  { key: 'cypress',       type: 'cypress', opts: { biome: 'summer' } },
+  { key: 'stump',         type: 'stump',   opts: { biome: 'summer' } },
+  { key: 'shed',          type: 'shed' },
+  { key: 'villageHouseA', type: 'villageHouseA' },
+  { key: 'villageHouseB', type: 'villageHouseB' },
+  { key: 'hall',          type: 'hall' },
+  { key: 'niceHouse',     type: 'niceHouse' },
+  { key: 'lab',           type: 'lab' },
+];
+const FACET_MAX_WORLD_PROPS = 100;
+
+function facetRng(seed) {
+  let a = (seed >>> 0) || 1;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 export class FacetScene {
   constructor(ctx) {
     this.ctx = ctx;
@@ -499,10 +545,15 @@ export class FacetScene {
     this.edgesLines.scale.setScalar(1.002);
     this.solid.add(this.edgesLines);
 
-    // Container for 12 minifigures anchored to the 12 pentagon faces
+    // Container for 12 pentagon minifigures + up to 100 non-adjacent instanced world props
     this.figuresGroup = new THREE.Group();
     this.solid.add(this.figuresGroup);
+    this.propsGroup = new THREE.Group();
+    this.figuresGroup.add(this.propsGroup);
     this._figures = [];
+    this._sharedKitMat = null;
+    this._propGeoCache = new Map();
+    this._placedPropCount = 0;
     this._figDisposables = { geometries: [], materials: [] };
     this._animTime = 0;
 
@@ -590,7 +641,7 @@ export class FacetScene {
       this.showFigures = !this.showFigures;
       if (this.showFigures) {
         this._ensureFigures();
-        this._placeFiguresOnPentagons();
+        this._placeFiguresAndProps();
       }
       this.figuresGroup.visible = this.showFigures;
       figsBtn.classList.toggle('is-on', this.showFigures);
@@ -601,7 +652,7 @@ export class FacetScene {
 
     if (this.showFigures) {
       this._ensureFigures();
-      this._placeFiguresOnPentagons();
+      this._placeFiguresAndProps();
     }
   }
 
@@ -611,7 +662,7 @@ export class FacetScene {
 
   _ensureFigures() {
     if (this._figures.length > 0) return;
-    const sharedMat = createMinifigMaterial(this._figDisposables);
+    this._sharedKitMat = createMinifigMaterial(this._figDisposables);
     const shadowGeo = new THREE.CircleGeometry(0.28, 14);
     const shadowMat = new THREE.MeshBasicMaterial({
       color: 0x0f172a,
@@ -624,7 +675,7 @@ export class FacetScene {
 
     const cast = minifigGetCast(12);
     for (let i = 0; i < cast.length; i++) {
-      const fig = createMinifig(cast[i], sharedMat, this._figDisposables);
+      const fig = createMinifig(cast[i], this._sharedKitMat, this._figDisposables);
       const shadow = new THREE.Mesh(shadowGeo, shadowMat);
       shadow.rotation.x = -Math.PI / 2;
       shadow.scale.set(1.02, 0.80, 1.0);
@@ -636,18 +687,99 @@ export class FacetScene {
     }
   }
 
-  _placeFiguresOnPentagons() {
+  _getPropGeo(entry) {
+    let geo = this._propGeoCache.get(entry.key);
+    if (!geo) {
+      geo = worldBuildPropGeo(entry.type, entry.opts);
+      this._propGeoCache.set(entry.key, geo);
+      this._figDisposables.geometries.push(geo);
+    }
+    return geo;
+  }
+
+  _clearProps() {
+    while (this.propsGroup.children.length > 0) {
+      this.propsGroup.remove(this.propsGroup.children[0]);
+    }
+    this._placedPropCount = 0;
+  }
+
+  _placeFiguresAndProps() {
     if (this._figures.length === 0 || !this.faces) return;
-    const pents = this.faces.filter((f) => f.kind === 'pent');
-    const count = Math.min(this._figures.length, pents.length);
-    for (let i = 0; i < count; i++) {
+    const rand = facetRng(this.depth * 9973 + 137);
+
+    // 1. Place the 12 Gable minifigs on the 12 pentagons, each facing a random edge
+    const pents = [];
+    const available = new Set();
+    const pool = [];
+    for (let i = 0; i < this.faces.length; i++) {
+      const f = this.faces[i];
+      if (f.kind === 'pent') {
+        pents.push(f);
+      } else {
+        available.add(f.id);
+        pool.push(f.id);
+      }
+    }
+
+    const figCount = Math.min(this._figures.length, pents.length);
+    for (let i = 0; i < figCount; i++) {
       const face = pents[i];
       const fig = this._figures[i];
-      // Scale figure proportionally to the pentagon's inradius so feet fit cleanly inside the tile at any depth
       const figScale = face.inradius * 1.15;
-      const yaw = (i * 1.17) % (Math.PI * 2);
-      redshiftAnchorToSurface(fig.root, face.center, face.normal, figScale, yaw);
+      const edgeDir = face.edgeDirs[Math.floor(rand() * face.edgeDirs.length)];
+      redshiftAnchorToFaceDir(fig.root, face.center, face.normal, edgeDir, figScale);
+      // Mark all neighbors of every pentagon figure as off-limits
+      for (const nb of face.neighbors) {
+        available.delete(nb);
+      }
     }
+
+    // 2. Scatter up to 100 world props on non-adjacent available hexes, each facing a random edge
+    this._clearProps();
+    const buckets = new Map(); // catalogIdx -> Matrix4[]
+    let placed = 0;
+
+    while (placed < FACET_MAX_WORLD_PROPS && available.size > 0 && pool.length > 0) {
+      const pickIdx = Math.floor(rand() * pool.length);
+      const faceId = pool[pickIdx];
+      // O(1) swap-pop from candidate pool
+      pool[pickIdx] = pool[pool.length - 1];
+      pool.pop();
+      if (!available.has(faceId)) continue;
+
+      // Mark this hex and all of its neighbors off-limits
+      const face = this.faces[faceId];
+      available.delete(faceId);
+      for (const nb of face.neighbors) {
+        available.delete(nb);
+      }
+
+      const catIdx = Math.floor(rand() * FACET_WORLD_CATALOG.length);
+      const edgeDir = face.edgeDirs[Math.floor(rand() * face.edgeDirs.length)];
+      const propScale = face.inradius * 1.15;
+      const mat = redshiftSurfaceMatrixDir(face.center, face.normal, edgeDir, propScale);
+      let list = buckets.get(catIdx);
+      if (!list) {
+        list = [];
+        buckets.set(catIdx, list);
+      }
+      list.push(mat);
+      placed++;
+    }
+
+    // 3. Emit 1 InstancedMesh per used world prop variant (tiny draw calls!)
+    for (const [catIdx, matrices] of buckets.entries()) {
+      const entry = FACET_WORLD_CATALOG[catIdx];
+      const geo = this._getPropGeo(entry);
+      const inst = new THREE.InstancedMesh(geo, this._sharedKitMat, matrices.length);
+      for (let i = 0; i < matrices.length; i++) {
+        inst.setMatrixAt(i, matrices[i]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this.propsGroup.add(inst);
+    }
+    this._placedPropCount = placed;
   }
 
   _syncDepthUi() {
@@ -685,7 +817,7 @@ export class FacetScene {
     this.mapEdgesLines.geometry = this.mapEdgesGeo;
 
     if (this.showFigures) {
-      this._placeFiguresOnPentagons();
+      this._placeFiguresAndProps();
     }
 
     if (oldGeo) oldGeo.dispose();
@@ -701,18 +833,25 @@ export class FacetScene {
         fig.update(this._animTime);
       }
     }
+    const baseLine = `${this.gpLabel} · ${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`;
+    const infoLine = this.showFigures
+      ? `${baseLine} · ${this._figures.length} figs · ${this._placedPropCount} props`
+      : baseLine;
     this.rs.frame(dt, {
-      infoLines: [`${this.gpLabel} · ${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`],
+      infoLines: [infoLine],
     });
   }
 
   destroy() {
+    this._clearProps();
+    if (this._propGeoCache) this._propGeoCache.clear();
     if (this._figDisposables) {
       for (const g of this._figDisposables.geometries) g.dispose();
       for (const m of this._figDisposables.materials) m.dispose();
       this._figDisposables = null;
     }
     this._figures = [];
+    this._sharedKitMat = null;
     if (this.edgesGeo) {
       this.edgesGeo.dispose();
       this.edgesGeo = null;

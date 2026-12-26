@@ -13,8 +13,8 @@ return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationB
 })();
 
 // --- pulsar-demo/version.js ---
-const APP_VERSION = 'v124';
-const APP_BUILD_TIME = 1798321300391;
+const APP_VERSION = 'v127';
+const APP_BUILD_TIME = 1798326835938;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -1405,10 +1405,28 @@ function redshiftMat4(x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 
 
 const _RS_UP = new THREE.Vector3(0, 1, 0);
 const _RS_NORM = new THREE.Vector3();
+const _RS_FWD = new THREE.Vector3();
+const _RS_RIGHT = new THREE.Vector3();
 const _RS_POS = new THREE.Vector3();
 const _RS_QUAT = new THREE.Quaternion();
 const _RS_YAW = new THREE.Quaternion();
 const _RS_SCALE = new THREE.Vector3();
+const _RS_BASIS = new THREE.Matrix4();
+
+function _buildDirBasisQuat(normal, forwardDir, outQuat) {
+  _RS_NORM.set(normal[0], normal[1], normal[2]).normalize();
+  _RS_FWD.set(forwardDir[0], forwardDir[1], forwardDir[2]);
+  // Project forwardDir onto the tangent plane orthogonal to normal
+  _RS_FWD.addScaledVector(_RS_NORM, -_RS_FWD.dot(_RS_NORM));
+  if (_RS_FWD.lengthSq() < 1e-8) {
+    outQuat.setFromUnitVectors(_RS_UP, _RS_NORM);
+    return outQuat;
+  }
+  _RS_FWD.normalize();
+  _RS_RIGHT.crossVectors(_RS_NORM, _RS_FWD).normalize();
+  _RS_BASIS.makeBasis(_RS_RIGHT, _RS_NORM, _RS_FWD);
+  return outQuat.setFromRotationMatrix(_RS_BASIS);
+}
 
 // Align an Object3D so its local origin (y = 0) sits on `center` with +Y pointing along `normal`.
 function redshiftAnchorToSurface(obj, center, normal, scale = 1, yaw = 0) {
@@ -1424,6 +1442,15 @@ function redshiftAnchorToSurface(obj, center, normal, scale = 1, yaw = 0) {
   return obj;
 }
 
+// Align an Object3D on `center` with +Y along `normal` and +Z facing `forwardDir` (e.g. a face edge).
+function redshiftAnchorToFaceDir(obj, center, normal, forwardDir, scale = 1) {
+  _buildDirBasisQuat(normal, forwardDir, _RS_QUAT);
+  obj.position.set(center[0], center[1], center[2]);
+  obj.quaternion.copy(_RS_QUAT);
+  obj.scale.setScalar(scale);
+  return obj;
+}
+
 // Build a THREE.Matrix4 for placing an InstancedMesh instance on a face surface.
 function redshiftSurfaceMatrix(center, normal, scale = 1, yaw = 0, targetMat = new THREE.Matrix4()) {
   _RS_POS.set(center[0], center[1], center[2]);
@@ -1433,6 +1460,14 @@ function redshiftSurfaceMatrix(center, normal, scale = 1, yaw = 0, targetMat = n
     _RS_YAW.setFromAxisAngle(_RS_UP, yaw);
     _RS_QUAT.multiply(_RS_YAW);
   }
+  _RS_SCALE.setScalar(scale);
+  return targetMat.compose(_RS_POS, _RS_QUAT, _RS_SCALE);
+}
+
+// Build a THREE.Matrix4 on `center` with +Y along `normal` and +Z facing `forwardDir` (e.g. a face edge).
+function redshiftSurfaceMatrixDir(center, normal, forwardDir, scale = 1, targetMat = new THREE.Matrix4()) {
+  _RS_POS.set(center[0], center[1], center[2]);
+  _buildDirBasisQuat(normal, forwardDir, _RS_QUAT);
   _RS_SCALE.setScalar(scale);
   return targetMat.compose(_RS_POS, _RS_QUAT, _RS_SCALE);
 }
@@ -5264,6 +5299,837 @@ function createMinifigSkeleton(disposables) {
 const minifigBuildBustGeo = gableBuildDecolletageTorsoGeo03;
 const minifigBuildMorphHeadGeo = gableBuildMorphHeadGeo03;
 
+// --- redshift/kit/world/flora.js ---
+// ============================================================================
+// Redshift World Kit — Ground Cover (Tall Grass, Flowers, Mushrooms, Turf, Marsh, Fern)
+// ============================================================================
+// All props are authored in meters, base at y = 0 (+Y up), Clash-scale chunky low-poly,
+// returning a single merged vertex-colored BufferGeometry ready for InstancedMesh.
+const WORLD_BIOME_PALETTES = {
+  summer: {
+    grass: '#4d9a38',
+    grassTip: '#7bc950',
+    foliage: '#3d8b37',
+    foliageHi: '#62b644',
+    foliageLo: '#2b6a2c',
+    bark: '#6b4226',
+    barkDark: '#4a2c18',
+    snow: null,
+  },
+  spring: {
+    grass: '#65b840',
+    grassTip: '#a3e635',
+    foliage: '#5eb83c',
+    foliageHi: '#8ce052',
+    foliageLo: '#3e8e2e',
+    bark: '#784c2e',
+    barkDark: '#52321d',
+    snow: null,
+  },
+  autumn: {
+    grass: '#a38232',
+    grassTip: '#d4a33b',
+    foliage: '#d97706',
+    foliageHi: '#f59e0b',
+    foliageLo: '#b91c1c',
+    bark: '#5c3a21',
+    barkDark: '#3f2614',
+    snow: null,
+  },
+  snow: {
+    grass: '#647f6e',
+    grassTip: '#cbd5e1',
+    foliage: '#2f634f',
+    foliageHi: '#e2e8f0',
+    foliageLo: '#1e4538',
+    bark: '#573b26',
+    barkDark: '#3b2718',
+    snow: '#f1f5f9',
+  },
+};
+function worldGetPalette(biome = 'summer', overrides = {}) {
+  return { ...(WORLD_BIOME_PALETTES[biome] || WORLD_BIOME_PALETTES.summer), ...overrides };
+}
+
+// Helper: single curved chunky 3-segment grass blade (6 tris)
+function worldBuildBladeGeo(height, width, lean) {
+  const w0 = width * 0.5;
+  const w1 = width * 0.38;
+  const w2 = width * 0.18;
+  const pos = [
+    // Segment 1 (base -> mid1)
+    -w0, 0, 0,   w0, 0, 0,   w1, height * 0.42, lean * 0.25,
+    -w0, 0, 0,   w1, height * 0.42, lean * 0.25,  -w1, height * 0.42, lean * 0.25,
+    // Segment 2 (mid1 -> mid2)
+    -w1, height * 0.42, lean * 0.25,   w1, height * 0.42, lean * 0.25,   w2, height * 0.78, lean * 0.68,
+    -w1, height * 0.42, lean * 0.25,   w2, height * 0.78, lean * 0.68,  -w2, height * 0.78, lean * 0.68,
+    // Tip triangle
+    -w2, height * 0.78, lean * 0.68,   w2, height * 0.78, lean * 0.68,   0, height, lean,
+  ];
+  // Backside so blades read cleanly from every orbit angle
+  const back = [];
+  for (let i = 0; i < pos.length; i += 9) {
+    back.push(pos[i], pos[i + 1], pos[i + 2], pos[i + 6], pos[i + 7], pos[i + 8], pos[i + 3], pos[i + 4], pos[i + 5]);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([...pos, ...back], 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// 1. Tall Grass Clump (~60 tris, Clash chunky blades)
+function worldBuildTallGrassGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const entries = [];
+  const specs = [
+    { x:  0.00, z:  0.00, h: 0.44, w: 0.09, lean: 0.14, rot: 0.2,  col: pal.grassTip },
+    { x: -0.10, z:  0.06, h: 0.38, w: 0.08, lean: 0.15, rot: 1.3,  col: pal.grass },
+    { x:  0.11, z:  0.05, h: 0.36, w: 0.08, lean: 0.14, rot: 2.5,  col: pal.grass },
+    { x:  0.04, z: -0.10, h: 0.40, w: 0.08, lean: 0.16, rot: 3.8,  col: pal.grassTip },
+    { x: -0.09, z: -0.08, h: 0.33, w: 0.08, lean: 0.13, rot: 5.0,  col: pal.grass },
+    { x:  0.14, z: -0.06, h: 0.30, w: 0.07, lean: 0.12, rot: 0.9,  col: pal.grassTip },
+  ];
+  for (const b of specs) {
+    entries.push({
+      geo: worldBuildBladeGeo(b.h, b.w, b.lean),
+      color: b.col,
+      matrix: redshiftMat4(b.x, 0, b.z, 0, b.rot, 0),
+    });
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 2. Flower Patch (low leaf tuft + 3 chunky stylized blossoms)
+function worldBuildFlowersGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const flowerColors = opts.flowerColors || ['#f43f5e', '#facc15', '#c084fc'];
+  const entries = [];
+
+  // Low flat leaf rosette
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + 0.3;
+    entries.push({
+      geo: worldBuildBladeGeo(0.18, 0.08, 0.13),
+      color: pal.grass,
+      matrix: redshiftMat4(Math.cos(a) * 0.06, 0, Math.sin(a) * 0.06, 0, a, 0),
+    });
+  }
+
+  // 3 chunky stems + faceted blossoms + bright center
+  const stems = [
+    { x: -0.10, z:  0.06, h: 0.28, r: 0.078, col: flowerColors[0] },
+    { x:  0.11, z:  0.03, h: 0.24, r: 0.068, col: flowerColors[1] },
+    { x: -0.01, z: -0.10, h: 0.32, r: 0.082, col: flowerColors[2] },
+  ];
+  for (const s of stems) {
+    entries.push({
+      geo: new THREE.CylinderGeometry(0.014, 0.018, s.h, 5),
+      color: pal.grass,
+      matrix: redshiftMat4(s.x, s.h * 0.5, s.z),
+    });
+    // Chunky 5-sided blossom head
+    entries.push({
+      geo: new THREE.CylinderGeometry(s.r, s.r * 0.45, 0.055, 5),
+      color: s.col,
+      matrix: redshiftMat4(s.x, s.h + 0.015, s.z, 0.12, s.x * 10, 0),
+    });
+    entries.push({
+      geo: new THREE.OctahedronGeometry(s.r * 0.36, 0),
+      color: '#fef08a',
+      matrix: redshiftMat4(s.x, s.h + 0.045, s.z),
+    });
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 3. Mushroom Cluster (3 chunky toadstools with thick stems & faceted caps)
+function worldBuildMushroomGeo(opts = {}) {
+  const capCol = opts.capColor || '#dc2626';
+  const stemCol = opts.stemColor || '#fef3c7';
+  const spotCol = opts.spotColor || '#fffbeb';
+  const entries = [];
+
+  const shrooms = [
+    { x:  0.00, z:  0.00, h: 0.26, stemR: 0.048, capR: 0.155, tiltZ:  0.06 },
+    { x: -0.16, z:  0.09, h: 0.18, stemR: 0.036, capR: 0.110, tiltZ: -0.14 },
+    { x:  0.15, z: -0.08, h: 0.14, stemR: 0.030, capR: 0.092, tiltZ:  0.16 },
+  ];
+
+  for (const m of shrooms) {
+    const stemGeo = redshiftBuildLoftGeo([
+      [0.0,         m.stemR * 1.15, m.stemR * 1.15, 2.0],
+      [m.h * 0.55,  m.stemR * 0.88, m.stemR * 0.88, 2.0],
+      [m.h,         m.stemR * 0.96, m.stemR * 0.96, 2.0],
+    ], 7);
+    entries.push({ geo: stemGeo, color: stemCol, matrix: redshiftMat4(m.x, 0, m.z, 0, 0, m.tiltZ) });
+
+    const capGeo = redshiftBuildLoftGeo([
+      [m.h - 0.01,        m.capR * 0.95, m.capR * 0.95, 2.0],
+      [m.h + m.capR * 0.32, m.capR * 1.02, m.capR * 1.02, 2.0],
+      [m.h + m.capR * 0.65, m.capR * 0.62, m.capR * 0.62, 2.0],
+      [m.h + m.capR * 0.82, m.capR * 0.12, m.capR * 0.12, 2.0],
+    ], 7);
+    entries.push({ geo: capGeo, color: capCol, matrix: redshiftMat4(m.x, 0, m.z, 0, 0, m.tiltZ) });
+
+    // Little cream cap spot on top
+    entries.push({
+      geo: new THREE.CylinderGeometry(m.capR * 0.24, m.capR * 0.28, 0.016, 6),
+      color: spotCol,
+      matrix: redshiftMat4(m.x - m.tiltZ * m.h * 0.5, m.h + m.capR * 0.78, m.z, 0, 0, m.tiltZ),
+    });
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 4. Super Flat Turf Patch (ultra-lean low-profile mossy grass pad, ~26 tris)
+function worldBuildFlatTurfGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const entries = [];
+  entries.push({
+    geo: new THREE.CylinderGeometry(0.38, 0.44, 0.042, 7),
+    color: pal.grass,
+    matrix: redshiftMat4(0, 0.021, 0, 0, 0.3, 0, 1.05, 1.0, 0.88),
+  });
+  entries.push({
+    geo: new THREE.CylinderGeometry(0.18, 0.24, 0.055, 6),
+    color: pal.grassTip,
+    matrix: redshiftMat4(0.14, 0.028, 0.08, 0, 0.9, 0),
+  });
+  entries.push({
+    geo: new THREE.CylinderGeometry(0.14, 0.18, 0.048, 6),
+    color: pal.foliageLo,
+    matrix: redshiftMat4(-0.18, 0.024, -0.07, 0, 0.1, 0),
+  });
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 5. Marsh Patch (muddy rim + teal water puddle + chunky cattail reeds)
+function worldBuildMarshGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const entries = [];
+
+  // Flat muddy bank ring
+  entries.push({
+    geo: new THREE.CylinderGeometry(0.42, 0.46, 0.036, 8),
+    color: '#6b533b',
+    matrix: redshiftMat4(0, 0.018, 0, 0, 0.2, 0, 1.06, 1.0, 0.92),
+  });
+  // Glistening shallow marsh water disc
+  entries.push({
+    geo: new THREE.CylinderGeometry(0.32, 0.33, 0.042, 8),
+    color: '#1d7a8a',
+    matrix: redshiftMat4(0.02, 0.022, 0.02, 0, 0.4, 0, 1.04, 1.0, 0.88),
+  });
+  // 3 chunky cattails along the back rim
+  const reeds = [
+    { x: -0.22, z: -0.14, h: 0.46, tilt: -0.08 },
+    { x: -0.12, z: -0.22, h: 0.54, tilt:  0.05 },
+    { x:  0.22, z: -0.15, h: 0.42, tilt:  0.10 },
+  ];
+  for (const r of reeds) {
+    entries.push({
+      geo: new THREE.CylinderGeometry(0.012, 0.016, r.h, 5),
+      color: pal.foliageLo,
+      matrix: redshiftMat4(r.x, r.h * 0.5, r.z, 0, 0, r.tilt),
+    });
+    // Classic brown cattail sausage head
+    entries.push({
+      geo: new THREE.CylinderGeometry(0.026, 0.026, 0.11, 6),
+      color: '#5c3317',
+      matrix: redshiftMat4(r.x - Math.sin(r.tilt) * r.h * 0.32, r.h * 0.80, r.z, 0, 0, r.tilt),
+    });
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 6. Low Leafy Fern Tuft
+function worldBuildFernGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const entries = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    entries.push({
+      geo: worldBuildBladeGeo(0.28 + (i % 2) * 0.06, 0.12, 0.24),
+      color: i % 2 === 0 ? pal.foliage : pal.foliageHi,
+      matrix: redshiftMat4(Math.cos(a) * 0.04, 0, Math.sin(a) * 0.04, 0, a, 0),
+    });
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// --- redshift/kit/world/terrain.js ---
+// ============================================================================
+// Redshift World Kit — Terrain Scatter (Pebbles, Rocks, Crags, Flat Stone, Fallen Log)
+// ============================================================================
+
+
+
+// Helper: flat-bottomed chunky faceted rock built from a squashed icosahedron
+function worldMakeFacetedRock(r, sx, sy, sz, seed = 1) {
+  const geo = new THREE.IcosahedronGeometry(r, 0);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i) * sx;
+    let y = pos.getY(i) * sy;
+    let z = pos.getZ(i) * sz;
+    // Deterministic subtle organic facet jitter
+    const h = Math.sin(x * 17.3 + z * 23.1 + seed * 7.7) * 0.10;
+    x *= 1 + h;
+    z *= 1 - h * 0.7;
+    // Flatten underside cleanly onto y = 0
+    y = Math.max(0, y + r * sy * 0.58);
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// 1. Pebbles Cluster (5 small scattered river stones)
+function worldBuildPebblesGeo(opts = {}) {
+  const c1 = opts.stoneColor || '#94a3b8';
+  const c2 = opts.stoneDark || '#64748b';
+  const c3 = opts.stoneWarm || '#a8a29e';
+  const entries = [
+    { geo: worldMakeFacetedRock(0.11, 1.15, 0.52, 0.90, 1), color: c1, matrix: redshiftMat4(-0.14, 0,  0.08, 0, 0.4, 0) },
+    { geo: worldMakeFacetedRock(0.09, 1.00, 0.48, 1.20, 2), color: c2, matrix: redshiftMat4( 0.13, 0,  0.11, 0, 1.2, 0) },
+    { geo: worldMakeFacetedRock(0.10, 1.25, 0.45, 0.85, 3), color: c3, matrix: redshiftMat4( 0.02, 0, -0.14, 0, 2.1, 0) },
+    { geo: worldMakeFacetedRock(0.07, 1.05, 0.55, 0.95, 4), color: c1, matrix: redshiftMat4(-0.19, 0, -0.11, 0, 0.8, 0) },
+    { geo: worldMakeFacetedRock(0.07, 1.10, 0.42, 1.10, 5), color: c2, matrix: redshiftMat4( 0.21, 0, -0.05, 0, 3.0, 0) },
+  ];
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 2. Little Rock (single chunky fieldstone + subtle moss cap)
+function worldBuildLittleRockGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const stone = opts.stoneColor || '#78716c';
+  const entries = [
+    { geo: worldMakeFacetedRock(0.28, 1.12, 0.78, 0.96, 11), color: stone },
+    { geo: worldMakeFacetedRock(0.14, 1.05, 0.65, 0.92, 12), color: '#57534e', matrix: redshiftMat4(0.20, 0, 0.10, 0, 0.9, 0) },
+    { geo: new THREE.CylinderGeometry(0.12, 0.17, 0.035, 6), color: pal.snow || pal.grass, matrix: redshiftMat4(-0.02, 0.34, 0.01, 0.08, 0.2, -0.06) },
+  ];
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 3. Rock Cluster (chunky crag + side boulders)
+function worldBuildRockClusterGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const c1 = opts.stoneColor || '#64748b';
+  const c2 = opts.stoneDark || '#475569';
+  const entries = [
+    { geo: worldMakeFacetedRock(0.36, 0.95, 1.15, 0.88, 21), color: c1, matrix: redshiftMat4(-0.04, 0, -0.02, 0, 0.3, 0) },
+    { geo: worldMakeFacetedRock(0.24, 1.10, 0.78, 0.96, 22), color: c2, matrix: redshiftMat4( 0.24, 0,  0.14, 0, 1.4, 0) },
+    { geo: worldMakeFacetedRock(0.19, 1.15, 0.65, 1.05, 23), color: '#94a3b8', matrix: redshiftMat4(-0.24, 0, 0.18, 0, 2.2, 0) },
+  ];
+  if (pal.snow) {
+    entries.push({
+      geo: new THREE.CylinderGeometry(0.14, 0.22, 0.05, 6),
+      color: pal.snow,
+      matrix: redshiftMat4(-0.04, 0.62, -0.02),
+    });
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 4. Flat Stepping Stone Slab
+function worldBuildFlatStoneGeo(opts = {}) {
+  const c1 = opts.stoneColor || '#a8a29e';
+  const c2 = opts.stoneDark || '#78716c';
+  return redshiftMergeColoredGeos([
+    { geo: new THREE.CylinderGeometry(0.34, 0.38, 0.11, 7), color: c1, matrix: redshiftMat4(0, 0.055, 0, 0, 0.25, 0, 1.12, 1.0, 0.86) },
+    { geo: new THREE.CylinderGeometry(0.15, 0.18, 0.08, 6), color: c2, matrix: redshiftMat4(0.24, 0.04, -0.18, 0, 1.1, 0) },
+  ]);
+}
+
+// 5. Fallen Mossy Log (chunky horizontal trunk + light-wood ends + moss pad)
+function worldBuildFallenLogGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const len = 0.82;
+  const r = 0.145;
+  const logGeo = redshiftBuildLoftGeo([
+    [-len * 0.50, r * 1.06, r * 1.02, 2.0],
+    [-len * 0.15, r * 0.96, r * 0.98, 2.0],
+    [ len * 0.20, r * 0.94, r * 0.96, 2.0],
+    [ len * 0.50, r * 0.86, r * 0.88, 2.0],
+  ], 7);
+  const entries = [
+    // Bark body lying horizontally along X
+    { geo: logGeo, color: pal.bark, matrix: redshiftMat4(0, r * 0.82, 0, 0, 0.18, Math.PI / 2) },
+    // Pale cut-wood ends
+    { geo: new THREE.CylinderGeometry(r * 0.78, r * 0.78, 0.02, 7), color: '#e7d3b0', matrix: redshiftMat4(-len * 0.49, r * 0.82, 0.09, 0, 0.18, Math.PI / 2) },
+    { geo: new THREE.CylinderGeometry(r * 0.68, r * 0.68, 0.02, 7), color: '#e7d3b0', matrix: redshiftMat4( len * 0.49, r * 0.82, -0.09, 0, 0.18, Math.PI / 2) },
+    // Stubby broken side branch
+    { geo: new THREE.CylinderGeometry(0.036, 0.052, 0.18, 6), color: pal.barkDark, matrix: redshiftMat4(-0.10, r * 1.45, -0.06, -0.45, 0.2, 0.35) },
+    // Moss / snow cap on top of log
+    { geo: new THREE.CylinderGeometry(0.11, 0.13, 0.04, 6), color: pal.snow || pal.grass, matrix: redshiftMat4(0.12, r * 1.66, -0.02, 0, 0.2, 0, 1.5, 1.0, 0.8) },
+  ];
+  return redshiftMergeColoredGeos(entries);
+}
+
+// --- redshift/kit/world/trees.js ---
+// ============================================================================
+// Redshift World Kit — Chunky Clash-of-Clans Trees (Pine, Oak, Cypress, Stump)
+// ============================================================================
+// Supports biome palettes: 'summer', 'spring', 'autumn', 'snow' (snow-capped!).
+
+
+
+// 1. Chunky Clash Pine / Spruce (flared trunk + 3 stacked faceted tiers + optional snow cap)
+function worldBuildPineTreeGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const h = opts.height || 3.1;
+  const entries = [];
+
+  // Stocky flared trunk
+  const trunkGeo = redshiftBuildLoftGeo([
+    [0.0,      0.26, 0.26, 2.0],
+    [0.25,     0.18, 0.18, 2.0],
+    [h * 0.42, 0.14, 0.14, 2.0],
+  ], 7);
+  entries.push({ geo: trunkGeo, color: pal.bark });
+
+  // 3 chunky overlapping pine tiers
+  const tiers = [
+    { y: h * 0.24, rBot: 0.96, rTop: 0.28, th: h * 0.34, col: pal.foliageLo, rot: 0.0 },
+    { y: h * 0.47, rBot: 0.76, rTop: 0.20, th: h * 0.32, col: pal.foliage,   rot: 0.45 },
+    { y: h * 0.69, rBot: 0.54, rTop: 0.03, th: h * 0.33, col: pal.snow || pal.foliageHi, rot: 0.9 },
+  ];
+  for (const t of tiers) {
+    entries.push({
+      geo: new THREE.CylinderGeometry(t.rTop, t.rBot, t.th, 7),
+      color: t.col,
+      matrix: redshiftMat4(0, t.y + t.th * 0.5, 0, 0, t.rot, 0),
+    });
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 2. Chunky Clash Broadleaf Oak (stocky curved trunk + overlapping faceted foliage puffs)
+function worldBuildOakTreeGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const h = opts.height || 2.8;
+  const entries = [];
+
+  // Thick Clash-style flared trunk
+  const trunkGeo = redshiftBuildLoftGeo([
+    [0.0,      0.30, 0.30, 2.0,  0.00],
+    [0.32,     0.20, 0.20, 2.0,  0.02],
+    [h * 0.48, 0.17, 0.17, 2.0, -0.02],
+    [h * 0.62, 0.24, 0.22, 2.0,  0.00],
+  ], 7);
+  entries.push({ geo: trunkGeo, color: pal.bark });
+
+  // Chunky faceted foliage cluster (4 overlapping low-poly icosahedra)
+  const puffs = [
+    { x:  0.00, y: h * 0.76, z:  0.00, r: 0.84, sx: 1.06, sy: 0.86, sz: 1.02, col: pal.foliage },
+    { x: -0.46, y: h * 0.64, z:  0.22, r: 0.56, sx: 1.04, sy: 0.82, sz: 0.96, col: pal.foliageLo },
+    { x:  0.48, y: h * 0.66, z: -0.16, r: 0.58, sx: 1.02, sy: 0.84, sz: 1.00, col: pal.foliageHi },
+    { x:  0.08, y: h * 0.92, z:  0.14, r: 0.50, sx: 1.05, sy: 0.72, sz: 1.00, col: pal.snow || pal.foliageHi },
+  ];
+  for (const p of puffs) {
+    entries.push({
+      geo: new THREE.IcosahedronGeometry(p.r, 1),
+      color: p.col,
+      matrix: redshiftMat4(p.x, p.y, p.z, 0, p.x * 2, 0, p.sx, p.sy, p.sz),
+    });
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 3. Stylized Chunky Cypress / Tall Teardrop Tree
+function worldBuildCypressTreeGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const h = opts.height || 3.4;
+  const entries = [
+    {
+      geo: redshiftBuildLoftGeo([
+        [0.0, 0.20, 0.20, 2.0],
+        [h * 0.26, 0.13, 0.13, 2.0],
+      ], 7),
+      color: pal.barkDark,
+    },
+    {
+      geo: redshiftBuildLoftGeo([
+        [h * 0.20, 0.34, 0.34, 2.0],
+        [h * 0.38, 0.52, 0.52, 2.0],
+        [h * 0.68, 0.38, 0.38, 2.0],
+        [h * 0.90, 0.16, 0.16, 2.0],
+        [h * 1.00, 0.02, 0.02, 2.0],
+      ], 7),
+      color: pal.foliage,
+    },
+  ];
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 4. Chunky Flared Tree Stump (root flare + pale wood rings)
+function worldBuildStumpGeo(opts = {}) {
+  const pal = worldGetPalette(opts.biome, opts.palette);
+  const h = opts.height || 0.52;
+  const entries = [
+    {
+      geo: redshiftBuildLoftGeo([
+        [0.0,      0.34, 0.34, 2.1],
+        [h * 0.35, 0.24, 0.24, 2.0],
+        [h,        0.22, 0.22, 2.0],
+      ], 8),
+      color: pal.bark,
+    },
+    {
+      geo: new THREE.CylinderGeometry(0.185, 0.185, 0.02, 8),
+      color: '#e7d3b0',
+      matrix: redshiftMat4(0, h + 0.005, 0),
+    },
+  ];
+  return redshiftMergeColoredGeos(entries);
+}
+
+// --- redshift/kit/world/buildings.js ---
+// ============================================================================
+// Redshift World Kit — Chunky Clash-Scale Low-Poly Structures
+// ============================================================================
+// Exact grid footprints (meters, base at y = 0, front facing +Z):
+//   1x1: shed
+//   2x2: villageHouseA, villageHouseB
+//   3x3: hall, niceHouse, lab
+
+
+// Helper: watertight triangular gable prism (ridge along Z, width W along X, depth D along Z, height H)
+function worldBuildGablePrismGeo(w, h, d) {
+  const hw = w * 0.5, hd = d * 0.5;
+  const fL = [-hw, 0,  hd], fR = [hw, 0,  hd], fT = [0, h,  hd];
+  const bL = [-hw, 0, -hd], bR = [hw, 0, -hd], bT = [0, h, -hd];
+  const pos = [];
+  const tri = (a, b, c) => pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  // Front & back gable triangles
+  tri(fL, fR, fT);
+  tri(bR, bL, bT);
+  // Right roof slope (+X/+Y)
+  tri(fR, bR, bT); tri(fR, bT, fT);
+  // Left roof slope (-X/+Y)
+  tri(bL, fL, fT); tri(bL, fT, bT);
+  // Bottom cap (-Y)
+  tri(bL, bR, fR); tri(bL, fR, fL);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Helper: chunky thick pitched roof (two overlapping thick roof slabs + ridge cap, ridge along Z)
+function worldAddChunkyGableRoof(entries, yBase, w, h, d, roofCol, trimCol, thick = 0.14) {
+  const hw = w * 0.5;
+  const slopeLen = Math.hypot(hw, h) + 0.10;
+  const angle = Math.atan2(h, hw);
+  const midX = hw * 0.5;
+  const midY = yBase + h * 0.5 + thick * 0.35;
+  // Left & right thick roof slabs
+  entries.push({
+    geo: new THREE.BoxGeometry(slopeLen, thick, d),
+    color: roofCol,
+    matrix: redshiftMat4(-midX, midY, 0, 0, 0, angle),
+  });
+  entries.push({
+    geo: new THREE.BoxGeometry(slopeLen, thick, d),
+    color: roofCol,
+    matrix: redshiftMat4(midX, midY, 0, 0, 0, -angle),
+  });
+  // Bold ridge beam along the peak
+  entries.push({
+    geo: new THREE.BoxGeometry(thick * 1.15, thick * 1.15, d + 0.08),
+    color: trimCol,
+    matrix: redshiftMat4(0, yBase + h + thick * 0.35, 0),
+  });
+}
+
+// Helper: push a framed window or door box protruding slightly from a wall
+function worldAddOpening(entries, x, y, z, w, h, frameCol, fillCol, rotY = 0) {
+  entries.push({
+    geo: new THREE.BoxGeometry(w + 0.08, h + 0.08, 0.06),
+    color: frameCol,
+    matrix: redshiftMat4(x, y, z, 0, rotY, 0),
+  });
+  entries.push({
+    geo: new THREE.BoxGeometry(w, h, 0.075),
+    color: fillCol,
+    matrix: redshiftMat4(x, y, z, 0, rotY, 0),
+  });
+}
+
+// ============================================================================
+// 1. 1×1 Little Shed (timber walls, chunky pitched roof, wooden door)
+// ============================================================================
+function worldBuildShedGeo(opts = {}) {
+  const wallCol = opts.wallColor || '#a16207';
+  const trimCol = opts.trimColor || '#5c3317';
+  const roofCol = opts.roofColor || '#b91c1c';
+  const entries = [];
+
+  // Stone base pad (0.88 x 0.88)
+  entries.push({ geo: new THREE.BoxGeometry(0.88, 0.14, 0.88), color: '#64748b', matrix: redshiftMat4(0, 0.07, 0) });
+  // Timber body
+  entries.push({ geo: new THREE.BoxGeometry(0.78, 0.84, 0.78), color: wallCol, matrix: redshiftMat4(0, 0.56, 0) });
+  // Gable wall fill
+  entries.push({ geo: worldBuildGablePrismGeo(0.78, 0.42, 0.78), color: wallCol, matrix: redshiftMat4(0, 0.98, 0) });
+  // Chunky pitched roof with overhang
+  worldAddChunkyGableRoof(entries, 0.96, 0.94, 0.48, 0.96, roofCol, trimCol, 0.10);
+  // Front door + side tiny window
+  worldAddOpening(entries, 0, 0.46, 0.39, 0.32, 0.58, trimCol, '#3f2305');
+  worldAddOpening(entries, 0.39, 0.62, 0, 0.22, 0.22, trimCol, '#fde68a', Math.PI / 2);
+
+  return redshiftMergeColoredGeos(entries);
+}
+
+// ============================================================================
+// 2. 2×2 Village House A (Classic Clash cottage, red gable roof & stone chimney)
+// ============================================================================
+function worldBuildVillageHouseAGeo(opts = {}) {
+  const wallCol = opts.wallColor || '#f5e6c8';
+  const trimCol = opts.trimColor || '#5c3317';
+  const roofCol = opts.roofColor || '#c2410c';
+  const entries = [];
+
+  // Heavy stone foundation (1.84 x 1.76)
+  entries.push({ geo: new THREE.BoxGeometry(1.84, 0.28, 1.76), color: '#64748b', matrix: redshiftMat4(0, 0.14, 0) });
+  // Plaster main walls
+  entries.push({ geo: new THREE.BoxGeometry(1.68, 1.06, 1.58), color: wallCol, matrix: redshiftMat4(0, 0.81, 0) });
+  // 4 chunky dark corner timber posts
+  for (const sx of [-0.82, 0.82]) {
+    for (const sz of [-0.77, 0.77]) {
+      entries.push({ geo: new THREE.BoxGeometry(0.14, 1.10, 0.14), color: trimCol, matrix: redshiftMat4(sx, 0.81, sz) });
+    }
+  }
+  // Gable wall fill + chunky terracotta roof
+  entries.push({ geo: worldBuildGablePrismGeo(1.68, 0.78, 1.58), color: wallCol, matrix: redshiftMat4(0, 1.34, 0) });
+  worldAddChunkyGableRoof(entries, 1.32, 1.94, 0.88, 1.88, roofCol, trimCol, 0.14);
+
+  // Stone chimney poking through right roof slope
+  entries.push({ geo: new THREE.BoxGeometry(0.32, 0.86, 0.32), color: '#57534e', matrix: redshiftMat4(0.56, 1.98, -0.32) });
+  entries.push({ geo: new THREE.BoxGeometry(0.38, 0.10, 0.38), color: '#44403c', matrix: redshiftMat4(0.56, 2.42, -0.32) });
+
+  // Front wooden door + warm glowing windows
+  worldAddOpening(entries, -0.26, 0.62, 0.79, 0.42, 0.74, trimCol, '#451a03');
+  worldAddOpening(entries,  0.42, 0.82, 0.79, 0.34, 0.36, trimCol, '#fde047');
+  worldAddOpening(entries,  0.84, 0.82, 0.00, 0.36, 0.36, trimCol, '#fde047', Math.PI / 2);
+  worldAddOpening(entries, -0.84, 0.82, 0.00, 0.36, 0.36, trimCol, '#fde047', Math.PI / 2);
+
+  return redshiftMergeColoredGeos(entries);
+}
+
+// ============================================================================
+// 3. 2×2 Village House B (Blue-slate hipped roof + cozy front awning porch)
+// ============================================================================
+function worldBuildVillageHouseBGeo(opts = {}) {
+  const wallCol = opts.wallColor || '#e7d5b8';
+  const trimCol = opts.trimColor || '#4a2c18';
+  const roofCol = opts.roofColor || '#334155';
+  const entries = [];
+
+  // Stone plinth (1.82 x 1.82)
+  entries.push({ geo: new THREE.BoxGeometry(1.82, 0.26, 1.82), color: '#78716c', matrix: redshiftMat4(0, 0.13, 0) });
+  // Main cottage block
+  entries.push({ geo: new THREE.BoxGeometry(1.66, 1.04, 1.62), color: wallCol, matrix: redshiftMat4(0, 0.78, -0.04) });
+  // Chunky blue-slate hipped roof (4-sided pyramid frustum)
+  entries.push({
+    geo: new THREE.CylinderGeometry(0.28, 1.42, 0.96, 4),
+    color: roofCol,
+    matrix: redshiftMat4(0, 1.76, -0.04, 0, Math.PI / 4, 0),
+  });
+  // Timber cornice band under roof
+  entries.push({ geo: new THREE.BoxGeometry(1.78, 0.12, 1.74), color: trimCol, matrix: redshiftMat4(0, 1.28, -0.04) });
+  // Cozy front entry awning + 2 posts
+  entries.push({ geo: new THREE.BoxGeometry(0.86, 0.10, 0.42), color: '#b45309', matrix: redshiftMat4(0, 1.06, 0.92, 0.24, 0, 0) });
+  entries.push({ geo: new THREE.BoxGeometry(0.10, 0.84, 0.10), color: trimCol, matrix: redshiftMat4(-0.36, 0.62, 1.04) });
+  entries.push({ geo: new THREE.BoxGeometry(0.10, 0.84, 0.10), color: trimCol, matrix: redshiftMat4( 0.36, 0.62, 1.04) });
+
+  // Door + windows
+  worldAddOpening(entries,  0.00, 0.58, 0.77, 0.44, 0.72, trimCol, '#451a03');
+  worldAddOpening(entries,  0.83, 0.78, -0.04, 0.40, 0.36, trimCol, '#fef08a', Math.PI / 2);
+  worldAddOpening(entries, -0.83, 0.78, -0.04, 0.40, 0.36, trimCol, '#fef08a', Math.PI / 2);
+  worldAddOpening(entries,  0.00, 0.78, -0.85, 0.44, 0.36, trimCol, '#fef08a');
+
+  return redshiftMergeColoredGeos(entries);
+}
+
+// ============================================================================
+// 4. 3×3 Grand Hall (Clash Town Hall / Mead Hall — stone plinth, sweeping roof)
+// ============================================================================
+function worldBuildHallGeo(opts = {}) {
+  const wallCol = opts.wallColor || '#ede0c8';
+  const trimCol = opts.trimColor || '#451a03';
+  const roofCol = opts.roofColor || '#991b1b';
+  const goldCol = opts.accentColor || '#eab308';
+  const entries = [];
+
+  // Stepped stone plinth (2.82 x 2.74)
+  entries.push({ geo: new THREE.BoxGeometry(2.82, 0.34, 2.74), color: '#64748b', matrix: redshiftMat4(0, 0.17, 0) });
+  entries.push({ geo: new THREE.BoxGeometry(1.18, 0.18, 0.44), color: '#94a3b8', matrix: redshiftMat4(0, 0.09, 1.46) }); // front entry steps
+
+  // Main great hall body
+  entries.push({ geo: new THREE.BoxGeometry(2.56, 1.44, 2.42), color: wallCol, matrix: redshiftMat4(0, 1.06, 0) });
+  // Heavy timber buttress pillars along sides & corners
+  for (const sx of [-1.28, 0, 1.28]) {
+    for (const sz of [-1.20, 1.20]) {
+      if (sx === 0 && sz > 0) continue; // keep front doorway clear
+      entries.push({ geo: new THREE.BoxGeometry(0.18, 1.50, 0.18), color: trimCol, matrix: redshiftMat4(sx, 1.06, sz) });
+    }
+  }
+
+  // Grand gable walls + sweeping Clash roof
+  entries.push({ geo: worldBuildGablePrismGeo(2.56, 1.24, 2.42), color: wallCol, matrix: redshiftMat4(0, 1.78, 0) });
+  worldAddChunkyGableRoof(entries, 1.74, 2.94, 1.40, 2.86, roofCol, goldCol, 0.18);
+
+  // Decorative gold shield emblem high on the front gable
+  entries.push({ geo: new THREE.CylinderGeometry(0.24, 0.24, 0.08, 6), color: goldCol, matrix: redshiftMat4(0, 2.34, 1.23, Math.PI / 2, 0, 0) });
+
+  // Grand double doorway + tall arched-look hall windows
+  worldAddOpening(entries, 0, 0.88, 1.21, 0.82, 1.08, trimCol, '#3f2305');
+  worldAddOpening(entries, -0.82, 1.06, 1.21, 0.34, 0.56, trimCol, '#fde047');
+  worldAddOpening(entries,  0.82, 1.06, 1.21, 0.34, 0.56, trimCol, '#fde047');
+  for (const sz of [-0.58, 0.58]) {
+    worldAddOpening(entries,  1.28, 1.08, sz, 0.42, 0.62, trimCol, '#fde047', Math.PI / 2);
+    worldAddOpening(entries, -1.28, 1.08, sz, 0.42, 0.62, trimCol, '#fde047', Math.PI / 2);
+  }
+
+  return redshiftMergeColoredGeos(entries);
+}
+
+// ============================================================================
+// 5. 3×3 Nice House (Two-story manor with timber jetty & L-wing cross gable)
+// ============================================================================
+function worldBuildNiceHouseGeo(opts = {}) {
+  const stoneCol = opts.stoneColor || '#cbd5e1';
+  const upperCol = opts.wallColor || '#fef3c7';
+  const trimCol = opts.trimColor || '#5c3317';
+  const roofCol = opts.roofColor || '#0f766e';
+  const entries = [];
+
+  // Stone foundation & ground floor (2.68 x 2.36)
+  entries.push({ geo: new THREE.BoxGeometry(2.74, 0.24, 2.52), color: '#64748b', matrix: redshiftMat4(0, 0.12, -0.06) });
+  entries.push({ geo: new THREE.BoxGeometry(2.44, 0.98, 2.18), color: stoneCol, matrix: redshiftMat4(0, 0.73, -0.08) });
+
+  // Overhanging timber-framed second story (jetty!)
+  entries.push({ geo: new THREE.BoxGeometry(2.64, 0.14, 2.38), color: trimCol, matrix: redshiftMat4(0, 1.24, -0.08) });
+  entries.push({ geo: new THREE.BoxGeometry(2.58, 0.92, 2.32), color: upperCol, matrix: redshiftMat4(0, 1.74, -0.08) });
+
+  // Main pitched roof (ridge along X via 90-deg rotation)
+  entries.push({ geo: worldBuildGablePrismGeo(2.32, 0.96, 2.58), color: upperCol, matrix: redshiftMat4(0, 2.20, -0.08, 0, Math.PI / 2, 0) });
+  const roofSub = [];
+  worldAddChunkyGableRoof(roofSub, 0, 2.66, 1.06, 2.86, roofCol, trimCol, 0.16);
+  const rotatedRoof = redshiftMergeColoredGeos(roofSub);
+  entries.push({ geo: rotatedRoof, matrix: redshiftMat4(0, 2.18, -0.08, 0, Math.PI / 2, 0) });
+
+  // Projecting front-right cross-gable wing!
+  entries.push({ geo: new THREE.BoxGeometry(1.16, 1.94, 0.78), color: upperCol, matrix: redshiftMat4(0.68, 1.21, 0.96) });
+  entries.push({ geo: worldBuildGablePrismGeo(1.16, 0.68, 0.78), color: upperCol, matrix: redshiftMat4(0.68, 2.18, 0.96) });
+  worldAddChunkyGableRoof(entries, 2.16, 1.38, 0.76, 1.04, roofCol, trimCol, 0.13);
+
+  // Tall stone chimney on the left
+  entries.push({ geo: new THREE.BoxGeometry(0.40, 1.18, 0.40), color: '#57534e', matrix: redshiftMat4(-1.04, 2.74, -0.44) });
+  entries.push({ geo: new THREE.BoxGeometry(0.48, 0.12, 0.48), color: '#44403c', matrix: redshiftMat4(-1.04, 3.36, -0.44) });
+
+  // Front doorway + porch step + multi-story warm windows
+  entries.push({ geo: new THREE.BoxGeometry(0.84, 0.16, 0.36), color: '#94a3b8', matrix: redshiftMat4(-0.56, 0.08, 1.18) });
+  worldAddOpening(entries, -0.56, 0.64, 1.01, 0.48, 0.80, trimCol, '#451a03');
+  worldAddOpening(entries, -0.56, 1.74, 1.08, 0.44, 0.42, trimCol, '#fde047');
+  worldAddOpening(entries,  0.68, 0.78, 1.35, 0.46, 0.44, trimCol, '#fde047');
+  worldAddOpening(entries,  0.68, 1.74, 1.35, 0.46, 0.44, trimCol, '#fde047');
+
+  return redshiftMergeColoredGeos(entries);
+}
+
+// ============================================================================
+// 6. 3×3 Lab (Stylized Scientist Observatory Lab — glowing cyan dome & spire)
+// ============================================================================
+function worldBuildLabGeo(opts = {}) {
+  const bodyCol = opts.wallColor || '#e2e8f0';
+  const trimCol = opts.trimColor || '#334155';
+  const accentCol = opts.accentColor || '#06b6d4';
+  const glowCol = opts.glowColor || '#67e8f9';
+  const entries = [];
+
+  // Heavy dark-slate beveled foundation pad (2.80 x 2.80)
+  entries.push({ geo: new THREE.CylinderGeometry(1.76, 1.84, 0.30, 8), color: trimCol, matrix: redshiftMat4(0, 0.15, 0, 0, Math.PI / 8, 0) });
+  // Crisp white/light-slate octagonal main lab block
+  entries.push({ geo: new THREE.CylinderGeometry(1.48, 1.56, 1.62, 8), color: bodyCol, matrix: redshiftMat4(0, 1.10, 0, 0, Math.PI / 8, 0) });
+  // Chunky upper metallic roof collar
+  entries.push({ geo: new THREE.CylinderGeometry(1.56, 1.56, 0.22, 8), color: trimCol, matrix: redshiftMat4(0, 1.98, 0, 0, Math.PI / 8, 0) });
+
+  // Glowing cyan observatory dome on top!
+  entries.push({
+    geo: new THREE.SphereGeometry(0.96, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    color: accentCol,
+    matrix: redshiftMat4(0, 2.04, 0),
+  });
+  // Metallic dome equatorial rib & top sensor hub
+  entries.push({ geo: new THREE.CylinderGeometry(0.98, 0.98, 0.12, 10), color: '#475569', matrix: redshiftMat4(0, 2.08, 0) });
+  // Rooftop antenna spire with glowing cyan orb
+  entries.push({ geo: new THREE.CylinderGeometry(0.05, 0.09, 0.88, 6), color: '#94a3b8', matrix: redshiftMat4(0.66, 2.86, -0.48) });
+  entries.push({ geo: new THREE.OctahedronGeometry(0.16, 0), color: glowCol, matrix: redshiftMat4(0.66, 3.38, -0.48) });
+
+  // Side pressurized energy/coolant tank
+  entries.push({ geo: new THREE.CylinderGeometry(0.28, 0.28, 1.22, 8), color: '#0284c7', matrix: redshiftMat4(-1.32, 0.92, -0.20) });
+  entries.push({ geo: new THREE.CylinderGeometry(0.32, 0.32, 0.14, 8), color: trimCol, matrix: redshiftMat4(-1.32, 1.52, -0.20) });
+
+  // Chunky reinforced airlock entry vestibule on +Z
+  entries.push({ geo: new THREE.BoxGeometry(1.06, 1.24, 0.54), color: trimCol, matrix: redshiftMat4(0, 0.84, 1.32) });
+  worldAddOpening(entries, 0, 0.78, 1.58, 0.62, 0.90, '#64748b', '#0e7490');
+
+  // Glowing cyan lab windows around the octagonal sides
+  worldAddOpening(entries,  1.38, 1.12,  0.00, 0.54, 0.42, trimCol, glowCol, Math.PI / 2);
+  worldAddOpening(entries, -1.38, 1.12,  0.34, 0.48, 0.42, trimCol, glowCol, Math.PI / 2);
+  worldAddOpening(entries,  0.00, 1.12, -1.40, 0.62, 0.42, trimCol, glowCol);
+
+  return redshiftMergeColoredGeos(entries);
+}
+
+// --- redshift/kit/world/index.js ---
+// ============================================================================
+// Redshift World Kit — Stable Public Facade (Flora, Terrain, Trees, Buildings)
+// ============================================================================
+// Every builder outputs a single merged vertex-colored BufferGeometry with base
+// at y = 0 (+Y up), ready for both single meshes (Haven) and InstancedMesh (Facet).
+const WORLD_PROP_BUILDERS = {
+  tallGrass: worldBuildTallGrassGeo,
+  flowers: worldBuildFlowersGeo,
+  mushroom: worldBuildMushroomGeo,
+  flatTurf: worldBuildFlatTurfGeo,
+  marsh: worldBuildMarshGeo,
+  fern: worldBuildFernGeo,
+  pebbles: worldBuildPebblesGeo,
+  littleRock: worldBuildLittleRockGeo,
+  rockCluster: worldBuildRockClusterGeo,
+  flatStone: worldBuildFlatStoneGeo,
+  fallenLog: worldBuildFallenLogGeo,
+  pine: worldBuildPineTreeGeo,
+  oak: worldBuildOakTreeGeo,
+  cypress: worldBuildCypressTreeGeo,
+  stump: worldBuildStumpGeo,
+  shed: worldBuildShedGeo,
+  villageHouseA: worldBuildVillageHouseAGeo,
+  villageHouseB: worldBuildVillageHouseBGeo,
+  hall: worldBuildHallGeo,
+  niceHouse: worldBuildNiceHouseGeo,
+  lab: worldBuildLabGeo,
+};
+function createWorldMaterial(disposables) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    flatShading: true,
+    roughness: 0.72,
+    metalness: 0.02,
+  });
+  if (disposables && disposables.materials) disposables.materials.push(mat);
+  return mat;
+}
+function worldBuildPropGeo(type, opts = {}) {
+  const fn = WORLD_PROP_BUILDERS[type];
+  if (!fn) throw new Error(`Unknown world prop type: "${type}"`);
+  return fn(opts);
+}
+
 // --- pulsar-demo/scenes/screen.js ---
 function buildScreen(ctx, { title, extraButtons = [] }) {
   const screen = document.createElement('div');
@@ -7288,15 +8154,18 @@ function buildGoldbergGeometry(depth, radius) {
     ny /= nlen;
     nz /= nlen;
 
-    // Face inradius (average distance from polygon center to edge midpoints)
+    // Face inradius + unit tangent directions from center toward each of the face's 5 or 6 edge midpoints
     let inradiusSum = 0;
+    const edgeDirs = new Array(n);
     for (let i = 0; i < n; i++) {
       const a = dualVerts[ordered[i]];
       const b = dualVerts[ordered[(i + 1) % n]];
       const mx = (a[0] + b[0]) * 0.5 - cx;
       const my = (a[1] + b[1]) * 0.5 - cy;
       const mz = (a[2] + b[2]) * 0.5 - cz;
-      inradiusSum += Math.hypot(mx, my, mz);
+      const mlen = Math.hypot(mx, my, mz) || 1;
+      inradiusSum += mlen;
+      edgeDirs[i] = [mx / mlen, my / mlen, mz / mlen];
     }
     faces.push({
       id: v,
@@ -7304,6 +8173,8 @@ function buildGoldbergGeometry(depth, radius) {
       center: [cx, cy, cz],
       normal: [nx, ny, nz],
       inradius: inradiusSum / n,
+      edgeDirs,
+      neighbors: Array.from(adj[v]),
       distFromPent: dist[v],
     });
 
@@ -7409,6 +8280,46 @@ function buildGoldbergGeometry(depth, radius) {
     hexCount,
   };
 }
+
+// World prop variants available to scatter across non-adjacent Facet hexes (via InstancedMesh)
+const FACET_WORLD_CATALOG = [
+  { key: 'tallGrass',     type: 'tallGrass' },
+  { key: 'flowers',       type: 'flowers' },
+  { key: 'mushroom',      type: 'mushroom' },
+  { key: 'flatTurf',      type: 'flatTurf' },
+  { key: 'marsh',         type: 'marsh' },
+  { key: 'fern',          type: 'fern' },
+  { key: 'pebbles',       type: 'pebbles' },
+  { key: 'littleRock',    type: 'littleRock' },
+  { key: 'rockCluster',   type: 'rockCluster' },
+  { key: 'flatStone',     type: 'flatStone' },
+  { key: 'fallenLog',     type: 'fallenLog' },
+  { key: 'pine_summer',   type: 'pine',    opts: { biome: 'summer' } },
+  { key: 'oak_summer',    type: 'oak',     opts: { biome: 'summer' } },
+  { key: 'oak_spring',    type: 'oak',     opts: { biome: 'spring' } },
+  { key: 'oak_autumn',    type: 'oak',     opts: { biome: 'autumn' } },
+  { key: 'pine_snow',     type: 'pine',    opts: { biome: 'snow' } },
+  { key: 'cypress',       type: 'cypress', opts: { biome: 'summer' } },
+  { key: 'stump',         type: 'stump',   opts: { biome: 'summer' } },
+  { key: 'shed',          type: 'shed' },
+  { key: 'villageHouseA', type: 'villageHouseA' },
+  { key: 'villageHouseB', type: 'villageHouseB' },
+  { key: 'hall',          type: 'hall' },
+  { key: 'niceHouse',     type: 'niceHouse' },
+  { key: 'lab',           type: 'lab' },
+];
+const FACET_MAX_WORLD_PROPS = 100;
+
+function facetRng(seed) {
+  let a = (seed >>> 0) || 1;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 class FacetScene {
   constructor(ctx) {
     this.ctx = ctx;
@@ -7467,10 +8378,15 @@ class FacetScene {
     this.edgesLines.scale.setScalar(1.002);
     this.solid.add(this.edgesLines);
 
-    // Container for 12 minifigures anchored to the 12 pentagon faces
+    // Container for 12 pentagon minifigures + up to 100 non-adjacent instanced world props
     this.figuresGroup = new THREE.Group();
     this.solid.add(this.figuresGroup);
+    this.propsGroup = new THREE.Group();
+    this.figuresGroup.add(this.propsGroup);
     this._figures = [];
+    this._sharedKitMat = null;
+    this._propGeoCache = new Map();
+    this._placedPropCount = 0;
     this._figDisposables = { geometries: [], materials: [] };
     this._animTime = 0;
 
@@ -7558,7 +8474,7 @@ class FacetScene {
       this.showFigures = !this.showFigures;
       if (this.showFigures) {
         this._ensureFigures();
-        this._placeFiguresOnPentagons();
+        this._placeFiguresAndProps();
       }
       this.figuresGroup.visible = this.showFigures;
       figsBtn.classList.toggle('is-on', this.showFigures);
@@ -7569,7 +8485,7 @@ class FacetScene {
 
     if (this.showFigures) {
       this._ensureFigures();
-      this._placeFiguresOnPentagons();
+      this._placeFiguresAndProps();
     }
   }
 
@@ -7579,7 +8495,7 @@ class FacetScene {
 
   _ensureFigures() {
     if (this._figures.length > 0) return;
-    const sharedMat = createMinifigMaterial(this._figDisposables);
+    this._sharedKitMat = createMinifigMaterial(this._figDisposables);
     const shadowGeo = new THREE.CircleGeometry(0.28, 14);
     const shadowMat = new THREE.MeshBasicMaterial({
       color: 0x0f172a,
@@ -7592,7 +8508,7 @@ class FacetScene {
 
     const cast = minifigGetCast(12);
     for (let i = 0; i < cast.length; i++) {
-      const fig = createMinifig(cast[i], sharedMat, this._figDisposables);
+      const fig = createMinifig(cast[i], this._sharedKitMat, this._figDisposables);
       const shadow = new THREE.Mesh(shadowGeo, shadowMat);
       shadow.rotation.x = -Math.PI / 2;
       shadow.scale.set(1.02, 0.80, 1.0);
@@ -7604,18 +8520,99 @@ class FacetScene {
     }
   }
 
-  _placeFiguresOnPentagons() {
+  _getPropGeo(entry) {
+    let geo = this._propGeoCache.get(entry.key);
+    if (!geo) {
+      geo = worldBuildPropGeo(entry.type, entry.opts);
+      this._propGeoCache.set(entry.key, geo);
+      this._figDisposables.geometries.push(geo);
+    }
+    return geo;
+  }
+
+  _clearProps() {
+    while (this.propsGroup.children.length > 0) {
+      this.propsGroup.remove(this.propsGroup.children[0]);
+    }
+    this._placedPropCount = 0;
+  }
+
+  _placeFiguresAndProps() {
     if (this._figures.length === 0 || !this.faces) return;
-    const pents = this.faces.filter((f) => f.kind === 'pent');
-    const count = Math.min(this._figures.length, pents.length);
-    for (let i = 0; i < count; i++) {
+    const rand = facetRng(this.depth * 9973 + 137);
+
+    // 1. Place the 12 Gable minifigs on the 12 pentagons, each facing a random edge
+    const pents = [];
+    const available = new Set();
+    const pool = [];
+    for (let i = 0; i < this.faces.length; i++) {
+      const f = this.faces[i];
+      if (f.kind === 'pent') {
+        pents.push(f);
+      } else {
+        available.add(f.id);
+        pool.push(f.id);
+      }
+    }
+
+    const figCount = Math.min(this._figures.length, pents.length);
+    for (let i = 0; i < figCount; i++) {
       const face = pents[i];
       const fig = this._figures[i];
-      // Scale figure proportionally to the pentagon's inradius so feet fit cleanly inside the tile at any depth
       const figScale = face.inradius * 1.15;
-      const yaw = (i * 1.17) % (Math.PI * 2);
-      redshiftAnchorToSurface(fig.root, face.center, face.normal, figScale, yaw);
+      const edgeDir = face.edgeDirs[Math.floor(rand() * face.edgeDirs.length)];
+      redshiftAnchorToFaceDir(fig.root, face.center, face.normal, edgeDir, figScale);
+      // Mark all neighbors of every pentagon figure as off-limits
+      for (const nb of face.neighbors) {
+        available.delete(nb);
+      }
     }
+
+    // 2. Scatter up to 100 world props on non-adjacent available hexes, each facing a random edge
+    this._clearProps();
+    const buckets = new Map(); // catalogIdx -> Matrix4[]
+    let placed = 0;
+
+    while (placed < FACET_MAX_WORLD_PROPS && available.size > 0 && pool.length > 0) {
+      const pickIdx = Math.floor(rand() * pool.length);
+      const faceId = pool[pickIdx];
+      // O(1) swap-pop from candidate pool
+      pool[pickIdx] = pool[pool.length - 1];
+      pool.pop();
+      if (!available.has(faceId)) continue;
+
+      // Mark this hex and all of its neighbors off-limits
+      const face = this.faces[faceId];
+      available.delete(faceId);
+      for (const nb of face.neighbors) {
+        available.delete(nb);
+      }
+
+      const catIdx = Math.floor(rand() * FACET_WORLD_CATALOG.length);
+      const edgeDir = face.edgeDirs[Math.floor(rand() * face.edgeDirs.length)];
+      const propScale = face.inradius * 1.15;
+      const mat = redshiftSurfaceMatrixDir(face.center, face.normal, edgeDir, propScale);
+      let list = buckets.get(catIdx);
+      if (!list) {
+        list = [];
+        buckets.set(catIdx, list);
+      }
+      list.push(mat);
+      placed++;
+    }
+
+    // 3. Emit 1 InstancedMesh per used world prop variant (tiny draw calls!)
+    for (const [catIdx, matrices] of buckets.entries()) {
+      const entry = FACET_WORLD_CATALOG[catIdx];
+      const geo = this._getPropGeo(entry);
+      const inst = new THREE.InstancedMesh(geo, this._sharedKitMat, matrices.length);
+      for (let i = 0; i < matrices.length; i++) {
+        inst.setMatrixAt(i, matrices[i]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this.propsGroup.add(inst);
+    }
+    this._placedPropCount = placed;
   }
 
   _syncDepthUi() {
@@ -7653,7 +8650,7 @@ class FacetScene {
     this.mapEdgesLines.geometry = this.mapEdgesGeo;
 
     if (this.showFigures) {
-      this._placeFiguresOnPentagons();
+      this._placeFiguresAndProps();
     }
 
     if (oldGeo) oldGeo.dispose();
@@ -7669,18 +8666,25 @@ class FacetScene {
         fig.update(this._animTime);
       }
     }
+    const baseLine = `${this.gpLabel} · ${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`;
+    const infoLine = this.showFigures
+      ? `${baseLine} · ${this._figures.length} figs · ${this._placedPropCount} props`
+      : baseLine;
     this.rs.frame(dt, {
-      infoLines: [`${this.gpLabel} · ${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`],
+      infoLines: [infoLine],
     });
   }
 
   destroy() {
+    this._clearProps();
+    if (this._propGeoCache) this._propGeoCache.clear();
     if (this._figDisposables) {
       for (const g of this._figDisposables.geometries) g.dispose();
       for (const m of this._figDisposables.materials) m.dispose();
       this._figDisposables = null;
     }
     this._figures = [];
+    this._sharedKitMat = null;
     if (this.edgesGeo) {
       this.edgesGeo.dispose();
       this.edgesGeo = null;
@@ -11456,6 +12460,136 @@ class GableScene {
   }
 }
 
+// --- pulsar-demo/scenes/haven.js ---
+// ============================================================================
+// Haven — 16x16 World Prop Workshop Scene (Flora, Rocks, Trees, Buildings)
+// ============================================================================
+class HavenScene {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.rs = new Redshift(ctx, {
+      version: APP_VERSION,
+      buildTime: APP_BUILD_TIME,
+      background: '#523c0c', // dark goldenrod
+      cameraPos: [0, 20, 20],
+      cameraTarget: [0, 0.8, 0],
+      groundSize: 16,
+      embedText: '3D world props',
+    });
+
+    if (this.rs.isEmbed) return;
+
+    this._disposables = { geometries: [], materials: [] };
+    this._animTime = 0;
+    this._sentinels = [];
+
+    // ONE shared flat-shaded vertex-color material across all sentinels & world props!
+    const sharedMat = createMinifigMaterial(this._disposables);
+    const shadowGeo = new THREE.CircleGeometry(0.36, 16);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x1a1204,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    this._disposables.geometries.push(shadowGeo);
+    this._disposables.materials.push(shadowMat);
+
+    // 4 Gable minifig sentinels centered on the outside corner squares (±7.5, ±7.5), facing origin
+    const cornerSpecs = [
+      { x: -7.5, z: -7.5, spec: MINIFIG_CAST_BASE[0] }, // NW — Blonde Woman
+      { x:  7.5, z: -7.5, spec: MINIFIG_CAST_BASE[1] }, // NE — African Man
+      { x: -7.5, z:  7.5, spec: MINIFIG_CAST_BASE[2] }, // SW — Asian Female Scientist
+      { x:  7.5, z:  7.5, spec: MINIFIG_CAST_BASE[4] }, // SE — Rugged Ranger
+    ];
+
+    for (const c of cornerSpecs) {
+      const fig = createMinifig(c.spec, sharedMat, this._disposables);
+      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.scale.set(1.05, 0.82, 1.0);
+      shadow.position.set(0, 0.006, 0.03);
+      fig.root.add(shadow);
+
+      fig.root.position.set(c.x, 0, c.z);
+      fig.root.rotation.y = Math.atan2(-c.x, -c.z);
+      this.rs.scene.add(fig.root);
+      this._sentinels.push(fig);
+    }
+
+    // Showcase layout on the 16x16 grid (odd footprints on .5 centers, 2x2 footprints on integer centers)
+    const props = [
+      // Row 1 (z = +5.5): Ground Cover (6 variations)
+      { type: 'tallGrass', x: -5.5, z: 5.5 },
+      { type: 'flowers',   x: -3.5, z: 5.5 },
+      { type: 'mushroom',  x: -1.5, z: 5.5 },
+      { type: 'flatTurf',  x:  0.5, z: 5.5 },
+      { type: 'marsh',     x:  2.5, z: 5.5 },
+      { type: 'fern',      x:  4.5, z: 5.5 },
+
+      // Row 2 (z = +3.5): Pebbles, Rocks & Fallen Log (5 variations)
+      { type: 'pebbles',     x: -4.5, z: 3.5 },
+      { type: 'littleRock',  x: -2.5, z: 3.5 },
+      { type: 'rockCluster', x: -0.5, z: 3.5 },
+      { type: 'flatStone',   x:  1.5, z: 3.5 },
+      { type: 'fallenLog',   x:  3.5, z: 3.5 },
+
+      // Row 3 (z = +0.5): Chunky Clash Trees + Biome Palettes (7 variations)
+      { type: 'pine',    x: -5.5, z: 0.5, opts: { biome: 'summer' } },
+      { type: 'oak',     x: -3.5, z: 0.5, opts: { biome: 'summer' } },
+      { type: 'oak',     x: -1.5, z: 0.5, opts: { biome: 'spring' } },
+      { type: 'oak',     x:  0.5, z: 0.5, opts: { biome: 'autumn' } },
+      { type: 'pine',    x:  2.5, z: 0.5, opts: { biome: 'snow' } },
+      { type: 'cypress', x:  4.5, z: 0.5, opts: { biome: 'summer' } },
+      { type: 'stump',   x:  6.5, z: 0.5, opts: { biome: 'summer' } },
+
+      // Row 4 (z = -2.5 / -3.0): Small Structures (1x1 shed + two 2x2 village houses)
+      { type: 'shed',          x: -4.5, z: -2.5 },
+      { type: 'villageHouseA', x: -1.0, z: -3.0 },
+      { type: 'villageHouseB', x:  2.0, z: -3.0 },
+
+      // Row 5 (z = -5.5): Large 3x3 Structures (Hall, Nice House, Lab)
+      { type: 'hall',      x: -4.5, z: -5.5 },
+      { type: 'niceHouse', x: -0.5, z: -5.5 },
+      { type: 'lab',       x:  3.5, z: -5.5 },
+    ];
+
+    this._propCount = props.length;
+    for (const item of props) {
+      const geo = worldBuildPropGeo(item.type, item.opts);
+      this._disposables.geometries.push(geo);
+      const mesh = new THREE.Mesh(geo, sharedMat);
+      mesh.position.set(item.x, 0, item.z);
+      this.rs.scene.add(mesh);
+    }
+  }
+
+  draw(dt) {
+    this.rs.frame(dt, {
+      onUpdate: (delta) => {
+        this._animTime += delta;
+        for (const fig of this._sentinels) {
+          fig.update(this._animTime);
+        }
+      },
+      infoLines: [`Haven · 16×16 · ${this._propCount} props · 4 sentinels`],
+    });
+  }
+
+  destroy() {
+    if (this._disposables) {
+      for (const m of this._disposables.materials) m.dispose();
+      for (const g of this._disposables.geometries) g.dispose();
+      this._disposables = null;
+    }
+    this._sentinels = [];
+    if (this.rs) {
+      this.rs.destroy();
+      this.rs = null;
+    }
+  }
+}
+
 // --- pulsar-demo/scenes/settings.js ---
 function inlineJson(value) {
   if (value === null || typeof value !== 'object') {
@@ -11601,6 +12735,7 @@ function createPulsarDemo(options = {}) {
     .register('etch', EtchScene, { title: 'Etch — Pulsar Demo', config: { label: 'Etch' } })
     .register('facet', FacetScene, { title: 'Facet — Pulsar Demo', config: { label: 'Facet' } })
     .register('gable', GableScene, { title: 'Gable — Pulsar Demo', config: { label: 'Gable' } })
+    .register('haven', HavenScene, { title: 'Haven — Pulsar Demo', config: { label: 'Haven' } })
     .register('settings', SettingsScene, { title: 'Settings — Pulsar Demo', config: { label: 'Settings' } });
 
   return pulsar;
