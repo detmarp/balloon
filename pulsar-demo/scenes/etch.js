@@ -74,7 +74,7 @@ export class EtchScene {
     }
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#1d4ed8');
+    this.scene.background = new THREE.Color('#132347');
 
     const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
     this.camera = new THREE.PerspectiveCamera(
@@ -85,15 +85,19 @@ export class EtchScene {
     );
 
     // Explicit orbit pivot + spherical camera state initialized to pos (0, 3, 8) -> look (0, 1, 0)
-    this.lookAtTarget = new THREE.Vector3(0, 1.0, 0);
-    this.desiredTarget = this.lookAtTarget.clone();
-    const initOffset = new THREE.Vector3(0, 3, 8).sub(this.lookAtTarget);
-    this.radius = initOffset.length();
-    this.yaw = Math.atan2(initOffset.x, initOffset.z);
-    this.pitch = Math.asin(clampOrbit(initOffset.y / this.radius, -1, 1));
-    this.desiredRadius = this.radius;
-    this.desiredYaw = this.yaw;
-    this.desiredPitch = this.pitch;
+    this._initTarget = new THREE.Vector3(0, 1.0, 0);
+    this.lookAtTarget = this._initTarget.clone();
+    this.desiredTarget = this._initTarget.clone();
+    const initOffset = new THREE.Vector3(0, 3, 8).sub(this._initTarget);
+    this._initRadius = initOffset.length();
+    this._initYaw = Math.atan2(initOffset.x, initOffset.z);
+    this._initPitch = Math.asin(clampOrbit(initOffset.y / this._initRadius, -1, 1));
+    this.radius = this._initRadius;
+    this.yaw = this._initYaw;
+    this.pitch = this._initPitch;
+    this.desiredRadius = this._initRadius;
+    this.desiredYaw = this._initYaw;
+    this.desiredPitch = this._initPitch;
 
     this._prevTouchCount = 0;
     this._prevPinchDist = 0;
@@ -184,6 +188,31 @@ export class EtchScene {
         toggleBtn.textContent = this.toggleOn ? 'Toggle: On' : 'Toggle: Off';
       });
       hud.appendChild(toggleBtn);
+
+      const resetLookBtn = document.createElement('button');
+      resetLookBtn.type = 'button';
+      resetLookBtn.className = 'pd-etch-btn';
+      resetLookBtn.textContent = 'Reset Look';
+      resetLookBtn.addEventListener('click', () => {
+        this.desiredTarget.copy(this._initTarget);
+      });
+      hud.appendChild(resetLookBtn);
+
+      const resetCamBtn = document.createElement('button');
+      resetCamBtn.type = 'button';
+      resetCamBtn.className = 'pd-etch-btn';
+      resetCamBtn.textContent = 'Reset Cam';
+      resetCamBtn.addEventListener('click', () => {
+        // Normalize current yaw so reset takes the shortest angular path
+        const twoPi = Math.PI * 2;
+        const delta = ((((this.yaw - this._initYaw + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
+        this.yaw = this._initYaw + delta;
+        this.desiredTarget.copy(this._initTarget);
+        this.desiredRadius = this._initRadius;
+        this.desiredYaw = this._initYaw;
+        this.desiredPitch = this._initPitch;
+      });
+      hud.appendChild(resetCamBtn);
 
       this.infoEl = document.createElement('pre');
       this.infoEl.className = 'pd-etch-info';
@@ -289,7 +318,7 @@ export class EtchScene {
     const h = this.q.logicalHeight;
     this._embedAngle += dt * (Math.PI / 2);
 
-    g.fillStyle = '#1d4ed8';
+    g.fillStyle = '#132347';
     g.fillRect(0, 0, w, h);
 
     // Simple light-gray perspective ground trapezoid + grid lines
