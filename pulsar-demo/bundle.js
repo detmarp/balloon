@@ -13,7 +13,8 @@ return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationB
 })();
 
 // --- pulsar-demo/version.js ---
-const APP_VERSION = 'v60';
+const APP_VERSION = 'v61';
+const APP_BUILD_TIME = 1798258761296;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -24,6 +25,17 @@ function getNow() {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
     ? performance.now()
     : Date.now();
+}
+function formatDurationShort(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+function formatTimeAgo(epochMs, nowMs = Date.now()) {
+  const sec = Math.max(0, (nowMs - (Number(epochMs) || 0)) / 1000);
+  return `${formatDurationShort(sec)} ago`;
 }
 
 function canUseHashRouter() {
@@ -3267,6 +3279,7 @@ class EtchScene {
         const p = this.camera.position;
         const t = this.lookAtTarget;
         this.infoEl.textContent =
+          `built ${formatTimeAgo(APP_BUILD_TIME)}\n` +
           `pos:  ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}\n` +
           `look: ${t.x.toFixed(1)}, ${t.y.toFixed(1)}, ${t.z.toFixed(1)}`;
       }

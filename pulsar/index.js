@@ -8,6 +8,19 @@ function getNow() {
     : Date.now();
 }
 
+export function formatDurationShort(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+
+export function formatTimeAgo(epochMs, nowMs = Date.now()) {
+  const sec = Math.max(0, (nowMs - (Number(epochMs) || 0)) / 1000);
+  return `${formatDurationShort(sec)} ago`;
+}
+
 function canUseHashRouter() {
   try {
     if (typeof window === 'undefined' || !window.location) return false;
