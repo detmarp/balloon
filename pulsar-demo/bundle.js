@@ -13,8 +13,8 @@ return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationB
 })();
 
 // --- pulsar-demo/version.js ---
-const APP_VERSION = 'v79';
-const APP_BUILD_TIME = 1798265658021;
+const APP_VERSION = 'v81';
+const APP_BUILD_TIME = 1798267579638;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -1220,6 +1220,12 @@ class Quasar {
     this._boundEvents.length = 0;
   }
 }
+
+// --- redshift/index.js ---
+/**
+ * Redshift — 3D layer on top of Pulsar + Quasar + Three.js.
+ * (Placeholder — renderer, camera, orbit controls, and 3D HUD utilities will live here.)
+ */
 
 // --- pulsar-demo/scenes/screen.js ---
 function buildScreen(ctx, { title, extraButtons = [] }) {
@@ -3323,58 +3329,98 @@ function buildGoldbergGeometry(depth, radius) {
   }
   icoVerts.push([0, -1, 0]);
 
+  const H = Math.sqrt(3) / 2;
   const icoFaces = [];
+  const icoFaces2D = [];
   for (let i = 0; i < 5; i++) {
     const iNext = (i + 1) % 5;
     icoFaces.push([0, 1 + i, 1 + iNext]);
+    icoFaces2D.push([[i + 0.5, 1.5 * H], [i, 0.5 * H], [i + 1, 0.5 * H]]);
+
     icoFaces.push([1 + i, 6 + i, 1 + iNext]);
+    icoFaces2D.push([[i, 0.5 * H], [i + 0.5, -0.5 * H], [i + 1, 0.5 * H]]);
+
     icoFaces.push([6 + i, 6 + iNext, 1 + iNext]);
+    icoFaces2D.push([[i + 0.5, -0.5 * H], [i + 1.5, -0.5 * H], [i + 1, 0.5 * H]]);
+
     icoFaces.push([11, 6 + iNext, 6 + i]);
+    icoFaces2D.push([[i + 1, -1.5 * H], [i + 1.5, -0.5 * H], [i + 0.5, -0.5 * H]]);
   }
 
   // Subdivide each icosahedron face with frequency m and deduplicate primal vertices
   let verts = [];
+  const verts2D = [];
   const vertMap = new Map();
-  const addVert = (x, y, z) => {
+  const addVert = (x, y, z, x2, y2, allowPlace2D) => {
     const len = Math.hypot(x, y, z);
     const nx = x / len;
     const ny = y / len;
     const nz = z / len;
     const key = `${Math.round(nx * 1e5)},${Math.round(ny * 1e5)},${Math.round(nz * 1e5)}`;
     const existing = vertMap.get(key);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      if (verts2D[existing] === null && allowPlace2D) {
+        verts2D[existing] = [x2, y2];
+      }
+      return existing;
+    }
     const idx = verts.length;
     verts.push([nx, ny, nz]);
+    // Place North/South pole hexes on the leftmost teeth (i = 0)
+    if (ny > 0.9999) verts2D.push([0.5, 1.5 * H]);
+    else if (ny < -0.9999) verts2D.push([1.0, -1.5 * H]);
+    else verts2D.push(allowPlace2D ? [x2, y2] : null);
     vertMap.set(key, idx);
     return idx;
   };
 
   let primalTris = [];
+  const triCentroids2D = [];
 
   for (let f = 0; f < icoFaces.length; f++) {
+    const triType = f % 4;
     const [ia, ib, ic] = icoFaces[f];
     const A = icoVerts[ia];
     const B = icoVerts[ib];
     const C = icoVerts[ic];
+    const [A2, B2, C2] = icoFaces2D[f];
 
-    // Grid of vertex indices for this face: row i in [0..m], col j in [0..m-i]
+    // Grid of vertex indices and 2D net positions for this face: row i in [0..m], col j in [0..m-i]
     const grid = new Array(m + 1);
+    const grid2D = new Array(m + 1);
     for (let i = 0; i <= m; i++) {
       grid[i] = new Array(m - i + 1);
+      grid2D[i] = new Array(m - i + 1);
       for (let j = 0; j <= m - i; j++) {
         const k = m - i - j;
         const x = (k * A[0] + i * B[0] + j * C[0]) / m;
         const y = (k * A[1] + i * B[1] + j * C[1]) / m;
         const z = (k * A[2] + i * B[2] + j * C[2]) / m;
-        grid[i][j] = addVert(x, y, z);
+        const x2 = (k * A2[0] + i * B2[0] + j * C2[0]) / m;
+        const y2 = (k * A2[1] + i * B2[1] + j * C2[1]) / m;
+        // Uniform left-edge ownership on all 5 north/south sawtooth cuts:
+        // skip the right cut edge of each tooth so it lands on the next tooth's left edge.
+        const isRightCut =
+          (triType === 0 && i === 0 && j > 0 && j < m) ||
+          (triType === 3 && j === 0 && i > 0 && i < m);
+        grid[i][j] = addVert(x, y, z, x2, y2, !isRightCut);
+        grid2D[i][j] = [x2, y2];
       }
     }
 
+    const pushPrimalTri = (i0, j0, i1, j1, i2, j2) => {
+      primalTris.push([grid[i0][j0], grid[i1][j1], grid[i2][j2]]);
+      const q0 = grid2D[i0][j0];
+      const q1 = grid2D[i1][j1];
+      const q2 = grid2D[i2][j2];
+      triCentroids2D.push([(q0[0] + q1[0] + q2[0]) / 3, (q0[1] + q1[1] + q2[1]) / 3]);
+    };
+
     for (let i = 0; i < m; i++) {
       for (let j = 0; j < m - i; j++) {
-        primalTris.push([grid[i][j], grid[i + 1][j], grid[i][j + 1]]);
+        pushPrimalTri(i, j, i + 1, j, i, j + 1);
         if (i + j + 1 < m) {
-          primalTris.push([grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]);
+          pushPrimalTri(i + 1, j, i + 1, j + 1, i, j + 1);
         }
       }
     }
@@ -3399,6 +3445,7 @@ function buildGoldbergGeometry(depth, radius) {
       const cz = p0[2] + p1[2] + p2[2];
       const clen = Math.hypot(cx, cy, cz);
       verts.push([cx / clen, cy / clen, cz / clen]);
+      verts2D.push(triCentroids2D[t]);
       recordDirEdge(v0, v1, t);
       recordDirEdge(v1, v2, t);
       recordDirEdge(v2, v0, t);
@@ -3579,9 +3626,71 @@ function buildGoldbergGeometry(depth, radius) {
   const edgesGeo = new THREE.BufferGeometry();
   edgesGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgeArr, 3));
 
+  // Build vertical interrupted icosahedral flat map (5 north/south sawtooth teeth, all faces as regular hexes)
+  const mapScale = 0.85;
+  const mapCenterX = 2.75;
+  const mapCenterY = 0;
+  const hexR = (isClass2 ? 1 / (3 * m) : 1 / (m * Math.sqrt(3))) * mapScale;
+  const angleOffset = isClass2 ? 0 : Math.PI / 6; // Class I pointy-top, Class II flat-top
+  const hexOffX = new Array(6);
+  const hexOffY = new Array(6);
+  for (let s = 0; s < 6; s++) {
+    const a = angleOffset + (s * Math.PI) / 3;
+    hexOffX[s] = hexR * Math.cos(a);
+    hexOffY[s] = hexR * Math.sin(a);
+  }
+
+  const mapPosArr = [];
+  const mapNormArr = [];
+  const mapColorArr = [];
+  const mapEdgeArr = [];
+  const mapEdgeSet = new Set();
+
+  for (let v = 0; v < verts.length; v++) {
+    const p2 = verts2D[v];
+    const mx = (p2[0] - mapCenterX) * mapScale;
+    const my = (p2[1] - mapCenterY) * mapScale;
+    const c = PASTEL_CRAYONS[(dist[v] >= 0 ? dist[v] : 0) % PASTEL_CRAYONS.length];
+
+    for (let s = 0; s < 6; s++) {
+      const sNext = (s + 1) % 6;
+      const ax = mx + hexOffX[s];
+      const ay = my + hexOffY[s];
+      const bx = mx + hexOffX[sNext];
+      const by = my + hexOffY[sNext];
+
+      mapPosArr.push(mx, my, 0, ax, ay, 0, bx, by, 0);
+      mapNormArr.push(0, 0, 1, 0, 0, 1, 0, 0, 1);
+      mapColorArr.push(c.r, c.g, c.b, c.r, c.g, c.b, c.r, c.g, c.b);
+
+      const qax = Math.round(ax * 1e4);
+      const qay = Math.round(ay * 1e4);
+      const qbx = Math.round(bx * 1e4);
+      const qby = Math.round(by * 1e4);
+      const eKey =
+        qax < qbx || (qax === qbx && qay < qby)
+          ? `${qax},${qay}|${qbx},${qby}`
+          : `${qbx},${qby}|${qax},${qay}`;
+      if (!mapEdgeSet.has(eKey)) {
+        mapEdgeSet.add(eKey);
+        mapEdgeArr.push(ax, ay, 0, bx, by, 0);
+      }
+    }
+  }
+
+  const mapGeo = new THREE.BufferGeometry();
+  mapGeo.setAttribute('position', new THREE.Float32BufferAttribute(mapPosArr, 3));
+  mapGeo.setAttribute('normal', new THREE.Float32BufferAttribute(mapNormArr, 3));
+  mapGeo.setAttribute('color', new THREE.Float32BufferAttribute(mapColorArr, 3));
+
+  const mapEdgesGeo = new THREE.BufferGeometry();
+  mapEdgesGeo.setAttribute('position', new THREE.Float32BufferAttribute(mapEdgeArr, 3));
+
   return {
     geometry,
     edgesGeo,
+    mapGeo,
+    mapEdgesGeo,
     gpLabel,
     faceCount: verts.length,
     pentCount,
@@ -3717,6 +3826,8 @@ class FacetScene {
     const initial = buildGoldbergGeometry(this.depth, FACET_RADIUS);
     this.geometry = initial.geometry;
     this.edgesGeo = initial.edgesGeo;
+    this.mapGeo = initial.mapGeo;
+    this.mapEdgesGeo = initial.mapEdgesGeo;
     this.gpLabel = initial.gpLabel;
     this.faceCount = initial.faceCount;
     this.pentCount = initial.pentCount;
@@ -3748,10 +3859,31 @@ class FacetScene {
 
     this.scene.add(this.solid);
 
+    // Vertical interrupted icosahedral flat map placed behind the sphere at z = -2
+    this.mapMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.5,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+    this.flatMap = new THREE.Mesh(this.mapGeo, this.mapMaterial);
+    this.flatMap.position.set(0, 2, -2);
+
+    this.mapEdgesLines = new THREE.LineSegments(this.mapEdgesGeo, this.edgesMat);
+    this.mapEdgesLines.position.z = 0.004;
+    this.flatMap.add(this.mapEdgesLines);
+
+    this.scene.add(this.flatMap);
+
     this._lastW = 0;
     this._lastH = 0;
     this.showEdges = true;
     this.edgesLines.visible = this.showEdges;
+    this.mapEdgesLines.visible = this.showEdges;
     this.infoEl = null;
     this._minusBtn = null;
     this._plusBtn = null;
@@ -3858,6 +3990,7 @@ class FacetScene {
       edgesBtn.addEventListener('click', () => {
         this.showEdges = !this.showEdges;
         this.edgesLines.visible = this.showEdges;
+        this.mapEdgesLines.visible = this.showEdges;
         edgesBtn.classList.toggle('is-on', this.showEdges);
         edgesBtn.textContent = this.showEdges ? 'Edges: On' : 'Edges: Off';
       });
@@ -3911,9 +4044,13 @@ class FacetScene {
     const next = buildGoldbergGeometry(this.depth, FACET_RADIUS);
     const oldGeo = this.geometry;
     const oldEdgesGeo = this.edgesGeo;
+    const oldMapGeo = this.mapGeo;
+    const oldMapEdgesGeo = this.mapEdgesGeo;
 
     this.geometry = next.geometry;
     this.edgesGeo = next.edgesGeo;
+    this.mapGeo = next.mapGeo;
+    this.mapEdgesGeo = next.mapEdgesGeo;
     this.gpLabel = next.gpLabel;
     this.faceCount = next.faceCount;
     this.pentCount = next.pentCount;
@@ -3921,9 +4058,13 @@ class FacetScene {
 
     this.solid.geometry = this.geometry;
     this.edgesLines.geometry = this.edgesGeo;
+    this.flatMap.geometry = this.mapGeo;
+    this.mapEdgesLines.geometry = this.mapEdgesGeo;
 
     if (oldGeo) oldGeo.dispose();
     if (oldEdgesGeo) oldEdgesGeo.dispose();
+    if (oldMapGeo) oldMapGeo.dispose();
+    if (oldMapEdgesGeo) oldMapEdgesGeo.dispose();
   }
 
   _panByLogical(dx, dy) {
@@ -4083,6 +4224,18 @@ class FacetScene {
     if (this.edgesMat) {
       this.edgesMat.dispose();
       this.edgesMat = null;
+    }
+    if (this.mapGeo) {
+      this.mapGeo.dispose();
+      this.mapGeo = null;
+    }
+    if (this.mapEdgesGeo) {
+      this.mapEdgesGeo.dispose();
+      this.mapEdgesGeo = null;
+    }
+    if (this.mapMaterial) {
+      this.mapMaterial.dispose();
+      this.mapMaterial = null;
     }
     if (this.geometry) {
       this.geometry.dispose();
