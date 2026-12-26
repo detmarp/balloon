@@ -25,52 +25,54 @@ export class EtchScene {
     const isApp = ctx.pulsar.mode === 'app';
     this._isEmbed = !isApp;
 
+    if (this._isEmbed) {
+      const tile = document.createElement('div');
+      tile.style.position = 'absolute';
+      tile.style.inset = '0';
+      tile.style.background = '#132347';
+      tile.style.color = '#e5e7eb';
+      tile.style.display = 'flex';
+      tile.style.alignItems = 'center';
+      tile.style.justifyContent = 'center';
+      tile.style.padding = '12px 12px 38px';
+      tile.style.textAlign = 'center';
+      tile.style.fontSize = '13px';
+      tile.style.fontWeight = '600';
+      tile.textContent = '3D cube · orbit cam';
+      ctx.el.appendChild(tile);
+      return;
+    }
+
     this.q = new Quasar(ctx.el, {
-      context: isApp ? 'none' : '2d',
+      context: 'none',
       shortEdge: 800,
-      interactive: isApp,
-      allowSecondaryButton: isApp,
+      interactive: true,
+      allowSecondaryButton: true,
     });
 
     this.renderer = null;
     this._webglError = null;
-    this._embedAngle = 0;
 
-    if (isApp) {
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.q.canvas,
+        antialias: true,
+        alpha: false,
+      });
+    } catch (err1) {
       try {
         this.renderer = new THREE.WebGLRenderer({
           canvas: this.q.canvas,
-          antialias: true,
+          antialias: false,
           alpha: false,
         });
-      } catch (err1) {
-        try {
-          this.renderer = new THREE.WebGLRenderer({
-            canvas: this.q.canvas,
-            antialias: false,
-            alpha: false,
-          });
-        } catch (err2) {
-          const msg1 = err1 && err1.message ? err1.message : String(err1);
-          const probe = document.createElement('canvas');
-          let statusMsg = '';
-          probe.addEventListener('webglcontextcreationerror', (e) => {
-            if (e && e.statusMessage) statusMsg = e.statusMessage;
-          });
-          const hasGL2 = Boolean(probe.getContext('webgl2'));
-          const probe1 = document.createElement('canvas');
-          const hasGL1 = Boolean(probe1.getContext('webgl'));
-          const probeExp = document.createElement('canvas');
-          const hasExp = Boolean(probeExp.getContext('experimental-webgl'));
-          this._webglError =
-            `WebGL failed: ${msg1}\n` +
-            `webgl2: ${hasGL2}  webgl1: ${hasGL1}  exp: ${hasExp}` +
-            (statusMsg ? `\nmsg: ${statusMsg}` : '');
-        }
+      } catch (err2) {
+        const msg1 = err1 && err1.message ? err1.message : String(err1);
+        this._webglError = `WebGL failed: ${msg1}`;
       }
-      if (this.renderer) {
-        this.renderer.setPixelRatio(1); // Quasar already sizes the backing buffer directly
-      }
+    }
+    if (this.renderer) {
+      this.renderer.setPixelRatio(1); // Quasar already sizes the backing buffer directly
     }
 
     this.scene = new THREE.Scene();
@@ -311,107 +313,9 @@ export class EtchScene {
     this.camera.lookAt(this.lookAtTarget);
   }
 
-  _drawEmbedPreview(dt) {
-    const g = this.q.ctx;
-    if (!g) return;
-    const w = this.q.logicalWidth;
-    const h = this.q.logicalHeight;
-    this._embedAngle += dt * (Math.PI / 2);
-
-    g.fillStyle = '#132347';
-    g.fillRect(0, 0, w, h);
-
-    // Simple light-gray perspective ground trapezoid + grid lines
-    const cx = w * 0.5;
-    const gyTop = h * 0.54;
-    const gyBot = h * 0.84;
-    const hwTop = w * 0.28;
-    const hwBot = w * 0.42;
-
-    g.fillStyle = '#d4d4d8';
-    g.beginPath();
-    g.moveTo(cx - hwTop, gyTop);
-    g.lineTo(cx + hwTop, gyTop);
-    g.lineTo(cx + hwBot, gyBot);
-    g.lineTo(cx - hwBot, gyBot);
-    g.closePath();
-    g.fill();
-
-    g.strokeStyle = '#6b7280';
-    g.lineWidth = 3;
-    g.beginPath();
-    for (let i = 0; i <= 4; i += 1) {
-      const f = i / 4;
-      g.moveTo(cx - hwTop + f * hwTop * 2, gyTop);
-      g.lineTo(cx - hwBot + f * hwBot * 2, gyBot);
-      const y = gyTop + f * (gyBot - gyTop);
-      const hw = hwTop + f * (hwBot - hwTop);
-      g.moveTo(cx - hw, y);
-      g.lineTo(cx + hw, y);
-    }
-    g.stroke();
-
-    // Rotating white cube silhouette above the grid
-    const s = w * 0.14;
-    const cy = h * 0.4;
-    const a = this._embedAngle;
-    const corners = [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-    ].map(([ux, uz]) => ({
-      x: cx + (ux * Math.cos(a) - uz * Math.sin(a)) * s,
-      z: ux * Math.sin(a) + uz * Math.cos(a),
-    }));
-
-    const topOff = -s * 0.85;
-    const botOff = s * 0.85;
-    const tilt = s * 0.24;
-
-    // Draw visible side faces sorted back-to-front
-    const faces = [];
-    for (let i = 0; i < 4; i += 1) {
-      const c0 = corners[i];
-      const c1 = corners[(i + 1) % 4];
-      const avgZ = (c0.z + c1.z) * 0.5;
-      if (avgZ < -0.05) continue;
-      const shade = Math.round(210 + Math.max(0, Math.min(1, (c1.x - c0.x) / (2 * s) * 0.5 + 0.5)) * 45);
-      faces.push({ c0, c1, avgZ, shade });
-    }
-    faces.sort((p, q) => p.avgZ - q.avgZ);
-
-    for (const f of faces) {
-      g.fillStyle = `rgb(${f.shade}, ${f.shade}, ${Math.min(255, f.shade + 6)})`;
-      g.beginPath();
-      g.moveTo(f.c0.x, cy + topOff + f.c0.z * tilt);
-      g.lineTo(f.c1.x, cy + topOff + f.c1.z * tilt);
-      g.lineTo(f.c1.x, cy + botOff + f.c1.z * tilt);
-      g.lineTo(f.c0.x, cy + botOff + f.c0.z * tilt);
-      g.closePath();
-      g.fill();
-    }
-
-    // Top face
-    g.fillStyle = '#ffffff';
-    g.beginPath();
-    for (let i = 0; i < 4; i += 1) {
-      const c = corners[i];
-      const px = c.x;
-      const py = cy + topOff + c.z * tilt;
-      if (i === 0) g.moveTo(px, py);
-      else g.lineTo(px, py);
-    }
-    g.closePath();
-    g.fill();
-  }
-
   draw(dt) {
+    if (this._isEmbed) return;
     const touch = this.q.frame();
-    if (this._isEmbed) {
-      this._drawEmbedPreview(dt);
-      return;
-    }
 
     if (!this.renderer) {
       if (this.infoEl) {

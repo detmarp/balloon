@@ -9,6 +9,7 @@ import { BrandyScene } from './scenes/brandy.js';
 import { CandyScene } from './scenes/candy.js';
 import { DuneScene } from './scenes/dune.js';
 import { EtchScene } from './scenes/etch.js';
+import { FacetScene } from './scenes/facet.js';
 import { SettingsScene } from './scenes/settings.js';
 
 export function createPulsarDemo(options = {}) {
@@ -29,6 +30,7 @@ export function createPulsarDemo(options = {}) {
     .register('candy', CandyScene, { title: 'Candy — Pulsar Demo', config: { label: 'Candy' } })
     .register('dune', DuneScene, { title: 'Dune — Pulsar Demo', config: { label: 'Dune' } })
     .register('etch', EtchScene, { title: 'Etch — Pulsar Demo', config: { label: 'Etch' } })
+    .register('facet', FacetScene, { title: 'Facet — Pulsar Demo', config: { label: 'Facet' } })
     .register('settings', SettingsScene, { title: 'Settings — Pulsar Demo', config: { label: 'Settings' } });
 
   return pulsar;

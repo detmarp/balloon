@@ -8,6 +8,7 @@ html, body {
   min-height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
+  touch-action: manipulation;
   background: #ffffff;
   color: #111827;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -375,9 +376,14 @@ html, body {
   flex-direction: column;
   align-items: flex-end;
   gap: 10px;
+  touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+.pd-etch-hud * {
+  touch-action: manipulation;
 }
 
 .pd-etch-nav {
@@ -415,4 +421,35 @@ html, body {
   line-height: 1.4;
   text-align: left;
   pointer-events: none;
+}
+
+.pd-etch-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pd-etch-step-btn {
+  min-width: 42px;
+  padding: 8px 12px;
+  text-align: center;
+}
+
+.pd-etch-step-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pd-etch-step-val {
+  min-width: 34px;
+  padding: 8px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  background: rgba(17, 24, 39, 0.78);
+  color: #f9fafb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
