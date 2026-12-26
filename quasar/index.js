@@ -17,6 +17,7 @@ export class Quasar {
       interactive = true,
       input = interactive,
       alpha = true,
+      allowSecondaryButton = false,
     } = options;
 
     this.el = el;
@@ -25,6 +26,7 @@ export class Quasar {
     this.maxBuffer = maxBuffer ? Math.max(1, Number(maxBuffer)) : null;
     this.interactive = Boolean(interactive);
     this.inputEnabled = Boolean(input);
+    this.allowSecondaryButton = Boolean(allowSecondaryButton);
 
     this.cssWidth = 0;
     this.cssHeight = 0;
@@ -38,10 +40,11 @@ export class Quasar {
 
     this._pointers = new Map();
     this._released = [];
+    this._wheelY = 0;
     this._boundEvents = [];
     this._savedElStyles = null;
     this._regions = new Map();
-    this._lastTouch = { fingers: [], down: [], up: [], count: 0 };
+    this._lastTouch = { fingers: [], down: [], up: [], count: 0, wheelY: 0 };
 
     if (this.interactive) {
       this._lockContainer();
@@ -160,6 +163,8 @@ export class Quasar {
         slot: p.slot,
         index: p.slot,
         type: p.type,
+        button: p.button ?? 0,
+        shiftKey: Boolean(p.shiftKey),
         x: p.x,
         y: p.y,
         startX: p.startX,
@@ -180,11 +185,15 @@ export class Quasar {
     const up = this._released.splice(0, this._released.length);
     up.sort((a, b) => a.slot - b.slot);
 
+    const wheelY = this._wheelY;
+    this._wheelY = 0;
+
     const touch = {
       fingers,
       down,
       up,
       count: fingers.length,
+      wheelY,
     };
     this._lastTouch = touch;
     return touch;
@@ -383,7 +392,10 @@ export class Quasar {
 
     const onDown = (ev) => {
       if (this._destroyed) return;
-      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      if (ev.pointerType === 'mouse') {
+        const okBtn = ev.button === 0 || (this.allowSecondaryButton && ev.button === 2);
+        if (!okBtn) return;
+      }
       if (typeof ev.preventDefault === 'function') ev.preventDefault();
 
       const id = ev.pointerId ?? 0;
@@ -396,6 +408,8 @@ export class Quasar {
         id,
         slot,
         type: ev.pointerType || 'touch',
+        button: ev.button ?? 0,
+        shiftKey: Boolean(ev.shiftKey),
         x: pos.x,
         y: pos.y,
         prevX: pos.x,
@@ -422,6 +436,7 @@ export class Quasar {
       const pos = this._toLogical(ev);
       p.x = pos.x;
       p.y = pos.y;
+      if (typeof ev.shiftKey === 'boolean') p.shiftKey = ev.shiftKey;
     };
 
     const finishPointer = (ev, isCancel) => {
@@ -439,6 +454,8 @@ export class Quasar {
         slot: p.slot,
         index: p.slot,
         type: p.type,
+        button: p.button ?? 0,
+        shiftKey: Boolean(p.shiftKey),
         x: p.x,
         y: p.y,
         startX: p.startX,
@@ -460,6 +477,8 @@ export class Quasar {
           slot: p.slot,
           index: p.slot,
           type: p.type,
+          button: p.button ?? 0,
+          shiftKey: Boolean(p.shiftKey),
           x: p.x,
           y: p.y,
           startX: p.startX,
@@ -482,6 +501,15 @@ export class Quasar {
     const onVisibilityChange = () => {
       if (typeof document !== 'undefined' && document.hidden) flushAll();
     };
+    const onWheel = (ev) => {
+      if (this._destroyed) return;
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      let dy = ev.deltaY ?? 0;
+      if (ev.deltaMode === 1) dy *= 16;
+      else if (ev.deltaMode === 2) dy *= 400;
+      this._wheelY += dy;
+    };
     const blockEvent = (ev) => {
       if (typeof ev.preventDefault === 'function') ev.preventDefault();
       if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
@@ -495,6 +523,7 @@ export class Quasar {
     this._listen(c, 'pointerup', onUp, { passive: false });
     this._listen(c, 'pointercancel', onCancel, { passive: false });
     this._listen(c, 'lostpointercapture', onLostCapture);
+    this._listen(c, 'wheel', onWheel, { passive: false, capture: true });
 
     // Capture-phase + stopPropagation + preventDefault signals Android WebView to call
     // requestDisallowInterceptTouchEvent(true) so parent scrollers/pinch-zoom don't
@@ -507,7 +536,6 @@ export class Quasar {
       'gesturestart',
       'gesturechange',
       'gestureend',
-      'wheel',
     ];
     for (const evt of passiveBlocked) {
       this._listen(c, evt, blockEvent, { passive: false, capture: true });

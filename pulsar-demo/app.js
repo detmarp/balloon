@@ -8,6 +8,7 @@ import { ArgyleScene } from './scenes/argyle.js';
 import { BrandyScene } from './scenes/brandy.js';
 import { CandyScene } from './scenes/candy.js';
 import { DuneScene } from './scenes/dune.js';
+import { EtchScene } from './scenes/etch.js';
 import { SettingsScene } from './scenes/settings.js';
 
 export function createPulsarDemo(options = {}) {
@@ -27,13 +28,23 @@ export function createPulsarDemo(options = {}) {
     .register('brandy', BrandyScene, { title: 'Brandy — Pulsar Demo', config: { label: 'Brandy' } })
     .register('candy', CandyScene, { title: 'Candy — Pulsar Demo', config: { label: 'Candy' } })
     .register('dune', DuneScene, { title: 'Dune — Pulsar Demo', config: { label: 'Dune' } })
+    .register('etch', EtchScene, { title: 'Etch — Pulsar Demo', config: { label: 'Etch' } })
     .register('settings', SettingsScene, { title: 'Settings — Pulsar Demo', config: { label: 'Settings' } });
 
   return pulsar;
 }
 
 if (typeof document !== 'undefined' && !window.__PULSAR_NO_AUTOSTART__) {
-  const pulsar = createPulsarDemo();
-  pulsar.start();
-  window.__PULSAR_DEMO__ = pulsar;
+  try {
+    const pulsar = createPulsarDemo();
+    pulsar.start();
+    window.__PULSAR_DEMO__ = pulsar;
+  } catch (err) {
+    const pre = document.createElement('pre');
+    pre.style.padding = '16px';
+    pre.style.color = '#b91c1c';
+    pre.style.whiteSpace = 'pre-wrap';
+    pre.textContent = `Startup error:\n${err && err.stack ? err.stack : String(err)}`;
+    document.body.appendChild(pre);
+  }
 }

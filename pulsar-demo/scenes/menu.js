@@ -46,9 +46,19 @@ export class MenuScene {
       pendingChildren.push({ stage, scene: item.scene });
     }
 
+    this._destroyed = false;
     scroll.appendChild(grid);
     page.append(header, scroll);
     ctx.el.appendChild(page);
+
+    scroll.scrollTop = scroll.scrollHeight;
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (!this._destroyed) {
+          scroll.scrollTop = scroll.scrollHeight;
+        }
+      });
+    }
 
     for (const { stage, scene } of pendingChildren) {
       // Each tile runs an actual instance of the registered scene in an embedded Pulsar
@@ -61,18 +71,27 @@ export class MenuScene {
       child.register(scene.name, scene.SceneClass, {
         config: scene.config,
       });
-      child.start();
-      this.children.push(child);
+      try {
+        child.start();
+        this.children.push(child);
+      } catch (err) {
+        if (typeof console !== 'undefined' && console.error) {
+          console.error(`Tile "${scene.name}" failed to start:`, err);
+        }
+      }
     }
   }
 
   draw(dt) {
     for (const child of this.children) {
-      child.step(dt);
+      try {
+        child.step(dt);
+      } catch (_) {}
     }
   }
 
   destroy() {
+    this._destroyed = true;
     for (const child of this.children) {
       child.destroy();
     }
