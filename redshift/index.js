@@ -166,8 +166,9 @@ export class Redshift {
 
     const defaultGround = options.defaultGround !== undefined ? options.defaultGround : true;
     if (defaultGround) {
-      // Light gray 4x4 ground plane + medium gray grid lines centered at origin
-      this.groundGeo = new THREE.PlaneGeometry(4, 4);
+      const groundSize = options.groundSize !== undefined ? options.groundSize : 4;
+      // Light gray ground plane + 1-unit medium gray grid lines centered at origin
+      this.groundGeo = new THREE.PlaneGeometry(groundSize, groundSize);
       this.groundMat = new THREE.MeshStandardMaterial({
         color: 0xd4d4d8,
         roughness: 0.9,
@@ -177,7 +178,7 @@ export class Redshift {
       this.ground.rotation.x = -Math.PI / 2;
       this.scene.add(this.ground);
 
-      this.grid = new THREE.GridHelper(4, 4, 0x6b7280, 0x6b7280);
+      this.grid = new THREE.GridHelper(groundSize, groundSize, 0x6b7280, 0x6b7280);
       this.grid.position.y = 0.002;
       this.scene.add(this.grid);
     }
