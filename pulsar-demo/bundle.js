@@ -13,8 +13,8 @@ return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationB
 })();
 
 // --- pulsar-demo/version.js ---
-const APP_VERSION = 'v81';
-const APP_BUILD_TIME = 1798267579638;
+const APP_VERSION = 'v84';
+const APP_BUILD_TIME = 1798269222865;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -1224,8 +1224,505 @@ class Quasar {
 // --- redshift/index.js ---
 /**
  * Redshift — 3D layer on top of Pulsar + Quasar + Three.js.
- * (Placeholder — renderer, camera, orbit controls, and 3D HUD utilities will live here.)
+ * Owns embed tile, Quasar + WebGLRenderer bootstrap, PerspectiveCamera with
+ * major-axis FOV lock, explicit-pivot manual orbit/pan/zoom camera, optional
+ * default lighting/ground, right-side touch-locked HUD, and lifecycle cleanup.
  */
+
+
+
+const REDSHIFT_DEFAULT_FOV_DEG = 50;
+const REDSHIFT_MIN_RADIUS = 1.2;
+const REDSHIFT_MAX_RADIUS = 40;
+const REDSHIFT_MAX_PITCH = (85 * Math.PI) / 180; // North/South pole lock
+
+function redshiftVerticalFovForMajorAxis(majorFovDeg, aspect) {
+  if (aspect <= 1) return majorFovDeg;
+  const halfMajorRad = (majorFovDeg * Math.PI) / 360;
+  const halfVertRad = Math.atan(Math.tan(halfMajorRad) / aspect);
+  return (halfVertRad * 360) / Math.PI;
+}
+
+function redshiftClamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function redshiftToVec3(val, dx, dy, dz) {
+  if (val && typeof val.isVector3 === 'boolean' && val.isVector3) {
+    return val.clone();
+  }
+  if (Array.isArray(val) && val.length >= 3) {
+    return new THREE.Vector3(val[0], val[1], val[2]);
+  }
+  return new THREE.Vector3(dx, dy, dz);
+}
+class Redshift {
+  constructor(ctx, options = {}) {
+    this.ctx = ctx;
+    const isApp = ctx.pulsar.mode === 'app';
+    this.isEmbed = !isApp;
+
+    const background = options.background !== undefined ? options.background : '#132347';
+    const embedText = options.embedText !== undefined ? options.embedText : '3D scene';
+    this._version = options.version !== undefined ? options.version : '';
+    this._buildTime = options.buildTime !== undefined ? options.buildTime : null;
+    this._majorFovDeg = options.fov !== undefined ? options.fov : REDSHIFT_DEFAULT_FOV_DEG;
+    this._minRadius = options.minRadius !== undefined ? options.minRadius : REDSHIFT_MIN_RADIUS;
+    this._maxRadius = options.maxRadius !== undefined ? options.maxRadius : REDSHIFT_MAX_RADIUS;
+    this._maxPitch = options.maxPitch !== undefined ? options.maxPitch : REDSHIFT_MAX_PITCH;
+
+    this.q = null;
+    this.renderer = null;
+    this._webglError = null;
+    this.scene = null;
+    this.camera = null;
+    this.ambientLight = null;
+    this.dirLight = null;
+    this.groundGeo = null;
+    this.groundMat = null;
+    this.ground = null;
+    this.grid = null;
+    this.hudEl = null;
+    this.controlsEl = null;
+    this.infoEl = null;
+
+    if (this.isEmbed) {
+      const tile = document.createElement('div');
+      tile.style.position = 'absolute';
+      tile.style.inset = '0';
+      tile.style.background = background;
+      tile.style.color = '#e5e7eb';
+      tile.style.display = 'flex';
+      tile.style.alignItems = 'center';
+      tile.style.justifyContent = 'center';
+      tile.style.padding = '12px 12px 38px';
+      tile.style.textAlign = 'center';
+      tile.style.fontSize = '13px';
+      tile.style.fontWeight = '600';
+      tile.textContent = embedText;
+      ctx.el.appendChild(tile);
+      return;
+    }
+
+    this.q = new Quasar(ctx.el, {
+      context: 'none',
+      shortEdge: 800,
+      interactive: true,
+      allowSecondaryButton: true,
+    });
+
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.q.canvas,
+        antialias: true,
+        alpha: false,
+      });
+    } catch (err1) {
+      try {
+        this.renderer = new THREE.WebGLRenderer({
+          canvas: this.q.canvas,
+          antialias: false,
+          alpha: false,
+        });
+      } catch (err2) {
+        const msg1 = err1 && err1.message ? err1.message : String(err1);
+        this._webglError = `WebGL failed: ${msg1}`;
+      }
+    }
+    if (this.renderer) {
+      this.renderer.setPixelRatio(1); // Quasar already sizes the backing buffer directly
+    }
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(background);
+
+    const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
+    const near = options.near !== undefined ? options.near : 0.1;
+    const far = options.far !== undefined ? options.far : 100;
+    this.camera = new THREE.PerspectiveCamera(
+      redshiftVerticalFovForMajorAxis(this._majorFovDeg, aspect),
+      aspect,
+      near,
+      far
+    );
+
+    // Explicit orbit pivot + spherical camera state
+    this._initTarget = redshiftToVec3(options.cameraTarget, 0, 1.0, 0);
+    const initPos = redshiftToVec3(options.cameraPos, 0, 3, 8);
+    this.lookAtTarget = this._initTarget.clone();
+    this.desiredTarget = this._initTarget.clone();
+    const initOffset = initPos.sub(this._initTarget);
+    this._initRadius = initOffset.length();
+    this._initYaw = Math.atan2(initOffset.x, initOffset.z);
+    this._initPitch = Math.asin(
+      redshiftClamp(initOffset.y / Math.max(1e-6, this._initRadius), -1, 1)
+    );
+    this.radius = this._initRadius;
+    this.yaw = this._initYaw;
+    this.pitch = this._initPitch;
+    this.desiredRadius = this._initRadius;
+    this.desiredYaw = this._initYaw;
+    this.desiredPitch = this._initPitch;
+
+    this._prevTouchCount = 0;
+    this._prevPinchDist = 0;
+    this._prevPinchX = 0;
+    this._prevPinchY = 0;
+    this._panRight = new THREE.Vector3();
+    this._panUp = new THREE.Vector3();
+    this._panForward = new THREE.Vector3();
+
+    this._applyCamera();
+
+    const defaultLighting = options.defaultLighting !== undefined ? options.defaultLighting : true;
+    if (defaultLighting) {
+      // Sky-blue ambient light
+      this.ambientLight = new THREE.AmbientLight(0x87ceeb, 0.55);
+      this.scene.add(this.ambientLight);
+
+      // Very bright near-white lemon directional light from over the right shoulder (+X, +Y, +Z)
+      this.dirLight = new THREE.DirectionalLight(0xfffde0, 1.8);
+      this.dirLight.position.set(4, 5, 4);
+      this.scene.add(this.dirLight);
+    }
+
+    const defaultGround = options.defaultGround !== undefined ? options.defaultGround : true;
+    if (defaultGround) {
+      // Light gray 4x4 ground plane + medium gray grid lines centered at origin
+      this.groundGeo = new THREE.PlaneGeometry(4, 4);
+      this.groundMat = new THREE.MeshStandardMaterial({
+        color: 0xd4d4d8,
+        roughness: 0.9,
+        metalness: 0.0,
+      });
+      this.ground = new THREE.Mesh(this.groundGeo, this.groundMat);
+      this.ground.rotation.x = -Math.PI / 2;
+      this.scene.add(this.ground);
+
+      this.grid = new THREE.GridHelper(4, 4, 0x6b7280, 0x6b7280);
+      this.grid.position.y = 0.002;
+      this.scene.add(this.grid);
+    }
+
+    this._lastW = 0;
+    this._lastH = 0;
+
+    const showHud = options.hud !== undefined ? options.hud : true;
+    if (isApp && showHud) {
+      const hud = document.createElement('div');
+      hud.className = 'pd-etch-hud';
+
+      // Bypass iPadOS WebKit double-tap-to-zoom on rapid HUD taps (iOS ignores user-scalable=no)
+      let activeTouchBtn = null;
+      const blockHudGesture = (ev) => {
+        ev.preventDefault();
+      };
+      hud.addEventListener(
+        'touchstart',
+        (ev) => {
+          if (ev.touches.length === 1) {
+            const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+            activeTouchBtn = btn && !btn.disabled ? btn : null;
+          } else {
+            activeTouchBtn = null;
+          }
+          ev.preventDefault();
+        },
+        { passive: false }
+      );
+      hud.addEventListener(
+        'touchend',
+        (ev) => {
+          ev.preventDefault();
+          const btn = activeTouchBtn;
+          activeTouchBtn = null;
+          if (!btn || btn.disabled) return;
+          const t = ev.changedTouches && ev.changedTouches[0];
+          if (!t) return;
+          const hit = document.elementFromPoint(t.clientX, t.clientY);
+          if (hit && btn.contains(hit)) {
+            btn.click();
+          }
+        },
+        { passive: false }
+      );
+      hud.addEventListener(
+        'touchcancel',
+        () => {
+          activeTouchBtn = null;
+        },
+        { passive: false }
+      );
+      hud.addEventListener('dblclick', blockHudGesture, { passive: false });
+      hud.addEventListener('gesturestart', blockHudGesture, { passive: false });
+      hud.addEventListener('gesturechange', blockHudGesture, { passive: false });
+      hud.addEventListener('gestureend', blockHudGesture, { passive: false });
+
+      const navRow = document.createElement('div');
+      navRow.className = 'pd-etch-nav';
+
+      if (ctx.pulsar.previousName && ctx.pulsar.previousName !== ctx.pulsar.root) {
+        const menuBtn = document.createElement('button');
+        menuBtn.type = 'button';
+        menuBtn.className = 'pd-etch-btn';
+        menuBtn.textContent = 'Menu';
+        menuBtn.addEventListener('click', () => {
+          ctx.pulsar.home();
+        });
+        navRow.appendChild(menuBtn);
+      }
+
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'pd-etch-btn pd-etch-back';
+      backBtn.textContent = 'Back';
+      backBtn.addEventListener('click', () => {
+        ctx.pulsar.back();
+      });
+      navRow.appendChild(backBtn);
+      hud.appendChild(navRow);
+
+      // Slot for scene-specific buttons/steppers (display: contents preserves .pd-etch-hud flex gap)
+      this.controlsEl = document.createElement('div');
+      this.controlsEl.style.display = 'contents';
+      hud.appendChild(this.controlsEl);
+
+      const resetLookBtn = document.createElement('button');
+      resetLookBtn.type = 'button';
+      resetLookBtn.className = 'pd-etch-btn';
+      resetLookBtn.textContent = 'Reset Look';
+      resetLookBtn.addEventListener('click', () => {
+        this.resetLook();
+      });
+      hud.appendChild(resetLookBtn);
+
+      const resetCamBtn = document.createElement('button');
+      resetCamBtn.type = 'button';
+      resetCamBtn.className = 'pd-etch-btn';
+      resetCamBtn.textContent = 'Reset Cam';
+      resetCamBtn.addEventListener('click', () => {
+        this.resetCamera();
+      });
+      hud.appendChild(resetCamBtn);
+
+      this.infoEl = document.createElement('pre');
+      this.infoEl.className = 'pd-etch-info';
+      hud.appendChild(this.infoEl);
+
+      this.hudEl = hud;
+      ctx.el.appendChild(hud);
+    }
+  }
+
+  addControl(el) {
+    if (this.controlsEl && el) {
+      this.controlsEl.appendChild(el);
+    }
+    return el;
+  }
+
+  resetLook() {
+    if (this.isEmbed) return;
+    this.desiredTarget.copy(this._initTarget);
+  }
+
+  resetCamera() {
+    if (this.isEmbed) return;
+    // Normalize current yaw so reset takes the shortest angular path
+    const twoPi = Math.PI * 2;
+    const delta = ((((this.yaw - this._initYaw + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
+    this.yaw = this._initYaw + delta;
+    this.desiredTarget.copy(this._initTarget);
+    this.desiredRadius = this._initRadius;
+    this.desiredYaw = this._initYaw;
+    this.desiredPitch = this._initPitch;
+  }
+
+  _panByLogical(dx, dy) {
+    const lh = Math.max(1, this.q.logicalHeight || 800);
+    const vFovRad = (this.camera.fov * Math.PI) / 180;
+    const worldPerLogical = (2 * this.desiredRadius * Math.tan(vFovRad / 2)) / lh;
+
+    this._panForward.subVectors(this.lookAtTarget, this.camera.position).normalize();
+    this._panRight.crossVectors(this._panForward, this.camera.up).normalize();
+    this._panUp.crossVectors(this._panRight, this._panForward).normalize();
+
+    this.desiredTarget.addScaledVector(this._panRight, -dx * worldPerLogical);
+    this.desiredTarget.addScaledVector(this._panUp, dy * worldPerLogical);
+  }
+
+  _updateManualCamera(touch, dt) {
+    // 1. Mouse wheel zoom
+    if (touch.wheelY) {
+      this.desiredRadius = redshiftClamp(
+        this.desiredRadius * Math.exp(touch.wheelY * 0.0012),
+        this._minRadius,
+        this._maxRadius
+      );
+    }
+
+    const fingers = touch.fingers;
+    const count = fingers.length;
+
+    if (count === 1) {
+      const f = fingers[0];
+      // Skip 1 frame when transitioning down from 2 fingers so lifting a pinch finger never snaps
+      if (!f.justDown && this._prevTouchCount === 1) {
+        const isPan = f.type === 'mouse' && (f.button === 2 || f.shiftKey);
+        if (isPan) {
+          this._panByLogical(f.dx, f.dy);
+        } else {
+          const orbitSpeed = 0.0055;
+          this.desiredYaw -= f.dx * orbitSpeed;
+          this.desiredPitch = redshiftClamp(
+            this.desiredPitch + f.dy * orbitSpeed,
+            -this._maxPitch,
+            this._maxPitch
+          );
+        }
+      }
+    } else if (count >= 2) {
+      const f0 = fingers[0];
+      const f1 = fingers[1];
+      const cx = (f0.x + f1.x) * 0.5;
+      const cy = (f0.y + f1.y) * 0.5;
+      const dist = Math.hypot(f1.x - f0.x, f1.y - f0.y);
+
+      if (this._prevTouchCount >= 2 && !f0.justDown && !f1.justDown) {
+        if (dist > 1 && this._prevPinchDist > 1) {
+          this.desiredRadius = redshiftClamp(
+            this.desiredRadius * (this._prevPinchDist / dist),
+            this._minRadius,
+            this._maxRadius
+          );
+        }
+        this._panByLogical(cx - this._prevPinchX, cy - this._prevPinchY);
+      }
+
+      this._prevPinchDist = dist;
+      this._prevPinchX = cx;
+      this._prevPinchY = cy;
+    }
+
+    this._prevTouchCount = count;
+
+    // Smooth exponential damping toward desired spherical state (zero-jolt ready)
+    const damp = 1 - Math.exp(-16 * dt);
+    this.yaw += (this.desiredYaw - this.yaw) * damp;
+    this.pitch += (this.desiredPitch - this.pitch) * damp;
+    this.radius += (this.desiredRadius - this.radius) * damp;
+    this.lookAtTarget.lerp(this.desiredTarget, damp);
+
+    this._applyCamera();
+  }
+
+  _applyCamera() {
+    const cosP = Math.cos(this.pitch);
+    this.camera.position.set(
+      this.lookAtTarget.x + this.radius * cosP * Math.sin(this.yaw),
+      this.lookAtTarget.y + this.radius * Math.sin(this.pitch),
+      this.lookAtTarget.z + this.radius * cosP * Math.cos(this.yaw)
+    );
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(this.lookAtTarget);
+  }
+
+  frame(dt, { onUpdate, infoLines } = {}) {
+    if (this.isEmbed) return;
+    const touch = this.q.frame();
+
+    if (!this.renderer) {
+      if (this.infoEl) {
+        this.infoEl.textContent = this._webglError || 'WebGL unavailable';
+      }
+      return;
+    }
+
+    try {
+      const w = this.q.width;
+      const h = this.q.height;
+      if (w !== this._lastW || h !== this._lastH) {
+        this._lastW = w;
+        this._lastH = h;
+        const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
+        this.renderer.setSize(w, h, false);
+        this.camera.aspect = aspect;
+        this.camera.fov = redshiftVerticalFovForMajorAxis(this._majorFovDeg, aspect);
+        this.camera.updateProjectionMatrix();
+      }
+
+      if (this.ctx.pulsar.mode === 'app') {
+        this._updateManualCamera(touch, dt);
+      }
+
+      if (onUpdate) {
+        onUpdate(dt, touch);
+      }
+
+      this.renderer.render(this.scene, this.camera);
+
+      if (this.infoEl) {
+        const p = this.camera.position;
+        const t = this.lookAtTarget;
+        const lines = [];
+        if (this._version) {
+          lines.push(
+            this._buildTime != null
+              ? `${this._version} - ${formatTimeAgo(this._buildTime)}`
+              : String(this._version)
+          );
+        }
+        if (infoLines) {
+          if (Array.isArray(infoLines)) {
+            for (const line of infoLines) {
+              if (line != null && line !== '') lines.push(String(line));
+            }
+          } else if (typeof infoLines === 'string' && infoLines !== '') {
+            lines.push(infoLines);
+          }
+        }
+        lines.push(`pos:  ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`);
+        lines.push(`look: ${t.x.toFixed(1)}, ${t.y.toFixed(1)}, ${t.z.toFixed(1)}`);
+        this.infoEl.textContent = lines.join('\n');
+      }
+    } catch (err) {
+      if (this.infoEl) {
+        this.infoEl.textContent = `Draw error:\n${err && err.message ? err.message : String(err)}`;
+      }
+    }
+  }
+
+  destroy() {
+    if (this.groundGeo) {
+      this.groundGeo.dispose();
+      this.groundGeo = null;
+    }
+    if (this.groundMat) {
+      this.groundMat.dispose();
+      this.groundMat = null;
+    }
+    if (this.grid) {
+      this.grid.geometry.dispose();
+      if (Array.isArray(this.grid.material)) {
+        for (const m of this.grid.material) m.dispose();
+      } else if (this.grid.material) {
+        this.grid.material.dispose();
+      }
+      this.grid = null;
+    }
+    if (this.renderer) {
+      try {
+        this.renderer.forceContextLoss();
+      } catch (_) {}
+      this.renderer.dispose();
+      this.renderer = null;
+    }
+    if (this.q) {
+      this.q.destroy();
+      this.q = null;
+    }
+  }
+}
 
 // --- pulsar-demo/scenes/screen.js ---
 function buildScreen(ctx, { title, extraButtons = [] }) {
@@ -2872,136 +3369,17 @@ class DuneScene {
 }
 
 // --- pulsar-demo/scenes/etch.js ---
-const MAJOR_FOV_DEG = 50;
-const MIN_RADIUS = 1.2;
-const MAX_RADIUS = 40;
-const MAX_PITCH = (85 * Math.PI) / 180; // North/South pole lock
-
-function verticalFovForMajorAxis(majorFovDeg, aspect) {
-  if (aspect <= 1) return majorFovDeg;
-  const halfMajorRad = (majorFovDeg * Math.PI) / 360;
-  const halfVertRad = Math.atan(Math.tan(halfMajorRad) / aspect);
-  return (halfVertRad * 360) / Math.PI;
-}
-
-function clampOrbit(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
-}
 class EtchScene {
   constructor(ctx) {
     this.ctx = ctx;
-    const isApp = ctx.pulsar.mode === 'app';
-    this._isEmbed = !isApp;
-
-    if (this._isEmbed) {
-      const tile = document.createElement('div');
-      tile.style.position = 'absolute';
-      tile.style.inset = '0';
-      tile.style.background = '#132347';
-      tile.style.color = '#e5e7eb';
-      tile.style.display = 'flex';
-      tile.style.alignItems = 'center';
-      tile.style.justifyContent = 'center';
-      tile.style.padding = '12px 12px 38px';
-      tile.style.textAlign = 'center';
-      tile.style.fontSize = '13px';
-      tile.style.fontWeight = '600';
-      tile.textContent = '3D cube · orbit cam';
-      ctx.el.appendChild(tile);
-      return;
-    }
-
-    this.q = new Quasar(ctx.el, {
-      context: 'none',
-      shortEdge: 800,
-      interactive: true,
-      allowSecondaryButton: true,
+    this.rs = new Redshift(ctx, {
+      version: APP_VERSION,
+      buildTime: APP_BUILD_TIME,
+      cameraTarget: [0, 1, 0],
+      embedText: '3D cube · orbit cam',
     });
 
-    this.renderer = null;
-    this._webglError = null;
-
-    try {
-      this.renderer = new THREE.WebGLRenderer({
-        canvas: this.q.canvas,
-        antialias: true,
-        alpha: false,
-      });
-    } catch (err1) {
-      try {
-        this.renderer = new THREE.WebGLRenderer({
-          canvas: this.q.canvas,
-          antialias: false,
-          alpha: false,
-        });
-      } catch (err2) {
-        const msg1 = err1 && err1.message ? err1.message : String(err1);
-        this._webglError = `WebGL failed: ${msg1}`;
-      }
-    }
-    if (this.renderer) {
-      this.renderer.setPixelRatio(1); // Quasar already sizes the backing buffer directly
-    }
-
-    this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#132347');
-
-    const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
-    this.camera = new THREE.PerspectiveCamera(
-      verticalFovForMajorAxis(MAJOR_FOV_DEG, aspect),
-      aspect,
-      0.1,
-      100
-    );
-
-    // Explicit orbit pivot + spherical camera state initialized to pos (0, 3, 8) -> look (0, 1, 0)
-    this._initTarget = new THREE.Vector3(0, 1.0, 0);
-    this.lookAtTarget = this._initTarget.clone();
-    this.desiredTarget = this._initTarget.clone();
-    const initOffset = new THREE.Vector3(0, 3, 8).sub(this._initTarget);
-    this._initRadius = initOffset.length();
-    this._initYaw = Math.atan2(initOffset.x, initOffset.z);
-    this._initPitch = Math.asin(clampOrbit(initOffset.y / this._initRadius, -1, 1));
-    this.radius = this._initRadius;
-    this.yaw = this._initYaw;
-    this.pitch = this._initPitch;
-    this.desiredRadius = this._initRadius;
-    this.desiredYaw = this._initYaw;
-    this.desiredPitch = this._initPitch;
-
-    this._prevTouchCount = 0;
-    this._prevPinchDist = 0;
-    this._prevPinchX = 0;
-    this._prevPinchY = 0;
-    this._panRight = new THREE.Vector3();
-    this._panUp = new THREE.Vector3();
-    this._panForward = new THREE.Vector3();
-
-    this._applyCamera();
-
-    // Sky-blue ambient light
-    const ambient = new THREE.AmbientLight(0x87ceeb, 0.55);
-    this.scene.add(ambient);
-
-    // Very bright near-white lemon directional light from over the right shoulder (+X, +Y, +Z)
-    const dirLight = new THREE.DirectionalLight(0xfffde0, 1.8);
-    dirLight.position.set(4, 5, 4);
-    this.scene.add(dirLight);
-
-    // Light gray 4x4 ground plane + medium gray grid lines centered at origin
-    this.groundGeo = new THREE.PlaneGeometry(4, 4);
-    this.groundMat = new THREE.MeshStandardMaterial({
-      color: 0xd4d4d8,
-      roughness: 0.9,
-      metalness: 0.0,
-    });
-    this.ground = new THREE.Mesh(this.groundGeo, this.groundMat);
-    this.ground.rotation.x = -Math.PI / 2;
-    this.scene.add(this.ground);
-
-    this.grid = new THREE.GridHelper(4, 4, 0x6b7280, 0x6b7280);
-    this.grid.position.y = 0.002;
-    this.scene.add(this.grid);
+    if (this.rs.isEmbed) return;
 
     // Bright white 1x1x1 cube centered 1.5 units up on the Y axis
     this.geometry = new THREE.BoxGeometry(1, 1, 1);
@@ -3013,240 +3391,31 @@ class EtchScene {
     this.cube = new THREE.Mesh(this.geometry, this.material);
     this.cube.position.set(0, 1.5, 0);
     this.cube.rotation.set(0, 0, 0);
-    this.scene.add(this.cube);
+    this.rs.scene.add(this.cube);
 
-    this._lastW = 0;
-    this._lastH = 0;
     this.toggleOn = false;
-    this.infoEl = null;
-
-    if (isApp) {
-      const hud = document.createElement('div');
-      hud.className = 'pd-etch-hud';
-
-      const navRow = document.createElement('div');
-      navRow.className = 'pd-etch-nav';
-
-      if (ctx.pulsar.previousName && ctx.pulsar.previousName !== ctx.pulsar.root) {
-        const menuBtn = document.createElement('button');
-        menuBtn.type = 'button';
-        menuBtn.className = 'pd-etch-btn';
-        menuBtn.textContent = 'Menu';
-        menuBtn.addEventListener('click', () => {
-          ctx.pulsar.home();
-        });
-        navRow.appendChild(menuBtn);
-      }
-
-      const backBtn = document.createElement('button');
-      backBtn.type = 'button';
-      backBtn.className = 'pd-etch-btn pd-etch-back';
-      backBtn.textContent = 'Back';
-      backBtn.addEventListener('click', () => {
-        ctx.pulsar.back();
-      });
-      navRow.appendChild(backBtn);
-      hud.appendChild(navRow);
-
-      const toggleBtn = document.createElement('button');
-      toggleBtn.type = 'button';
-      toggleBtn.className = 'pd-etch-btn pd-etch-toggle';
-      toggleBtn.textContent = 'Toggle: Off';
-      toggleBtn.addEventListener('click', () => {
-        this.toggleOn = !this.toggleOn;
-        toggleBtn.classList.toggle('is-on', this.toggleOn);
-        toggleBtn.textContent = this.toggleOn ? 'Toggle: On' : 'Toggle: Off';
-      });
-      hud.appendChild(toggleBtn);
-
-      const resetLookBtn = document.createElement('button');
-      resetLookBtn.type = 'button';
-      resetLookBtn.className = 'pd-etch-btn';
-      resetLookBtn.textContent = 'Reset Look';
-      resetLookBtn.addEventListener('click', () => {
-        this.desiredTarget.copy(this._initTarget);
-      });
-      hud.appendChild(resetLookBtn);
-
-      const resetCamBtn = document.createElement('button');
-      resetCamBtn.type = 'button';
-      resetCamBtn.className = 'pd-etch-btn';
-      resetCamBtn.textContent = 'Reset Cam';
-      resetCamBtn.addEventListener('click', () => {
-        // Normalize current yaw so reset takes the shortest angular path
-        const twoPi = Math.PI * 2;
-        const delta = ((((this.yaw - this._initYaw + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
-        this.yaw = this._initYaw + delta;
-        this.desiredTarget.copy(this._initTarget);
-        this.desiredRadius = this._initRadius;
-        this.desiredYaw = this._initYaw;
-        this.desiredPitch = this._initPitch;
-      });
-      hud.appendChild(resetCamBtn);
-
-      this.infoEl = document.createElement('pre');
-      this.infoEl.className = 'pd-etch-info';
-      hud.appendChild(this.infoEl);
-
-      ctx.el.appendChild(hud);
-    }
-  }
-
-  _panByLogical(dx, dy) {
-    const lh = Math.max(1, this.q.logicalHeight || 800);
-    const vFovRad = (this.camera.fov * Math.PI) / 180;
-    const worldPerLogical = (2 * this.desiredRadius * Math.tan(vFovRad / 2)) / lh;
-
-    this._panForward.subVectors(this.lookAtTarget, this.camera.position).normalize();
-    this._panRight.crossVectors(this._panForward, this.camera.up).normalize();
-    this._panUp.crossVectors(this._panRight, this._panForward).normalize();
-
-    this.desiredTarget.addScaledVector(this._panRight, -dx * worldPerLogical);
-    this.desiredTarget.addScaledVector(this._panUp, dy * worldPerLogical);
-  }
-
-  _updateManualCamera(touch, dt) {
-    // 1. Mouse wheel zoom
-    if (touch.wheelY) {
-      this.desiredRadius = clampOrbit(
-        this.desiredRadius * Math.exp(touch.wheelY * 0.0012),
-        MIN_RADIUS,
-        MAX_RADIUS
-      );
-    }
-
-    const fingers = touch.fingers;
-    const count = fingers.length;
-
-    if (count === 1) {
-      const f = fingers[0];
-      // Skip 1 frame when transitioning down from 2 fingers so lifting a pinch finger never snaps
-      if (!f.justDown && this._prevTouchCount === 1) {
-        const isPan = f.type === 'mouse' && (f.button === 2 || f.shiftKey);
-        if (isPan) {
-          this._panByLogical(f.dx, f.dy);
-        } else {
-          const orbitSpeed = 0.0055;
-          this.desiredYaw -= f.dx * orbitSpeed;
-          this.desiredPitch = clampOrbit(
-            this.desiredPitch + f.dy * orbitSpeed,
-            -MAX_PITCH,
-            MAX_PITCH
-          );
-        }
-      }
-    } else if (count >= 2) {
-      const f0 = fingers[0];
-      const f1 = fingers[1];
-      const cx = (f0.x + f1.x) * 0.5;
-      const cy = (f0.y + f1.y) * 0.5;
-      const dist = Math.hypot(f1.x - f0.x, f1.y - f0.y);
-
-      if (this._prevTouchCount >= 2 && !f0.justDown && !f1.justDown) {
-        if (dist > 1 && this._prevPinchDist > 1) {
-          this.desiredRadius = clampOrbit(
-            this.desiredRadius * (this._prevPinchDist / dist),
-            MIN_RADIUS,
-            MAX_RADIUS
-          );
-        }
-        this._panByLogical(cx - this._prevPinchX, cy - this._prevPinchY);
-      }
-
-      this._prevPinchDist = dist;
-      this._prevPinchX = cx;
-      this._prevPinchY = cy;
-    }
-
-    this._prevTouchCount = count;
-
-    // Smooth exponential damping toward desired spherical state (zero-jolt ready)
-    const damp = 1 - Math.exp(-16 * dt);
-    this.yaw += (this.desiredYaw - this.yaw) * damp;
-    this.pitch += (this.desiredPitch - this.pitch) * damp;
-    this.radius += (this.desiredRadius - this.radius) * damp;
-    this.lookAtTarget.lerp(this.desiredTarget, damp);
-
-    this._applyCamera();
-  }
-
-  _applyCamera() {
-    const cosP = Math.cos(this.pitch);
-    this.camera.position.set(
-      this.lookAtTarget.x + this.radius * cosP * Math.sin(this.yaw),
-      this.lookAtTarget.y + this.radius * Math.sin(this.pitch),
-      this.lookAtTarget.z + this.radius * cosP * Math.cos(this.yaw)
-    );
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(this.lookAtTarget);
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'pd-etch-btn pd-etch-toggle';
+    toggleBtn.textContent = 'Toggle: Off';
+    toggleBtn.addEventListener('click', () => {
+      this.toggleOn = !this.toggleOn;
+      toggleBtn.classList.toggle('is-on', this.toggleOn);
+      toggleBtn.textContent = this.toggleOn ? 'Toggle: On' : 'Toggle: Off';
+    });
+    this.rs.addControl(toggleBtn);
   }
 
   draw(dt) {
-    if (this._isEmbed) return;
-    const touch = this.q.frame();
-
-    if (!this.renderer) {
-      if (this.infoEl) {
-        this.infoEl.textContent = this._webglError || 'WebGL unavailable';
-      }
-      return;
-    }
-
-    try {
-      const w = this.q.width;
-      const h = this.q.height;
-      if (w !== this._lastW || h !== this._lastH) {
-        this._lastW = w;
-        this._lastH = h;
-        const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
-        this.renderer.setSize(w, h, false);
-        this.camera.aspect = aspect;
-        this.camera.fov = verticalFovForMajorAxis(MAJOR_FOV_DEG, aspect);
-        this.camera.updateProjectionMatrix();
-      }
-
-      if (this.ctx.pulsar.mode === 'app') {
-        this._updateManualCamera(touch, dt);
-      }
-
-      // Positive Y-axis spin: 1 full turn (2*PI) every 4 seconds
-      this.cube.rotation.y += dt * (Math.PI / 2);
-
-      this.renderer.render(this.scene, this.camera);
-
-      if (this.infoEl) {
-        const p = this.camera.position;
-        const t = this.lookAtTarget;
-        this.infoEl.textContent =
-          `${APP_VERSION} - ${formatTimeAgo(APP_BUILD_TIME)}\n` +
-          `pos:  ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}\n` +
-          `look: ${t.x.toFixed(1)}, ${t.y.toFixed(1)}, ${t.z.toFixed(1)}`;
-      }
-    } catch (err) {
-      if (this.infoEl) {
-        this.infoEl.textContent = `Draw error:\n${err && err.message ? err.message : String(err)}`;
-      }
-    }
+    this.rs.frame(dt, {
+      onUpdate: (delta) => {
+        // Positive Y-axis spin: 1 full turn (2*PI) every 4 seconds
+        this.cube.rotation.y += delta * (Math.PI / 2);
+      },
+    });
   }
 
   destroy() {
-    if (this.groundGeo) {
-      this.groundGeo.dispose();
-      this.groundGeo = null;
-    }
-    if (this.groundMat) {
-      this.groundMat.dispose();
-      this.groundMat = null;
-    }
-    if (this.grid) {
-      this.grid.geometry.dispose();
-      if (Array.isArray(this.grid.material)) {
-        for (const m of this.grid.material) m.dispose();
-      } else if (this.grid.material) {
-        this.grid.material.dispose();
-      }
-      this.grid = null;
-    }
     if (this.geometry) {
       this.geometry.dispose();
       this.geometry = null;
@@ -3255,25 +3424,14 @@ class EtchScene {
       this.material.dispose();
       this.material = null;
     }
-    if (this.renderer) {
-      try {
-        this.renderer.forceContextLoss();
-      } catch (_) {}
-      this.renderer.dispose();
-      this.renderer = null;
-    }
-    if (this.q) {
-      this.q.destroy();
-      this.q = null;
+    if (this.rs) {
+      this.rs.destroy();
+      this.rs = null;
     }
   }
 }
 
 // --- pulsar-demo/scenes/facet.js ---
-const FACET_MAJOR_FOV_DEG = 50;
-const FACET_MIN_RADIUS = 1.2;
-const FACET_MAX_RADIUS = 40;
-const FACET_MAX_PITCH = (85 * Math.PI) / 180; // North/South pole lock
 const FACET_MIN_DEPTH = 0;
 const FACET_MAX_DEPTH = 40;
 const FACET_RADIUS = 0.75;
@@ -3291,13 +3449,6 @@ const PASTEL_CRAYONS = [
   0xcaa0f2,
   0xf2a0cf,
 ].map((hex) => new THREE.Color(hex));
-
-function facetVerticalFovForMajorAxis(majorFovDeg, aspect) {
-  if (aspect <= 1) return majorFovDeg;
-  const halfMajorRad = (majorFovDeg * Math.PI) / 360;
-  const halfVertRad = Math.atan(Math.tan(halfMajorRad) / aspect);
-  return (halfVertRad * 360) / Math.PI;
-}
 
 function facetClamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -3700,118 +3851,15 @@ function buildGoldbergGeometry(depth, radius) {
 class FacetScene {
   constructor(ctx) {
     this.ctx = ctx;
-    const isApp = ctx.pulsar.mode === 'app';
-    this._isEmbed = !isApp;
-
-    if (this._isEmbed) {
-      const tile = document.createElement('div');
-      tile.style.position = 'absolute';
-      tile.style.inset = '0';
-      tile.style.background = '#132347';
-      tile.style.color = '#e5e7eb';
-      tile.style.display = 'flex';
-      tile.style.alignItems = 'center';
-      tile.style.justifyContent = 'center';
-      tile.style.padding = '12px 12px 38px';
-      tile.style.textAlign = 'center';
-      tile.style.fontSize = '13px';
-      tile.style.fontWeight = '600';
-      tile.textContent = '3D hex sphere';
-      ctx.el.appendChild(tile);
-      return;
-    }
-
-    this.q = new Quasar(ctx.el, {
-      context: 'none',
-      shortEdge: 800,
-      interactive: true,
-      allowSecondaryButton: true,
+    this.rs = new Redshift(ctx, {
+      version: APP_VERSION,
+      buildTime: APP_BUILD_TIME,
+      background: '#0f3b44',
+      cameraTarget: [0, 2, 0],
+      embedText: '3D hex sphere',
     });
 
-    this.renderer = null;
-    this._webglError = null;
-
-    try {
-      this.renderer = new THREE.WebGLRenderer({
-        canvas: this.q.canvas,
-        antialias: true,
-        alpha: false,
-      });
-    } catch (err1) {
-      try {
-        this.renderer = new THREE.WebGLRenderer({
-          canvas: this.q.canvas,
-          antialias: false,
-          alpha: false,
-        });
-      } catch (err2) {
-        const msg1 = err1 && err1.message ? err1.message : String(err1);
-        this._webglError = `WebGL failed: ${msg1}`;
-      }
-    }
-    if (this.renderer) {
-      this.renderer.setPixelRatio(1); // Quasar already sizes the backing buffer directly
-    }
-
-    this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#132347');
-
-    const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
-    this.camera = new THREE.PerspectiveCamera(
-      facetVerticalFovForMajorAxis(FACET_MAJOR_FOV_DEG, aspect),
-      aspect,
-      0.1,
-      100
-    );
-
-    // Explicit orbit pivot + spherical camera state initialized to pos (0, 3, 8) -> look (0, 2, 0)
-    this._initTarget = new THREE.Vector3(0, 2.0, 0);
-    this.lookAtTarget = this._initTarget.clone();
-    this.desiredTarget = this._initTarget.clone();
-    const initOffset = new THREE.Vector3(0, 3, 8).sub(this._initTarget);
-    this._initRadius = initOffset.length();
-    this._initYaw = Math.atan2(initOffset.x, initOffset.z);
-    this._initPitch = Math.asin(facetClamp(initOffset.y / this._initRadius, -1, 1));
-    this.radius = this._initRadius;
-    this.yaw = this._initYaw;
-    this.pitch = this._initPitch;
-    this.desiredRadius = this._initRadius;
-    this.desiredYaw = this._initYaw;
-    this.desiredPitch = this._initPitch;
-
-    this._prevTouchCount = 0;
-    this._prevPinchDist = 0;
-    this._prevPinchX = 0;
-    this._prevPinchY = 0;
-    this._panRight = new THREE.Vector3();
-    this._panUp = new THREE.Vector3();
-    this._panForward = new THREE.Vector3();
-
-    this._applyCamera();
-
-    // Sky-blue ambient light
-    const ambient = new THREE.AmbientLight(0x87ceeb, 0.55);
-    this.scene.add(ambient);
-
-    // Very bright near-white lemon directional light from over the right shoulder (+X, +Y, +Z)
-    const dirLight = new THREE.DirectionalLight(0xfffde0, 1.8);
-    dirLight.position.set(4, 5, 4);
-    this.scene.add(dirLight);
-
-    // Light gray 4x4 ground plane + medium gray grid lines centered at origin
-    this.groundGeo = new THREE.PlaneGeometry(4, 4);
-    this.groundMat = new THREE.MeshStandardMaterial({
-      color: 0xd4d4d8,
-      roughness: 0.9,
-      metalness: 0.0,
-    });
-    this.ground = new THREE.Mesh(this.groundGeo, this.groundMat);
-    this.ground.rotation.x = -Math.PI / 2;
-    this.scene.add(this.ground);
-
-    this.grid = new THREE.GridHelper(4, 4, 0x6b7280, 0x6b7280);
-    this.grid.position.y = 0.002;
-    this.scene.add(this.grid);
+    if (this.rs.isEmbed) return;
 
     // Goldberg polyhedron centered at (0, 2, 0), restoring persisted depth if valid
     const savedDepth =
@@ -3857,7 +3905,7 @@ class FacetScene {
     this.edgesLines.scale.setScalar(1.002);
     this.solid.add(this.edgesLines);
 
-    this.scene.add(this.solid);
+    this.rs.scene.add(this.solid);
 
     // Vertical interrupted icosahedral flat map placed behind the sphere at z = -2
     this.mapMaterial = new THREE.MeshStandardMaterial({
@@ -3877,155 +3925,59 @@ class FacetScene {
     this.mapEdgesLines.position.z = 0.004;
     this.flatMap.add(this.mapEdgesLines);
 
-    this.scene.add(this.flatMap);
+    this.rs.scene.add(this.flatMap);
 
-    this._lastW = 0;
-    this._lastH = 0;
     this.showEdges = true;
     this.edgesLines.visible = this.showEdges;
     this.mapEdgesLines.visible = this.showEdges;
-    this.infoEl = null;
     this._minusBtn = null;
     this._plusBtn = null;
     this._depthValEl = null;
 
-    if (isApp) {
-      const hud = document.createElement('div');
-      hud.className = 'pd-etch-hud';
+    const depthRow = document.createElement('div');
+    depthRow.className = 'pd-etch-stepper';
 
-      // Bypass iPadOS WebKit double-tap-to-zoom on rapid HUD taps (iOS ignores user-scalable=no)
-      let activeTouchBtn = null;
-      const blockHudGesture = (ev) => {
-        ev.preventDefault();
-      };
-      hud.addEventListener('touchstart', (ev) => {
-        if (ev.touches.length === 1) {
-          const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
-          activeTouchBtn = btn && !btn.disabled ? btn : null;
-        } else {
-          activeTouchBtn = null;
-        }
-        ev.preventDefault();
-      }, { passive: false });
-      hud.addEventListener('touchend', (ev) => {
-        ev.preventDefault();
-        const btn = activeTouchBtn;
-        activeTouchBtn = null;
-        if (!btn || btn.disabled) return;
-        const t = ev.changedTouches && ev.changedTouches[0];
-        if (!t) return;
-        const hit = document.elementFromPoint(t.clientX, t.clientY);
-        if (hit && btn.contains(hit)) {
-          btn.click();
-        }
-      }, { passive: false });
-      hud.addEventListener('touchcancel', () => {
-        activeTouchBtn = null;
-      }, { passive: false });
-      hud.addEventListener('dblclick', blockHudGesture, { passive: false });
-      hud.addEventListener('gesturestart', blockHudGesture, { passive: false });
-      hud.addEventListener('gesturechange', blockHudGesture, { passive: false });
-      hud.addEventListener('gestureend', blockHudGesture, { passive: false });
+    const minusBtn = document.createElement('button');
+    minusBtn.type = 'button';
+    minusBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    minusBtn.textContent = '−';
+    minusBtn.addEventListener('click', () => {
+      this._setDepth(this.depth - 1);
+    });
+    depthRow.appendChild(minusBtn);
 
-      const navRow = document.createElement('div');
-      navRow.className = 'pd-etch-nav';
+    const depthVal = document.createElement('span');
+    depthVal.className = 'pd-etch-step-val';
+    depthVal.textContent = String(this.depth);
+    depthRow.appendChild(depthVal);
 
-      if (ctx.pulsar.previousName && ctx.pulsar.previousName !== ctx.pulsar.root) {
-        const menuBtn = document.createElement('button');
-        menuBtn.type = 'button';
-        menuBtn.className = 'pd-etch-btn';
-        menuBtn.textContent = 'Menu';
-        menuBtn.addEventListener('click', () => {
-          ctx.pulsar.home();
-        });
-        navRow.appendChild(menuBtn);
-      }
+    const plusBtn = document.createElement('button');
+    plusBtn.type = 'button';
+    plusBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    plusBtn.textContent = '+';
+    plusBtn.addEventListener('click', () => {
+      this._setDepth(this.depth + 1);
+    });
+    depthRow.appendChild(plusBtn);
 
-      const backBtn = document.createElement('button');
-      backBtn.type = 'button';
-      backBtn.className = 'pd-etch-btn pd-etch-back';
-      backBtn.textContent = 'Back';
-      backBtn.addEventListener('click', () => {
-        ctx.pulsar.back();
-      });
-      navRow.appendChild(backBtn);
-      hud.appendChild(navRow);
+    this._minusBtn = minusBtn;
+    this._plusBtn = plusBtn;
+    this._depthValEl = depthVal;
+    this._syncDepthUi();
+    this.rs.addControl(depthRow);
 
-      const depthRow = document.createElement('div');
-      depthRow.className = 'pd-etch-stepper';
-
-      const minusBtn = document.createElement('button');
-      minusBtn.type = 'button';
-      minusBtn.className = 'pd-etch-btn pd-etch-step-btn';
-      minusBtn.textContent = '−';
-      minusBtn.addEventListener('click', () => {
-        this._setDepth(this.depth - 1);
-      });
-      depthRow.appendChild(minusBtn);
-
-      const depthVal = document.createElement('span');
-      depthVal.className = 'pd-etch-step-val';
-      depthVal.textContent = String(this.depth);
-      depthRow.appendChild(depthVal);
-
-      const plusBtn = document.createElement('button');
-      plusBtn.type = 'button';
-      plusBtn.className = 'pd-etch-btn pd-etch-step-btn';
-      plusBtn.textContent = '+';
-      plusBtn.addEventListener('click', () => {
-        this._setDepth(this.depth + 1);
-      });
-      depthRow.appendChild(plusBtn);
-
-      this._minusBtn = minusBtn;
-      this._plusBtn = plusBtn;
-      this._depthValEl = depthVal;
-      this._syncDepthUi();
-      hud.appendChild(depthRow);
-
-      const edgesBtn = document.createElement('button');
-      edgesBtn.type = 'button';
-      edgesBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
-      edgesBtn.textContent = 'Edges: On';
-      edgesBtn.addEventListener('click', () => {
-        this.showEdges = !this.showEdges;
-        this.edgesLines.visible = this.showEdges;
-        this.mapEdgesLines.visible = this.showEdges;
-        edgesBtn.classList.toggle('is-on', this.showEdges);
-        edgesBtn.textContent = this.showEdges ? 'Edges: On' : 'Edges: Off';
-      });
-      hud.appendChild(edgesBtn);
-
-      const resetLookBtn = document.createElement('button');
-      resetLookBtn.type = 'button';
-      resetLookBtn.className = 'pd-etch-btn';
-      resetLookBtn.textContent = 'Reset Look';
-      resetLookBtn.addEventListener('click', () => {
-        this.desiredTarget.copy(this._initTarget);
-      });
-      hud.appendChild(resetLookBtn);
-
-      const resetCamBtn = document.createElement('button');
-      resetCamBtn.type = 'button';
-      resetCamBtn.className = 'pd-etch-btn';
-      resetCamBtn.textContent = 'Reset Cam';
-      resetCamBtn.addEventListener('click', () => {
-        const twoPi = Math.PI * 2;
-        const delta = ((((this.yaw - this._initYaw + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
-        this.yaw = this._initYaw + delta;
-        this.desiredTarget.copy(this._initTarget);
-        this.desiredRadius = this._initRadius;
-        this.desiredYaw = this._initYaw;
-        this.desiredPitch = this._initPitch;
-      });
-      hud.appendChild(resetCamBtn);
-
-      this.infoEl = document.createElement('pre');
-      this.infoEl.className = 'pd-etch-info';
-      hud.appendChild(this.infoEl);
-
-      ctx.el.appendChild(hud);
-    }
+    const edgesBtn = document.createElement('button');
+    edgesBtn.type = 'button';
+    edgesBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
+    edgesBtn.textContent = 'Edges: On';
+    edgesBtn.addEventListener('click', () => {
+      this.showEdges = !this.showEdges;
+      this.edgesLines.visible = this.showEdges;
+      this.mapEdgesLines.visible = this.showEdges;
+      edgesBtn.classList.toggle('is-on', this.showEdges);
+      edgesBtn.textContent = this.showEdges ? 'Edges: On' : 'Edges: Off';
+    });
+    this.rs.addControl(edgesBtn);
   }
 
   _syncDepthUi() {
@@ -4067,156 +4019,13 @@ class FacetScene {
     if (oldMapEdgesGeo) oldMapEdgesGeo.dispose();
   }
 
-  _panByLogical(dx, dy) {
-    const lh = Math.max(1, this.q.logicalHeight || 800);
-    const vFovRad = (this.camera.fov * Math.PI) / 180;
-    const worldPerLogical = (2 * this.desiredRadius * Math.tan(vFovRad / 2)) / lh;
-
-    this._panForward.subVectors(this.lookAtTarget, this.camera.position).normalize();
-    this._panRight.crossVectors(this._panForward, this.camera.up).normalize();
-    this._panUp.crossVectors(this._panRight, this._panForward).normalize();
-
-    this.desiredTarget.addScaledVector(this._panRight, -dx * worldPerLogical);
-    this.desiredTarget.addScaledVector(this._panUp, dy * worldPerLogical);
-  }
-
-  _updateManualCamera(touch, dt) {
-    if (touch.wheelY) {
-      this.desiredRadius = facetClamp(
-        this.desiredRadius * Math.exp(touch.wheelY * 0.0012),
-        FACET_MIN_RADIUS,
-        FACET_MAX_RADIUS
-      );
-    }
-
-    const fingers = touch.fingers;
-    const count = fingers.length;
-
-    if (count === 1) {
-      const f = fingers[0];
-      if (!f.justDown && this._prevTouchCount === 1) {
-        const isPan = f.type === 'mouse' && (f.button === 2 || f.shiftKey);
-        if (isPan) {
-          this._panByLogical(f.dx, f.dy);
-        } else {
-          const orbitSpeed = 0.0055;
-          this.desiredYaw -= f.dx * orbitSpeed;
-          this.desiredPitch = facetClamp(
-            this.desiredPitch + f.dy * orbitSpeed,
-            -FACET_MAX_PITCH,
-            FACET_MAX_PITCH
-          );
-        }
-      }
-    } else if (count >= 2) {
-      const f0 = fingers[0];
-      const f1 = fingers[1];
-      const cx = (f0.x + f1.x) * 0.5;
-      const cy = (f0.y + f1.y) * 0.5;
-      const dist = Math.hypot(f1.x - f0.x, f1.y - f0.y);
-
-      if (this._prevTouchCount >= 2 && !f0.justDown && !f1.justDown) {
-        if (dist > 1 && this._prevPinchDist > 1) {
-          this.desiredRadius = facetClamp(
-            this.desiredRadius * (this._prevPinchDist / dist),
-            FACET_MIN_RADIUS,
-            FACET_MAX_RADIUS
-          );
-        }
-        this._panByLogical(cx - this._prevPinchX, cy - this._prevPinchY);
-      }
-
-      this._prevPinchDist = dist;
-      this._prevPinchX = cx;
-      this._prevPinchY = cy;
-    }
-
-    this._prevTouchCount = count;
-
-    const damp = 1 - Math.exp(-16 * dt);
-    this.yaw += (this.desiredYaw - this.yaw) * damp;
-    this.pitch += (this.desiredPitch - this.pitch) * damp;
-    this.radius += (this.desiredRadius - this.radius) * damp;
-    this.lookAtTarget.lerp(this.desiredTarget, damp);
-
-    this._applyCamera();
-  }
-
-  _applyCamera() {
-    const cosP = Math.cos(this.pitch);
-    this.camera.position.set(
-      this.lookAtTarget.x + this.radius * cosP * Math.sin(this.yaw),
-      this.lookAtTarget.y + this.radius * Math.sin(this.pitch),
-      this.lookAtTarget.z + this.radius * cosP * Math.cos(this.yaw)
-    );
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(this.lookAtTarget);
-  }
-
   draw(dt) {
-    if (this._isEmbed) return;
-    const touch = this.q.frame();
-
-    if (!this.renderer) {
-      if (this.infoEl) {
-        this.infoEl.textContent = this._webglError || 'WebGL unavailable';
-      }
-      return;
-    }
-
-    try {
-      const w = this.q.width;
-      const h = this.q.height;
-      if (w !== this._lastW || h !== this._lastH) {
-        this._lastW = w;
-        this._lastH = h;
-        const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
-        this.renderer.setSize(w, h, false);
-        this.camera.aspect = aspect;
-        this.camera.fov = facetVerticalFovForMajorAxis(FACET_MAJOR_FOV_DEG, aspect);
-        this.camera.updateProjectionMatrix();
-      }
-
-      if (this.ctx.pulsar.mode === 'app') {
-        this._updateManualCamera(touch, dt);
-      }
-
-      this.renderer.render(this.scene, this.camera);
-
-      if (this.infoEl) {
-        const p = this.camera.position;
-        const t = this.lookAtTarget;
-        this.infoEl.textContent =
-          `${APP_VERSION} - ${formatTimeAgo(APP_BUILD_TIME)}\n` +
-          `${this.gpLabel} · ${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)\n` +
-          `pos:   ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}\n` +
-          `look:  ${t.x.toFixed(1)}, ${t.y.toFixed(1)}, ${t.z.toFixed(1)}`;
-      }
-    } catch (err) {
-      if (this.infoEl) {
-        this.infoEl.textContent = `Draw error:\n${err && err.message ? err.message : String(err)}`;
-      }
-    }
+    this.rs.frame(dt, {
+      infoLines: [`${this.gpLabel} · ${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`],
+    });
   }
 
   destroy() {
-    if (this.groundGeo) {
-      this.groundGeo.dispose();
-      this.groundGeo = null;
-    }
-    if (this.groundMat) {
-      this.groundMat.dispose();
-      this.groundMat = null;
-    }
-    if (this.grid) {
-      this.grid.geometry.dispose();
-      if (Array.isArray(this.grid.material)) {
-        for (const m of this.grid.material) m.dispose();
-      } else if (this.grid.material) {
-        this.grid.material.dispose();
-      }
-      this.grid = null;
-    }
     if (this.edgesGeo) {
       this.edgesGeo.dispose();
       this.edgesGeo = null;
@@ -4245,16 +4054,73 @@ class FacetScene {
       this.material.dispose();
       this.material = null;
     }
-    if (this.renderer) {
-      try {
-        this.renderer.forceContextLoss();
-      } catch (_) {}
-      this.renderer.dispose();
-      this.renderer = null;
+    if (this.rs) {
+      this.rs.destroy();
+      this.rs = null;
     }
-    if (this.q) {
-      this.q.destroy();
-      this.q = null;
+  }
+}
+
+// --- pulsar-demo/scenes/gable.js ---
+class GableScene {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.rs = new Redshift(ctx, {
+      version: APP_VERSION,
+      buildTime: APP_BUILD_TIME,
+      background: '#5c280e',
+      cameraTarget: [0, 1, 0],
+      embedText: '3D gable · orbit cam',
+    });
+
+    if (this.rs.isEmbed) return;
+
+    // Bright white 1x1x1 cube centered 1.5 units up on the Y axis
+    this.geometry = new THREE.BoxGeometry(1, 1, 1);
+    this.material = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.35,
+      metalness: 0.05,
+    });
+    this.cube = new THREE.Mesh(this.geometry, this.material);
+    this.cube.position.set(0, 1.5, 0);
+    this.cube.rotation.set(0, 0, 0);
+    this.rs.scene.add(this.cube);
+
+    this.toggleOn = false;
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'pd-etch-btn pd-etch-toggle';
+    toggleBtn.textContent = 'Toggle: Off';
+    toggleBtn.addEventListener('click', () => {
+      this.toggleOn = !this.toggleOn;
+      toggleBtn.classList.toggle('is-on', this.toggleOn);
+      toggleBtn.textContent = this.toggleOn ? 'Toggle: On' : 'Toggle: Off';
+    });
+    this.rs.addControl(toggleBtn);
+  }
+
+  draw(dt) {
+    this.rs.frame(dt, {
+      onUpdate: (delta) => {
+        // Positive Y-axis spin: 1 full turn (2*PI) every 4 seconds
+        this.cube.rotation.y += delta * (Math.PI / 2);
+      },
+    });
+  }
+
+  destroy() {
+    if (this.geometry) {
+      this.geometry.dispose();
+      this.geometry = null;
+    }
+    if (this.material) {
+      this.material.dispose();
+      this.material = null;
+    }
+    if (this.rs) {
+      this.rs.destroy();
+      this.rs = null;
     }
   }
 }
@@ -4403,6 +4269,7 @@ function createPulsarDemo(options = {}) {
     .register('dune', DuneScene, { title: 'Dune — Pulsar Demo', config: { label: 'Dune' } })
     .register('etch', EtchScene, { title: 'Etch — Pulsar Demo', config: { label: 'Etch' } })
     .register('facet', FacetScene, { title: 'Facet — Pulsar Demo', config: { label: 'Facet' } })
+    .register('gable', GableScene, { title: 'Gable — Pulsar Demo', config: { label: 'Gable' } })
     .register('settings', SettingsScene, { title: 'Settings — Pulsar Demo', config: { label: 'Settings' } });
 
   return pulsar;
