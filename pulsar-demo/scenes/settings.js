@@ -1,3 +1,5 @@
+import { APP_VERSION } from '../version.js';
+
 function inlineJson(value) {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
@@ -50,7 +52,7 @@ export class SettingsScene {
     wrap.className = 'pd-plain pd-settings';
 
     const title = document.createElement('div');
-    title.textContent = 'Settings';
+    title.textContent = `Settings (${APP_VERSION})`;
 
     const tagline = document.createElement('div');
     tagline.className = 'pd-tagline';

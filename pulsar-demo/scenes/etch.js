@@ -72,7 +72,7 @@ export class EtchScene {
     }
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#2c2d30');
+    this.scene.background = new THREE.Color('#1d4ed8');
 
     const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
     this.camera = new THREE.PerspectiveCamera(
@@ -287,7 +287,7 @@ export class EtchScene {
     const h = this.q.logicalHeight;
     this._embedAngle += dt * (Math.PI / 2);
 
-    g.fillStyle = '#2c2d30';
+    g.fillStyle = '#1d4ed8';
     g.fillRect(0, 0, w, h);
 
     // Simple light-gray perspective ground trapezoid + grid lines
