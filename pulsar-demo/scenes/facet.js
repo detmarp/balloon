@@ -1,5 +1,6 @@
 import * as THREE from '../../vendor/three/three.module.min.js';
-import { Redshift } from '../../redshift/index.js';
+import { Redshift, redshiftAnchorToSurface } from '../../redshift/index.js';
+import { createMinifig, createMinifigMaterial, minifigGetCast } from '../../redshift/kit/minifig/index.js';
 import { APP_VERSION, APP_BUILD_TIME } from '../version.js';
 
 const FACET_MIN_DEPTH = 0;
@@ -242,6 +243,7 @@ function buildGoldbergGeometry(depth, radius) {
   const colorArr = [];
   const edgeArr = [];
   const edgeSet = new Set();
+  const faces = [];
   let pentCount = 0;
   let hexCount = 0;
 
@@ -316,6 +318,25 @@ function buildGoldbergGeometry(depth, radius) {
     nx /= nlen;
     ny /= nlen;
     nz /= nlen;
+
+    // Face inradius (average distance from polygon center to edge midpoints)
+    let inradiusSum = 0;
+    for (let i = 0; i < n; i++) {
+      const a = dualVerts[ordered[i]];
+      const b = dualVerts[ordered[(i + 1) % n]];
+      const mx = (a[0] + b[0]) * 0.5 - cx;
+      const my = (a[1] + b[1]) * 0.5 - cy;
+      const mz = (a[2] + b[2]) * 0.5 - cz;
+      inradiusSum += Math.hypot(mx, my, mz);
+    }
+    faces.push({
+      id: v,
+      kind: n === 5 ? 'pent' : 'hex',
+      center: [cx, cy, cz],
+      normal: [nx, ny, nz],
+      inradius: inradiusSum / n,
+      distFromPent: dist[v],
+    });
 
     // Fan-triangulate from polygon center with shared flat face normal and pastel crayon color
     for (let i = 0; i < n; i++) {
@@ -412,6 +433,7 @@ function buildGoldbergGeometry(depth, radius) {
     edgesGeo,
     mapGeo,
     mapEdgesGeo,
+    faces,
     gpLabel,
     faceCount: verts.length,
     pentCount,
@@ -447,6 +469,7 @@ export class FacetScene {
     this.edgesGeo = initial.edgesGeo;
     this.mapGeo = initial.mapGeo;
     this.mapEdgesGeo = initial.mapEdgesGeo;
+    this.faces = initial.faces;
     this.gpLabel = initial.gpLabel;
     this.faceCount = initial.faceCount;
     this.pentCount = initial.pentCount;
@@ -476,6 +499,13 @@ export class FacetScene {
     this.edgesLines.scale.setScalar(1.002);
     this.solid.add(this.edgesLines);
 
+    // Container for 12 minifigures anchored to the 12 pentagon faces
+    this.figuresGroup = new THREE.Group();
+    this.solid.add(this.figuresGroup);
+    this._figures = [];
+    this._figDisposables = { geometries: [], materials: [] };
+    this._animTime = 0;
+
     this.rs.scene.add(this.solid);
 
     // Vertical interrupted icosahedral flat map placed behind the sphere at z = -2
@@ -501,6 +531,8 @@ export class FacetScene {
     this.showEdges = true;
     this.edgesLines.visible = this.showEdges;
     this.mapEdgesLines.visible = this.showEdges;
+    this.showFigures = Boolean(ctx.saved && ctx.saved.figures);
+    this.figuresGroup.visible = this.showFigures;
     this._minusBtn = null;
     this._plusBtn = null;
     this._depthValEl = null;
@@ -549,6 +581,73 @@ export class FacetScene {
       edgesBtn.textContent = this.showEdges ? 'Edges: On' : 'Edges: Off';
     });
     this.rs.addControl(edgesBtn);
+
+    const figsBtn = document.createElement('button');
+    figsBtn.type = 'button';
+    figsBtn.className = `pd-etch-btn pd-etch-toggle${this.showFigures ? ' is-on' : ''}`;
+    figsBtn.textContent = this.showFigures ? 'Figures: On' : 'Figures: Off';
+    figsBtn.addEventListener('click', () => {
+      this.showFigures = !this.showFigures;
+      if (this.showFigures) {
+        this._ensureFigures();
+        this._placeFiguresOnPentagons();
+      }
+      this.figuresGroup.visible = this.showFigures;
+      figsBtn.classList.toggle('is-on', this.showFigures);
+      figsBtn.textContent = this.showFigures ? 'Figures: On' : 'Figures: Off';
+      this._saveState();
+    });
+    this.rs.addControl(figsBtn);
+
+    if (this.showFigures) {
+      this._ensureFigures();
+      this._placeFiguresOnPentagons();
+    }
+  }
+
+  _saveState() {
+    this.ctx.pulsar.save({ depth: this.depth, figures: this.showFigures });
+  }
+
+  _ensureFigures() {
+    if (this._figures.length > 0) return;
+    const sharedMat = createMinifigMaterial(this._figDisposables);
+    const shadowGeo = new THREE.CircleGeometry(0.28, 14);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x0f172a,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    this._figDisposables.geometries.push(shadowGeo);
+    this._figDisposables.materials.push(shadowMat);
+
+    const cast = minifigGetCast(12);
+    for (let i = 0; i < cast.length; i++) {
+      const fig = createMinifig(cast[i], sharedMat, this._figDisposables);
+      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.scale.set(1.02, 0.80, 1.0);
+      shadow.position.set(0, 0.008, 0.02);
+      fig.root.add(shadow);
+
+      this.figuresGroup.add(fig.root);
+      this._figures.push(fig);
+    }
+  }
+
+  _placeFiguresOnPentagons() {
+    if (this._figures.length === 0 || !this.faces) return;
+    const pents = this.faces.filter((f) => f.kind === 'pent');
+    const count = Math.min(this._figures.length, pents.length);
+    for (let i = 0; i < count; i++) {
+      const face = pents[i];
+      const fig = this._figures[i];
+      // Scale figure proportionally to the pentagon's inradius so feet fit cleanly inside the tile at any depth
+      const figScale = face.inradius * 1.15;
+      const yaw = (i * 1.17) % (Math.PI * 2);
+      redshiftAnchorToSurface(fig.root, face.center, face.normal, figScale, yaw);
+    }
   }
 
   _syncDepthUi() {
@@ -562,7 +661,7 @@ export class FacetScene {
     if (clamped === this.depth) return;
     this.depth = clamped;
     this._syncDepthUi();
-    this.ctx.pulsar.save({ depth: this.depth });
+    this._saveState();
 
     const next = buildGoldbergGeometry(this.depth, FACET_RADIUS);
     const oldGeo = this.geometry;
@@ -574,6 +673,7 @@ export class FacetScene {
     this.edgesGeo = next.edgesGeo;
     this.mapGeo = next.mapGeo;
     this.mapEdgesGeo = next.mapEdgesGeo;
+    this.faces = next.faces;
     this.gpLabel = next.gpLabel;
     this.faceCount = next.faceCount;
     this.pentCount = next.pentCount;
@@ -584,6 +684,10 @@ export class FacetScene {
     this.flatMap.geometry = this.mapGeo;
     this.mapEdgesLines.geometry = this.mapEdgesGeo;
 
+    if (this.showFigures) {
+      this._placeFiguresOnPentagons();
+    }
+
     if (oldGeo) oldGeo.dispose();
     if (oldEdgesGeo) oldEdgesGeo.dispose();
     if (oldMapGeo) oldMapGeo.dispose();
@@ -591,12 +695,24 @@ export class FacetScene {
   }
 
   draw(dt) {
+    if (this.showFigures && this._figures.length > 0) {
+      this._animTime += Math.min(dt, 0.05);
+      for (const fig of this._figures) {
+        fig.update(this._animTime);
+      }
+    }
     this.rs.frame(dt, {
       infoLines: [`${this.gpLabel} · ${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`],
     });
   }
 
   destroy() {
+    if (this._figDisposables) {
+      for (const g of this._figDisposables.geometries) g.dispose();
+      for (const m of this._figDisposables.materials) m.dispose();
+      this._figDisposables = null;
+    }
+    this._figures = [];
     if (this.edgesGeo) {
       this.edgesGeo.dispose();
       this.edgesGeo = null;
