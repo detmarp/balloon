@@ -20,10 +20,11 @@ const REDSHIFT_MIN_RADIUS = 1.2;
 const REDSHIFT_MAX_RADIUS = 40;
 const REDSHIFT_MAX_PITCH = (85 * Math.PI) / 180; // North/South pole lock
 
-function redshiftVerticalFovForMajorAxis(majorFovDeg, aspect) {
-  if (aspect <= 1) return majorFovDeg;
-  const halfMajorRad = (majorFovDeg * Math.PI) / 360;
-  const halfVertRad = Math.atan(Math.tan(halfMajorRad) / aspect);
+function redshiftVerticalFov(fovDeg, aspect, fovAxis = 'major') {
+  const useHorizontal = fovAxis === 'minor' ? aspect < 1 : aspect > 1;
+  if (!useHorizontal) return fovDeg;
+  const halfRad = (fovDeg * Math.PI) / 360;
+  const halfVertRad = Math.atan(Math.tan(halfRad) / Math.max(1e-6, aspect));
   return (halfVertRad * 360) / Math.PI;
 }
 
@@ -52,9 +53,11 @@ export class Redshift {
     this._version = options.version !== undefined ? options.version : '';
     this._buildTime = options.buildTime !== undefined ? options.buildTime : null;
     this._majorFovDeg = options.fov !== undefined ? options.fov : REDSHIFT_DEFAULT_FOV_DEG;
+    this._fovAxis = options.fovAxis === 'minor' ? 'minor' : 'major';
     this._minRadius = options.minRadius !== undefined ? options.minRadius : REDSHIFT_MIN_RADIUS;
     this._maxRadius = options.maxRadius !== undefined ? options.maxRadius : REDSHIFT_MAX_RADIUS;
     this._maxPitch = options.maxPitch !== undefined ? options.maxPitch : REDSHIFT_MAX_PITCH;
+    this._manualCamera = options.manualCamera !== undefined ? options.manualCamera : true;
 
     this.q = null;
     this.renderer = null;
@@ -125,7 +128,7 @@ export class Redshift {
     const near = options.near !== undefined ? options.near : 0.1;
     const far = options.far !== undefined ? options.far : 100;
     this.camera = new THREE.PerspectiveCamera(
-      redshiftVerticalFovForMajorAxis(this._majorFovDeg, aspect),
+      redshiftVerticalFov(this._majorFovDeg, aspect, this._fovAxis),
       aspect,
       near,
       far
@@ -439,11 +442,11 @@ export class Redshift {
         const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
         this.renderer.setSize(w, h, false);
         this.camera.aspect = aspect;
-        this.camera.fov = redshiftVerticalFovForMajorAxis(this._majorFovDeg, aspect);
+        this.camera.fov = redshiftVerticalFov(this._majorFovDeg, aspect, this._fovAxis);
         this.camera.updateProjectionMatrix();
       }
 
-      if (this.ctx.pulsar.mode === 'app') {
+      if (this.ctx.pulsar.mode === 'app' && this._manualCamera) {
         this._updateManualCamera(touch, dt);
       }
 

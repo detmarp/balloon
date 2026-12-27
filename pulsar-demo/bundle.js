@@ -13,8 +13,8 @@ return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationB
 })();
 
 // --- pulsar-demo/version.js ---
-const APP_VERSION = 'v139';
-const APP_BUILD_TIME = 1798353838798;
+const APP_VERSION = 'v172';
+const APP_BUILD_TIME = 1798397332252;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -1486,10 +1486,11 @@ const REDSHIFT_MIN_RADIUS = 1.2;
 const REDSHIFT_MAX_RADIUS = 40;
 const REDSHIFT_MAX_PITCH = (85 * Math.PI) / 180; // North/South pole lock
 
-function redshiftVerticalFovForMajorAxis(majorFovDeg, aspect) {
-  if (aspect <= 1) return majorFovDeg;
-  const halfMajorRad = (majorFovDeg * Math.PI) / 360;
-  const halfVertRad = Math.atan(Math.tan(halfMajorRad) / aspect);
+function redshiftVerticalFov(fovDeg, aspect, fovAxis = 'major') {
+  const useHorizontal = fovAxis === 'minor' ? aspect < 1 : aspect > 1;
+  if (!useHorizontal) return fovDeg;
+  const halfRad = (fovDeg * Math.PI) / 360;
+  const halfVertRad = Math.atan(Math.tan(halfRad) / Math.max(1e-6, aspect));
   return (halfVertRad * 360) / Math.PI;
 }
 
@@ -1517,9 +1518,11 @@ class Redshift {
     this._version = options.version !== undefined ? options.version : '';
     this._buildTime = options.buildTime !== undefined ? options.buildTime : null;
     this._majorFovDeg = options.fov !== undefined ? options.fov : REDSHIFT_DEFAULT_FOV_DEG;
+    this._fovAxis = options.fovAxis === 'minor' ? 'minor' : 'major';
     this._minRadius = options.minRadius !== undefined ? options.minRadius : REDSHIFT_MIN_RADIUS;
     this._maxRadius = options.maxRadius !== undefined ? options.maxRadius : REDSHIFT_MAX_RADIUS;
     this._maxPitch = options.maxPitch !== undefined ? options.maxPitch : REDSHIFT_MAX_PITCH;
+    this._manualCamera = options.manualCamera !== undefined ? options.manualCamera : true;
 
     this.q = null;
     this.renderer = null;
@@ -1590,7 +1593,7 @@ class Redshift {
     const near = options.near !== undefined ? options.near : 0.1;
     const far = options.far !== undefined ? options.far : 100;
     this.camera = new THREE.PerspectiveCamera(
-      redshiftVerticalFovForMajorAxis(this._majorFovDeg, aspect),
+      redshiftVerticalFov(this._majorFovDeg, aspect, this._fovAxis),
       aspect,
       near,
       far
@@ -1904,11 +1907,11 @@ class Redshift {
         const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
         this.renderer.setSize(w, h, false);
         this.camera.aspect = aspect;
-        this.camera.fov = redshiftVerticalFovForMajorAxis(this._majorFovDeg, aspect);
+        this.camera.fov = redshiftVerticalFov(this._majorFovDeg, aspect, this._fovAxis);
         this.camera.updateProjectionMatrix();
       }
 
-      if (this.ctx.pulsar.mode === 'app') {
+      if (this.ctx.pulsar.mode === 'app' && this._manualCamera) {
         this._updateManualCamera(touch, dt);
       }
 
@@ -14101,6 +14104,2456 @@ class JumpScene {
   }
 }
 
+// --- pulsar-demo/scenes/kudzuSolver.js ---
+// ============================================================================
+// Kudzu Solver — Exact Facelet Moves + 2x2 Optimal Bi-BFS + 3x3 LBL Solver
+// ============================================================================
+// Face order (WCA): 0=U(+Y), 1=R(+X), 2=F(+Z), 3=D(-Y), 4=L(-X), 5=B(-Z)
+// Every move is { axisIdx: 0|1|2, layer: 0..n-1, dir: -1|+1 } matching kudzu.js
+
+const KUDZU_SOLVER_FACE_NORMALS = [
+  [0, 1, 0],  // 0: U (+Y)
+  [1, 0, 0],  // 1: R (+X)
+  [0, 0, 1],  // 2: F (+Z)
+  [0, -1, 0], // 3: D (-Y)
+  [-1, 0, 0], // 4: L (-X)
+  [0, 0, -1], // 5: B (-Z)
+];
+
+const KUDZU_SOLVER_OPP_COLOR = {
+  W: 'Y', Y: 'W',
+  R: 'O', O: 'R',
+  G: 'B', B: 'G',
+};
+
+function kudzuSolverRotVec(x, y, z, axisIdx, dir) {
+  // Right-hand rule +90° (dir=+1) or -90° (dir=-1) around +axisIdx
+  if (axisIdx === 0) return dir > 0 ? [x, -z, y] : [x, z, -y];
+  if (axisIdx === 1) return dir > 0 ? [z, y, -x] : [-z, y, x];
+  return dir > 0 ? [-y, x, z] : [y, -x, z];
+}
+
+function kudzuSolverFaceletIndex(n, gx, gy, gz, nx, ny, nz) {
+  const last = n - 1;
+  const perFace = n * n;
+  if (ny === 1 && gy === last) return 0 * perFace + gz * n + gx;
+  if (nx === 1 && gx === last) return 1 * perFace + (last - gy) * n + (last - gz);
+  if (nz === 1 && gz === last) return 2 * perFace + (last - gy) * n + gx;
+  if (ny === -1 && gy === 0)   return 3 * perFace + (last - gz) * n + gx;
+  if (nx === -1 && gx === 0)   return 4 * perFace + (last - gy) * n + gz;
+  if (nz === -1 && gz === 0)   return 5 * perFace + (last - gy) * n + (last - gx);
+  return -1;
+}
+
+// Cache exact facelet permutation arrays per (n, axisIdx, layer, dir)
+const KUDZU_PERM_CACHE = new Map();
+
+function kudzuGetMovePerm(n, axisIdx, layer, dir) {
+  const key = `${n}:${axisIdx}:${layer}:${dir}`;
+  let perm = KUDZU_PERM_CACHE.get(key);
+  if (perm) return perm;
+
+  const total = 6 * n * n;
+  perm = new Int16Array(total);
+  for (let i = 0; i < total; i++) perm[i] = i;
+
+  const last = n - 1;
+  const half = last * 0.5;
+
+  for (let gx = 0; gx < n; gx++) {
+    for (let gy = 0; gy < n; gy++) {
+      for (let gz = 0; gz < n; gz++) {
+        const gAxis = axisIdx === 0 ? gx : axisIdx === 1 ? gy : gz;
+        if (gAxis !== layer) continue;
+
+        const [rx, ry, rz] = kudzuSolverRotVec(gx - half, gy - half, gz - half, axisIdx, dir);
+        const ngx = Math.round(rx + half);
+        const ngy = Math.round(ry + half);
+        const ngz = Math.round(rz + half);
+
+        for (let f = 0; f < 6; f++) {
+          const [nx, ny, nz] = KUDZU_SOLVER_FACE_NORMALS[f];
+          const srcIdx = kudzuSolverFaceletIndex(n, gx, gy, gz, nx, ny, nz);
+          if (srcIdx < 0) continue;
+          const [nnx, nny, nnz] = kudzuSolverRotVec(nx, ny, nz, axisIdx, dir);
+          const dstIdx = kudzuSolverFaceletIndex(n, ngx, ngy, ngz, nnx, nny, nnz);
+          if (dstIdx >= 0) perm[dstIdx] = srcIdx;
+        }
+      }
+    }
+  }
+
+  KUDZU_PERM_CACHE.set(key, perm);
+  return perm;
+}
+function kudzuApplyMoveStr(n, state, move) {
+  const perm = kudzuGetMovePerm(n, move.axisIdx, move.layer, move.dir);
+  const out = new Array(state.length);
+  for (let i = 0; i < perm.length; i++) out[i] = state[perm[i]];
+  return out.join('');
+}
+function kudzuIsSolved(n, state) {
+  const perFace = n * n;
+  for (let f = 0; f < 6; f++) {
+    const base = f * perFace;
+    const ch = state[base];
+    for (let i = 1; i < perFace; i++) {
+      if (state[base + i] !== ch) return false;
+    }
+  }
+  return true;
+}
+
+// Simplify a move sequence by canceling/merging consecutive moves on the same (axisIdx, layer)
+function kudzuSimplifyMoves(moves) {
+  const out = [];
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    out.push({ axisIdx: m.axisIdx, layer: m.layer, dir: m.dir });
+    while (out.length >= 2) {
+      const a = out[out.length - 2];
+      const b = out[out.length - 1];
+      if (a.axisIdx !== b.axisIdx || a.layer !== b.layer) break;
+      if (a.dir + b.dir === 0) {
+        // Opposite quarter turns cancel
+        out.pop();
+        out.pop();
+      } else if (out.length >= 3) {
+        const c = out[out.length - 3];
+        if (c.axisIdx === a.axisIdx && c.layer === a.layer && c.dir === a.dir && a.dir === b.dir) {
+          // Three identical quarter turns = 1 reverse quarter turn
+          out.pop();
+          out.pop();
+          out.pop();
+          out.push({ axisIdx: a.axisIdx, layer: a.layer, dir: -a.dir });
+        } else {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+// ----------------------------------------------------------------------------
+// 2x2 Optimal Quarter-Turn Solver (Bidirectional BFS on {U, U', R, R', F, F'})
+// ----------------------------------------------------------------------------
+function kudzuSolve2x2(startState) {
+  if (kudzuIsSolved(2, startState)) return [];
+
+  // Reference corner DBL (gx=0, gy=0, gz=0) stays fixed under {U, R, F} moves.
+  // Its D, L, B stickers uniquely determine the target solved state!
+  // Face indices for 2x2: perFace = 4
+  // D (face 3): row = 1 - gz, col = gx -> (0,0,0) is row 1, col 0 -> idx 3*4 + 2 = 14
+  // L (face 4): row = 1 - gy, col = gz -> (0,0,0) is row 1, col 0 -> idx 4*4 + 2 = 18
+  // B (face 5): row = 1 - gy, col = 1 - gx -> (0,0,0) is row 1, col 1 -> idx 5*4 + 3 = 23
+  const cD = startState[14];
+  const cL = startState[18];
+  const cB = startState[23];
+  const cU = KUDZU_SOLVER_OPP_COLOR[cD];
+  const cR = KUDZU_SOLVER_OPP_COLOR[cL];
+  const cF = KUDZU_SOLVER_OPP_COLOR[cB];
+  if (!cU || !cR || !cF) return null;
+
+  const targetState =
+    cU.repeat(4) + cR.repeat(4) + cF.repeat(4) + cD.repeat(4) + cL.repeat(4) + cB.repeat(4);
+  if (startState === targetState) return [];
+
+  const moves = [
+    { axisIdx: 1, layer: 1, dir: -1 }, // 0: U
+    { axisIdx: 1, layer: 1, dir:  1 }, // 1: U'
+    { axisIdx: 0, layer: 1, dir: -1 }, // 2: R
+    { axisIdx: 0, layer: 1, dir:  1 }, // 3: R'
+    { axisIdx: 2, layer: 1, dir: -1 }, // 4: F
+    { axisIdx: 2, layer: 1, dir:  1 }, // 5: F'
+  ];
+  const perms = moves.map((m) => kudzuGetMovePerm(2, m.axisIdx, m.layer, m.dir));
+  const invIdx = [1, 0, 3, 2, 5, 4];
+
+  const applyPerm = (s, perm) => {
+    let r = '';
+    for (let i = 0; i < 24; i++) r += s[perm[i]];
+    return r;
+  };
+
+  // Maps: state -> { prevState, moveIdx }
+  const visA = new Map([[startState, { prev: null, m: -1 }]]);
+  const visB = new Map([[targetState, { prev: null, m: -1 }]]);
+  let frontA = [startState];
+  let frontB = [targetState];
+
+  const reconstruct = (meetState) => {
+    const pathA = [];
+    let cur = meetState;
+    while (true) {
+      const rec = visA.get(cur);
+      if (!rec || rec.m < 0) break;
+      pathA.push(moves[rec.m]);
+      cur = rec.prev;
+    }
+    pathA.reverse();
+
+    const pathB = [];
+    cur = meetState;
+    while (true) {
+      const rec = visB.get(cur);
+      if (!rec || rec.m < 0) break;
+      pathB.push(moves[invIdx[rec.m]]);
+      cur = rec.prev;
+    }
+    return kudzuSimplifyMoves(pathA.concat(pathB));
+  };
+
+  for (let depth = 0; depth < 14; depth++) {
+    // Expand the smaller frontier
+    if (frontA.length <= frontB.length) {
+      const nextFront = [];
+      for (let i = 0; i < frontA.length; i++) {
+        const s = frontA[i];
+        const prevM = visA.get(s).m;
+        for (let m = 0; m < 6; m++) {
+          if (prevM >= 0 && m === invIdx[prevM]) continue;
+          const ns = applyPerm(s, perms[m]);
+          if (visA.has(ns)) continue;
+          visA.set(ns, { prev: s, m });
+          if (visB.has(ns)) return reconstruct(ns);
+          nextFront.push(ns);
+        }
+      }
+      frontA = nextFront;
+    } else {
+      const nextFront = [];
+      for (let i = 0; i < frontB.length; i++) {
+        const s = frontB[i];
+        const prevM = visB.get(s).m;
+        for (let m = 0; m < 6; m++) {
+          if (prevM >= 0 && m === invIdx[prevM]) continue;
+          const ns = applyPerm(s, perms[m]);
+          if (visB.has(ns)) continue;
+          visB.set(ns, { prev: s, m });
+          if (visA.has(ns)) return reconstruct(ns);
+          nextFront.push(ns);
+        }
+      }
+      frontB = nextFront;
+    }
+    if (frontA.length === 0 || frontB.length === 0) break;
+  }
+  return null;
+}
+
+// ----------------------------------------------------------------------------
+// 3x3 Fast Layer-by-Layer Solver (handles any center orientation, <1ms)
+// ----------------------------------------------------------------------------
+// Standard 3x3 outer face move definitions
+const KUDZU_3X3_MOVES = {
+  U:  { axisIdx: 1, layer: 2, dir: -1 },
+  Up: { axisIdx: 1, layer: 2, dir:  1 },
+  D:  { axisIdx: 1, layer: 0, dir:  1 },
+  Dp: { axisIdx: 1, layer: 0, dir: -1 },
+  R:  { axisIdx: 0, layer: 2, dir: -1 },
+  Rp: { axisIdx: 0, layer: 2, dir:  1 },
+  L:  { axisIdx: 0, layer: 0, dir:  1 },
+  Lp: { axisIdx: 0, layer: 0, dir: -1 },
+  F:  { axisIdx: 2, layer: 2, dir: -1 },
+  Fp: { axisIdx: 2, layer: 2, dir:  1 },
+  B:  { axisIdx: 2, layer: 0, dir:  1 },
+  Bp: { axisIdx: 2, layer: 0, dir: -1 },
+};
+
+// Rotate a face move name around Y by rot (0=F is front, 1=R is front, 2=B is front, 3=L is front)
+const KUDZU_Y_RING = ['F', 'R', 'B', 'L'];
+function kudzuRotMoveY(name, rot) {
+  const base = name[0];
+  const prime = name.length > 1 ? 'p' : '';
+  const idx = KUDZU_Y_RING.indexOf(base);
+  if (idx < 0) return name;
+  return KUDZU_Y_RING[(idx + rot) % 4] + prime;
+}
+
+// 3x3 facelet indices:
+// U: 0..8   (4=center, 7=UF, 5=UR, 1=UB, 3=UL, 8=UFR, 2=URB, 0=UBL, 6=ULF)
+// R: 9..17  (13=center, 10=RU, 12=RF, 14=RB, 16=RD, 9=RUF, 11=RBU, 15=RDF, 17=RBD)
+// F: 18..26 (22=center, 19=FU, 21=FL, 23=FR, 25=FD, 18=FUL, 20=FUR, 24=FDL, 26=FDR)
+// D: 27..35 (31=center, 28=DF, 32=DR, 34=DB, 30=DL, 29=DFR, 35=DBR, 33=DBL, 27=DFL)
+// L: 36..44 (40=center, 37=LU, 39=LB, 41=LF, 43=LD, 36=LUB, 38=LUF, 42=LBD, 44=LFD)
+// B: 45..53 (49=center, 46=BU, 48=BR, 50=BL, 52=BD, 45=BUR, 47=BUL, 51=BDR, 53=BDL)
+
+// Edge definitions: [primaryIdx, secondaryIdx]
+const KUDZU_3X3_EDGES = [
+  // D-layer edges (0..3: DF, DR, DB, DL)
+  [28, 25], [32, 16], [34, 52], [30, 43],
+  // Middle-layer edges (4..7: FR, RB, BL, LF)
+  [23, 12], [14, 48], [50, 39], [41, 21],
+  // U-layer edges (8..11: UF, UR, UB, UL)
+  [7, 19], [5, 10], [1, 46], [3, 37],
+];
+
+// Corner definitions: [UD_idx, right_or_cw_idx, left_or_ccw_idx]
+// D-corners (0..3: DFR, DBR, DBL, DFL): [D, sideA, sideB] where sideA is front-ish, sideB is right-ish
+const KUDZU_3X3_DCORNERS = [
+  [29, 26, 15], // 0: DFR (D, F, R)
+  [35, 17, 51], // 1: DBR (D, R, B)
+  [33, 53, 42], // 2: DBL (D, B, L)
+  [27, 44, 24], // 3: DFL (D, L, F)
+];
+// U-corners (0..3: UFR, URB, UBL, ULF): [U, sideA, sideB]
+const KUDZU_3X3_UCORNERS = [
+  [8, 20, 9],   // 0: UFR (U, F, R)
+  [2, 11, 45],  // 1: URB (U, R, B)
+  [0, 47, 36],  // 2: UBL (U, B, L)
+  [6, 38, 18],  // 3: ULF (U, L, F)
+];
+
+function kudzuSolve3x3Fixed(startState) {
+  if (kudzuIsSolved(3, startState)) return [];
+
+  // Fast exact check for 1-2 outer quarter turns (keeps centers fixed, <0.1ms)
+  const outerList = Object.values(KUDZU_3X3_MOVES);
+  for (let i = 0; i < outerList.length; i++) {
+    const s1 = kudzuApplyMoveStr(3, startState, outerList[i]);
+    if (kudzuIsSolved(3, s1)) return [outerList[i]];
+  }
+  for (let i = 0; i < outerList.length; i++) {
+    const m1 = outerList[i];
+    const s1 = kudzuApplyMoveStr(3, startState, m1);
+    for (let j = 0; j < outerList.length; j++) {
+      const m2 = outerList[j];
+      if (m1.axisIdx === m2.axisIdx && m1.layer === m2.layer && m1.dir + m2.dir === 0) continue;
+      if (kudzuIsSolved(3, kudzuApplyMoveStr(3, s1, m2))) return [m1, m2];
+    }
+  }
+
+  let state = startState;
+  const outMoves = [];
+
+  const doOne = (name) => {
+    const m = KUDZU_3X3_MOVES[name];
+    state = kudzuApplyMoveStr(3, state, m);
+    outMoves.push(m);
+  };
+
+  // Run a space-separated sequence (supports ', 2) rotated around Y by rot (0..3)
+  const run = (seq, rot = 0) => {
+    const tokens = seq.trim().split(/\s+/);
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!tok) continue;
+      const face = tok[0];
+      const mod = tok.slice(1);
+      if (mod === '2') {
+        const mName = kudzuRotMoveY(face, rot);
+        doOne(mName);
+        doOne(mName);
+      } else if (mod === "'") {
+        doOne(kudzuRotMoveY(face + 'p', rot));
+      } else {
+        doOne(kudzuRotMoveY(face, rot));
+      }
+    }
+  };
+
+  // Read the 6 fixed center stickers
+  const cU = state[4];
+  const cR = state[13];
+  const cF = state[22];
+  const cD = state[31];
+  const cL = state[40];
+  const cB = state[49];
+  const sideColors = [cF, cR, cB, cL]; // rot = 0, 1, 2, 3
+
+  const findEdge = (colA, colB) => {
+    for (let i = 0; i < KUDZU_3X3_EDGES.length; i++) {
+      const [p, q] = KUDZU_3X3_EDGES[i];
+      if (state[p] === colA && state[q] === colB) return { slot: i, flipped: false };
+      if (state[p] === colB && state[q] === colA) return { slot: i, flipped: true };
+    }
+    return null;
+  };
+
+  const findCorner = (c1, c2, c3) => {
+    const match = (a, b, c) =>
+      (a === c1 || a === c2 || a === c3) &&
+      (b === c1 || b === c2 || b === c3) &&
+      (c === c1 || c === c2 || c === c3) &&
+      a !== b && b !== c && a !== c;
+    for (let i = 0; i < 4; i++) {
+      const [p, q, r] = KUDZU_3X3_DCORNERS[i];
+      if (match(state[p], state[q], state[r])) return { layer: 'D', slot: i, colors: [state[p], state[q], state[r]] };
+    }
+    for (let i = 0; i < 4; i++) {
+      const [p, q, r] = KUDZU_3X3_UCORNERS[i];
+      if (match(state[p], state[q], state[r])) return { layer: 'U', slot: i, colors: [state[p], state[q], state[r]] };
+    }
+    return null;
+  };
+
+  // --- STEP 1: D-Cross (4 bottom edges DF, DR, DB, DL) ---
+  for (let rot = 0; rot < 4; rot++) {
+    const sCol = sideColors[rot];
+    let e = findEdge(cD, sCol);
+    if (!e) return null;
+    if (e.slot === rot && !e.flipped) continue;
+
+    if (e.slot < 4) {
+      run('F2', e.slot);
+    } else if (e.slot < 8) {
+      const mRot = e.slot - 4;
+      run("R U R'", mRot);
+    }
+
+    e = findEdge(cD, sCol);
+    const uSlot = e.slot - 8;
+    const uTurns = (uSlot - rot + 4) % 4;
+    for (let t = 0; t < uTurns; t++) run('U', 0);
+
+    e = findEdge(cD, sCol);
+    if (!e.flipped) {
+      run('F2', rot);
+    } else {
+      run("U' R' F R", rot);
+    }
+  }
+
+  // --- STEP 2: D-Corners (4 bottom corners DFR, DBR, DBL, DFL) ---
+  for (let rot = 0; rot < 4; rot++) {
+    const sA = sideColors[rot];
+    const sB = sideColors[(rot + 1) % 4];
+    let c = findCorner(cD, sA, sB);
+    if (!c) return null;
+    if (c.layer === 'D' && c.slot === rot && c.colors[0] === cD) continue;
+
+    if (c.layer === 'D') {
+      run("R U R' U'", c.slot);
+    }
+
+    c = findCorner(cD, sA, sB);
+    const uTurns = (c.slot - rot + 4) % 4;
+    for (let t = 0; t < uTurns; t++) run('U', 0);
+
+    for (let k = 0; k < 6; k++) {
+      c = findCorner(cD, sA, sB);
+      if (c.layer === 'D' && c.slot === rot && c.colors[0] === cD) break;
+      run("R U R' U'", rot);
+    }
+  }
+
+  // --- STEP 3: Middle-Layer Edges (FR, RB, BL, LF) ---
+  for (let rot = 0; rot < 4; rot++) {
+    const sA = sideColors[rot];
+    const sB = sideColors[(rot + 1) % 4];
+    let e = findEdge(sA, sB);
+    if (!e) return null;
+    if (e.slot === 4 + rot && !e.flipped) continue;
+
+    if (e.slot >= 4 && e.slot < 8) {
+      run("U R U' R' U' F' U F", e.slot - 4);
+    }
+
+    e = findEdge(sA, sB);
+    if (e.slot < 8) return null;
+    const uSlot = e.slot - 8;
+
+    if (!e.flipped) {
+      const targetU = (rot + 1) % 4;
+      const uTurns = (uSlot - targetU + 4) % 4;
+      for (let t = 0; t < uTurns; t++) run('U', 0);
+      run("U' L' U L U F U' F'", targetU);
+    } else {
+      const uTurns = (uSlot - rot + 4) % 4;
+      for (let t = 0; t < uTurns; t++) run('U', 0);
+      run("U R U' R' U' F' U F", rot);
+    }
+  }
+
+  // --- STEP 4: U-Cross (Orient the 4 U-edges) ---
+  for (let tries = 0; tries < 6; tries++) {
+    const uGood = [
+      state[7] === cU,
+      state[5] === cU,
+      state[1] === cU,
+      state[3] === cU,
+    ];
+    const goodCount = uGood.filter(Boolean).length;
+    if (goodCount === 4) break;
+    if (goodCount === 0) {
+      run("F R U R' U' F'", 0);
+    } else if (uGood[1] && uGood[3]) {
+      run("F R U R' U' F'", 0);
+    } else if (uGood[0] && uGood[2]) {
+      run("F R U R' U' F'", 1);
+    } else {
+      let lRot = 0;
+      for (let r = 0; r < 4; r++) {
+        if (uGood[(r + 2) % 4] && uGood[(r + 3) % 4]) {
+          lRot = r;
+          break;
+        }
+      }
+      run("F R U R' U' F'", lRot);
+    }
+  }
+
+  // --- STEP 5: Permute U-Edges (match side colors UF, UR, UB, UL) ---
+  const uEdgeSideIdx = [19, 10, 46, 37];
+  for (let tries = 0; tries < 8; tries++) {
+    let bestU = 0;
+    let bestMatches = -1;
+    for (let u = 0; u < 4; u++) {
+      let m = 0;
+      for (let i = 0; i < 4; i++) {
+        if (state[uEdgeSideIdx[(i + u) % 4]] === sideColors[i]) m++;
+      }
+      if (m > bestMatches) {
+        bestMatches = m;
+        bestU = u;
+      }
+    }
+    for (let t = 0; t < bestU; t++) run('U', 0);
+    if (bestMatches === 4) break;
+
+    const matched = [0, 1, 2, 3].map((i) => state[uEdgeSideIdx[i]] === sideColors[i]);
+    let suneRot = 0;
+    for (let r = 0; r < 4; r++) {
+      if (matched[(r + 1) % 4] && matched[(r + 2) % 4]) {
+        suneRot = r;
+        break;
+      }
+    }
+    run("R U R' U R U2 R' U", suneRot);
+  }
+
+  // --- STEP 6: Permute U-Corners (position all 4 U-corners in right slots) ---
+  const cornerMatchesSlot = (slot) => {
+    const [p, q, r] = KUDZU_3X3_UCORNERS[slot];
+    const s = [state[p], state[q], state[r]];
+    const tA = sideColors[slot];
+    const tB = sideColors[(slot + 1) % 4];
+    return s.includes(cU) && s.includes(tA) && s.includes(tB);
+  };
+
+  for (let tries = 0; tries < 6; tries++) {
+    const ok = [0, 1, 2, 3].map(cornerMatchesSlot);
+    const okCount = ok.filter(Boolean).length;
+    if (okCount === 4) break;
+    let nRot = 0;
+    for (let r = 0; r < 4; r++) {
+      if (ok[r]) {
+        nRot = r;
+        break;
+      }
+    }
+    run("U R U' L' U R' U' L", nRot);
+  }
+
+  // --- STEP 7: Orient U-Corners (twist each misoriented corner at UFR via R' D' R D) ---
+  for (let i = 0; i < 4; i++) {
+    let guard = 0;
+    while (state[8] !== cU && guard < 6) {
+      run("R' D' R D", 0);
+      guard++;
+    }
+    run('U', 0);
+  }
+
+  for (let t = 0; t < 4; t++) {
+    if (kudzuIsSolved(3, state)) break;
+    run('U', 0);
+  }
+
+  if (!kudzuIsSolved(3, state)) return null;
+  return kudzuSimplifyMoves(outMoves);
+}
+
+// Precompute shortest middle-slice (M/E/S) prefixes reaching all 23 non-identity center orientations
+let KUDZU_3X3_MID_PREFIXES = null;
+function kudzuGetMidPrefixes() {
+  if (KUDZU_3X3_MID_PREFIXES) return KUDZU_3X3_MID_PREFIXES;
+  const midMoves = [
+    { axisIdx: 0, layer: 1, dir: -1 },
+    { axisIdx: 0, layer: 1, dir:  1 },
+    { axisIdx: 1, layer: 1, dir: -1 },
+    { axisIdx: 1, layer: 1, dir:  1 },
+    { axisIdx: 2, layer: 1, dir: -1 },
+    { axisIdx: 2, layer: 1, dir:  1 },
+  ];
+  const centerIdx = [4, 13, 22, 31, 40, 49];
+  const keyOf = (s) => centerIdx.map((i) => s[i]).join('');
+  const base = ['W', 'R', 'G', 'Y', 'O', 'B'].map((c) => c.repeat(9)).join('');
+  const seen = new Set([keyOf(base)]);
+  const queue = [{ state: base, moves: [] }];
+  const prefixes = [];
+
+  for (let qi = 0; qi < queue.length; qi++) {
+    const cur = queue[qi];
+    if (cur.moves.length >= 3) continue;
+    for (let i = 0; i < midMoves.length; i++) {
+      const m = midMoves[i];
+      const ns = kudzuApplyMoveStr(3, cur.state, m);
+      const k = keyOf(ns);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const nm = cur.moves.concat([m]);
+      prefixes.push(nm);
+      queue.push({ state: ns, moves: nm });
+    }
+  }
+  KUDZU_3X3_MID_PREFIXES = prefixes;
+  return prefixes;
+}
+
+// Exhaustive <=6 quarter-turn Bidirectional BFS across all 18 3x3 moves (outer + M/E/S)
+// Canonicalizes colors by order of first appearance so a single depth-3 solved table matches all 24 orientations!
+const KUDZU_3X3_ALL18 = [
+  { axisIdx: 0, layer: 0, dir: -1 }, { axisIdx: 0, layer: 0, dir: 1 },
+  { axisIdx: 0, layer: 1, dir: -1 }, { axisIdx: 0, layer: 1, dir: 1 },
+  { axisIdx: 0, layer: 2, dir: -1 }, { axisIdx: 0, layer: 2, dir: 1 },
+  { axisIdx: 1, layer: 0, dir: -1 }, { axisIdx: 1, layer: 0, dir: 1 },
+  { axisIdx: 1, layer: 1, dir: -1 }, { axisIdx: 1, layer: 1, dir: 1 },
+  { axisIdx: 1, layer: 2, dir: -1 }, { axisIdx: 1, layer: 2, dir: 1 },
+  { axisIdx: 2, layer: 0, dir: -1 }, { axisIdx: 2, layer: 0, dir: 1 },
+  { axisIdx: 2, layer: 1, dir: -1 }, { axisIdx: 2, layer: 1, dir: 1 },
+  { axisIdx: 2, layer: 2, dir: -1 }, { axisIdx: 2, layer: 2, dir: 1 },
+];
+const KUDZU_3X3_ALL18_INV = [1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 17, 16];
+const KUDZU_CANON_MAP = new Int8Array(128);
+const KUDZU_CANON_CHARS = ['0', '1', '2', '3', '4', '5'];
+
+function kudzuCanon3x3(s) {
+  KUDZU_CANON_MAP[87] = -1; // W
+  KUDZU_CANON_MAP[82] = -1; // R
+  KUDZU_CANON_MAP[71] = -1; // G
+  KUDZU_CANON_MAP[89] = -1; // Y
+  KUDZU_CANON_MAP[79] = -1; // O
+  KUDZU_CANON_MAP[66] = -1; // B
+  let next = 0;
+  let out = '';
+  for (let i = 0; i < 54; i++) {
+    const code = s.charCodeAt(i);
+    let id = KUDZU_CANON_MAP[code];
+    if (id < 0) {
+      id = next++;
+      KUDZU_CANON_MAP[code] = id;
+    }
+    out += KUDZU_CANON_CHARS[id];
+  }
+  return out;
+}
+
+let KUDZU_3X3_PERMS18 = null;
+let KUDZU_3X3_SHORT_BACK = null; // Map<canonState, { prevKey, m, depth }> up to depth 3 from solved
+
+function kudzuGetShort3x3Tables() {
+  if (KUDZU_3X3_SHORT_BACK) return KUDZU_3X3_SHORT_BACK;
+  KUDZU_3X3_PERMS18 = KUDZU_3X3_ALL18.map((m) => kudzuGetMovePerm(3, m.axisIdx, m.layer, m.dir));
+  const perms = KUDZU_3X3_PERMS18;
+
+  const applyP = (s, p) => {
+    let r = '';
+    for (let i = 0; i < 54; i++) r += s[p[i]];
+    return r;
+  };
+
+  const base = 'WWWWWWWWWRRRRRRRRRGGGGGGGGGYYYYYYYYYOOOOOOOOOBBBBBBBBB';
+  const baseKey = kudzuCanon3x3(base);
+  const back = new Map([[baseKey, { prev: null, m: -1, depth: 0 }]]);
+  let frontier = [{ state: base, key: baseKey, prevM: -1 }];
+
+  for (let d = 1; d <= 3; d++) {
+    const nextFront = [];
+    for (let i = 0; i < frontier.length; i++) {
+      const node = frontier[i];
+      const pm = node.prevM;
+      const pmObj = pm >= 0 ? KUDZU_3X3_ALL18[pm] : null;
+      for (let m = 0; m < 18; m++) {
+        if (pm >= 0) {
+          if (m === KUDZU_3X3_ALL18_INV[pm]) continue;
+          const mObj = KUDZU_3X3_ALL18[m];
+          // Commuting parallel slices: enforce non-decreasing layer order to prune duplicates
+          if (mObj.axisIdx === pmObj.axisIdx && mObj.layer < pmObj.layer) continue;
+        }
+        const ns = applyP(node.state, perms[m]);
+        const nk = kudzuCanon3x3(ns);
+        if (back.has(nk)) continue;
+        back.set(nk, { prev: node.key, m, depth: d });
+        if (d < 3) nextFront.push({ state: ns, key: nk, prevM: m });
+      }
+    }
+    frontier = nextFront;
+  }
+
+  KUDZU_3X3_SHORT_BACK = back;
+  return back;
+}
+
+function kudzuSolve3x3Short6(startState) {
+  const back = kudzuGetShort3x3Tables();
+  const perms = KUDZU_3X3_PERMS18;
+  const startKey = kudzuCanon3x3(startState);
+
+  const reconstruct = (visA, meetKey) => {
+    const pathA = [];
+    let cur = meetKey;
+    while (true) {
+      const rec = visA.get(cur);
+      if (!rec || rec.m < 0) break;
+      pathA.push(KUDZU_3X3_ALL18[rec.m]);
+      cur = rec.prev;
+    }
+    pathA.reverse();
+
+    const pathB = [];
+    cur = meetKey;
+    while (true) {
+      const rec = back.get(cur);
+      if (!rec || rec.m < 0) break;
+      pathB.push(KUDZU_3X3_ALL18[KUDZU_3X3_ALL18_INV[rec.m]]);
+      cur = rec.prev;
+    }
+    return kudzuSimplifyMoves(pathA.concat(pathB));
+  };
+
+  // Depth 0..3 direct hit in cached solved table
+  const visA = new Map([[startKey, { prev: null, m: -1 }]]);
+  if (back.has(startKey)) return reconstruct(visA, startKey);
+
+  const applyP = (s, p) => {
+    let r = '';
+    for (let i = 0; i < 54; i++) r += s[p[i]];
+    return r;
+  };
+
+  // Expand 1..3 plies from startState (covers all 1..6 quarter-turn solutions)
+  let frontier = [{ state: startState, key: startKey, prevM: -1 }];
+  let bestSol = null;
+
+  for (let d = 1; d <= 3; d++) {
+    const nextFront = [];
+    for (let i = 0; i < frontier.length; i++) {
+      const node = frontier[i];
+      const pm = node.prevM;
+      const pmObj = pm >= 0 ? KUDZU_3X3_ALL18[pm] : null;
+      for (let m = 0; m < 18; m++) {
+        if (pm >= 0) {
+          if (m === KUDZU_3X3_ALL18_INV[pm]) continue;
+          const mObj = KUDZU_3X3_ALL18[m];
+          if (mObj.axisIdx === pmObj.axisIdx && mObj.layer < pmObj.layer) continue;
+        }
+        const ns = applyP(node.state, perms[m]);
+        const nk = kudzuCanon3x3(ns);
+        if (visA.has(nk)) continue;
+        visA.set(nk, { prev: node.key, m });
+        if (back.has(nk)) {
+          const sol = reconstruct(visA, nk);
+          if (!bestSol || sol.length < bestSol.length) bestSol = sol;
+        }
+        if (d < 3 && !bestSol) nextFront.push({ state: ns, key: nk, prevM: m });
+      }
+    }
+    if (bestSol) return bestSol;
+    frontier = nextFront;
+  }
+
+  return null;
+}
+
+// Whole-cube rotation conjugation so LBL can solve any target face (0..5) as its first outer slab
+// Maps each face f (0=U, 1=R, 2=F, 3=D, 4=L, 5=B) onto D (-Y) via elementary 90° cube rotations
+const KUDZU_FACE_TO_D_STEPS = [
+  [{ axisIdx: 0, dir: 1 }, { axisIdx: 0, dir: 1 }], // 0: U(+Y) -> D(-Y) via X+180°
+  [{ axisIdx: 2, dir: -1 }],                        // 1: R(+X) -> D(-Y) via Z-90°
+  [{ axisIdx: 0, dir: 1 }],                         // 2: F(+Z) -> D(-Y) via X+90°
+  [],                                               // 3: D(-Y) -> D(-Y) identity
+  [{ axisIdx: 2, dir: 1 }],                         // 4: L(-X) -> D(-Y) via Z+90°
+  [{ axisIdx: 0, dir: -1 }],                        // 5: B(-Z) -> D(-Y) via X-90°
+];
+
+const KUDZU_FACE_CONJ_CACHE = new Array(6).fill(null);
+
+function kudzuGetFaceConjugation(faceIdx) {
+  const f = faceIdx >= 0 && faceIdx < 6 ? faceIdx : 3;
+  if (KUDZU_FACE_CONJ_CACHE[f]) return KUDZU_FACE_CONJ_CACHE[f];
+  const steps = KUDZU_FACE_TO_D_STEPS[f];
+
+  const rotFwd = (x, y, z) => {
+    let rx = x, ry = y, rz = z;
+    for (let i = 0; i < steps.length; i++) {
+      [rx, ry, rz] = kudzuSolverRotVec(rx, ry, rz, steps[i].axisIdx, steps[i].dir);
+    }
+    return [rx, ry, rz];
+  };
+  const rotInv = (x, y, z) => {
+    let rx = x, ry = y, rz = z;
+    for (let i = steps.length - 1; i >= 0; i--) {
+      [rx, ry, rz] = kudzuSolverRotVec(rx, ry, rz, steps[i].axisIdx, -steps[i].dir);
+    }
+    return [rx, ry, rz];
+  };
+
+  // Build exact 54-sticker permutation for rotating the whole 3x3 cube forward
+  const perm = new Int16Array(54);
+  for (let gx = 0; gx < 3; gx++) {
+    for (let gy = 0; gy < 3; gy++) {
+      for (let gz = 0; gz < 3; gz++) {
+        const [rx, ry, rz] = rotFwd(gx - 1, gy - 1, gz - 1);
+        const ngx = rx + 1, ngy = ry + 1, ngz = rz + 1;
+        for (let fi = 0; fi < 6; fi++) {
+          const [nx, ny, nz] = KUDZU_SOLVER_FACE_NORMALS[fi];
+          const src = kudzuSolverFaceletIndex(3, gx, gy, gz, nx, ny, nz);
+          if (src < 0) continue;
+          const [nnx, nny, nnz] = rotFwd(nx, ny, nz);
+          const dst = kudzuSolverFaceletIndex(3, ngx, ngy, ngz, nnx, nny, nnz);
+          if (dst >= 0) perm[dst] = src;
+        }
+      }
+    }
+  }
+
+  // Map a move from the conjugated frame back to the original cube frame via rotInv
+  const unmapMove = (m) => {
+    const ax = m.axisIdx === 0 ? 1 : 0;
+    const ay = m.axisIdx === 1 ? 1 : 0;
+    const az = m.axisIdx === 2 ? 1 : 0;
+    const [vx, vy, vz] = rotInv(ax, ay, az);
+    const origAxisIdx = vx !== 0 ? 0 : vy !== 0 ? 1 : 2;
+    const axisSign = vx !== 0 ? vx : vy !== 0 ? vy : vz;
+    return {
+      axisIdx: origAxisIdx,
+      layer: axisSign > 0 ? m.layer : 2 - m.layer,
+      dir: m.dir * axisSign,
+    };
+  };
+
+  const applyState = (s) => {
+    let r = '';
+    for (let i = 0; i < 54; i++) r += s[perm[i]];
+    return r;
+  };
+
+  const entry = { applyState, unmapMove };
+  KUDZU_FACE_CONJ_CACHE[f] = entry;
+  return entry;
+}
+
+function kudzuSolve3x3FixedOnFace(startState, firstFaceIdx) {
+  if (firstFaceIdx === 3 || firstFaceIdx === undefined || firstFaceIdx === null) {
+    return kudzuSolve3x3Fixed(startState);
+  }
+  const conj = kudzuGetFaceConjugation(firstFaceIdx);
+  const rotState = conj.applyState(startState);
+  const rotMoves = kudzuSolve3x3Fixed(rotState);
+  if (!rotMoves) return null;
+  return kudzuSimplifyMoves(rotMoves.map(conj.unmapMove));
+}
+
+function kudzuSolve3x3(startState, firstFaceIdx = 3) {
+  if (kudzuIsSolved(3, startState)) return [];
+
+  // 1. Exhaustive <=6 quarter-turn search across all 18 moves (catches 1-6 move scrambles & checkerboard)
+  const shortSol = kudzuSolve3x3Short6(startState);
+  if (shortSol) return shortSol;
+
+  // 2. Deeper scrambles: solve firstFaceIdx slab first, comparing fixed centers vs. 23 alt orientations
+  const fixedSol = kudzuSolve3x3FixedOnFace(startState, firstFaceIdx);
+  if (!fixedSol) return null;
+
+  const prefixes = kudzuGetMidPrefixes();
+  let bestAlt = null;
+  for (let i = 0; i < prefixes.length; i++) {
+    const pre = prefixes[i];
+    let s = startState;
+    for (let k = 0; k < pre.length; k++) s = kudzuApplyMoveStr(3, s, pre[k]);
+    const rest = kudzuSolve3x3FixedOnFace(s, firstFaceIdx);
+    if (!rest) continue;
+    const cand = kudzuSimplifyMoves(pre.concat(rest));
+    if (!bestAlt || cand.length < bestAlt.length) {
+      bestAlt = cand;
+    }
+  }
+
+  // Pick the shorter alternate-orientation path if it is < 10 moves OR < 1/3 of the fixed-center solve
+  if (
+    bestAlt &&
+    bestAlt.length < fixedSol.length &&
+    (bestAlt.length < 10 || bestAlt.length < fixedSol.length / 3)
+  ) {
+    return bestAlt;
+  }
+  return fixedSol;
+}
+
+// Public entry point: returns array of { axisIdx, layer, dir } quarter-turns, or null if unsupported/invalid
+function kudzuSolveCube(n, state, firstFaceIdx = 3) {
+  if (n === 2) return kudzuSolve2x2(state);
+  if (n === 3) return kudzuSolve3x3(state, firstFaceIdx);
+  return null;
+}
+
+// --- pulsar-demo/scenes/kudzu.js ---
+// ============================================================================
+// Kudzu — Multi-Size Rubik's Cube (2x2–5x5) + Direct Slice Drag/Flick + Explode
+// ============================================================================
+
+
+
+const KUDZU_MAX_PITCH = (75 * Math.PI) / 180; // Pole-locked ±75°
+const KUDZU_Z_AXIS = new THREE.Vector3(0, 0, 1);
+const KUDZU_AXIS_VECS = [
+  new THREE.Vector3(1, 0, 0),
+  new THREE.Vector3(0, 1, 0),
+  new THREE.Vector3(0, 0, 1),
+];
+const KUDZU_AXIS_NAMES = ['x', 'y', 'z'];
+
+// Slice drag & flick tuning
+const KUDZU_DEBUG_TOUCH = false;          // Toggle touch crosshairs & cubie face highlight
+const KUDZU_LOCK_PX = 4;                  // Slightest drag (~4px) locks slice axis & begins turning
+const KUDZU_UNLOCK_ANGLE = (4 * Math.PI) / 180;     // Original slab must return under 4° to change mind
+const KUDZU_ALT_UNLOCK_ANGLE = (45 * Math.PI) / 180; // Alternate slab must be under 45° to switch into it
+const KUDZU_SNAP_THRESHOLD = Math.PI / 6; // 1/3 of a 90° turn (30°) to commit on slow drag
+const KUDZU_FLICK_MIN_PX = 10;            // Minimum pixel travel for a flick
+const KUDZU_FLICK_VEL = 2.4;              // rad/s angular velocity threshold for flick
+const KUDZU_SNAP_SPEED = 7.5;             // rad/s set speed for completing/canceling a turn (~0.21s per 90°)
+const KUDZU_SCRAMBLE_SPEED = 3 * (Math.PI / 2); // Base auto-turn speed: 3 quarter-turns/sec (1/3s per turn)
+const KUDZU_BADGE_PERSIST = 2.0;          // Seconds count badge stays visible after lifting finger
+
+// Turns 1..3: 1x (3/s), turns 3->5: ramp to 2x (6/s), turns 10->12: ramp to 4x (12/s)
+function kudzuAutoTurnSpeed(turnNumber) {
+  if (turnNumber <= 3) return KUDZU_SCRAMBLE_SPEED;
+  if (turnNumber < 5) return KUDZU_SCRAMBLE_SPEED * (1 + (turnNumber - 3) / 2);
+  if (turnNumber <= 10) return KUDZU_SCRAMBLE_SPEED * 2;
+  if (turnNumber < 12) return KUDZU_SCRAMBLE_SPEED * (2 + (turnNumber - 10));
+  return KUDZU_SCRAMBLE_SPEED * 4;
+}
+
+const KUDZU_SIZES = [2, 3, 4, 5];
+// Realistic tabletop sizing: 2x2 slightly smaller, 4x4 & 5x5 progressively larger
+const KUDZU_OUTER_WIDTH = {
+  2: 2.6,
+  3: 3.0,
+  4: 3.25,
+  5: 3.45,
+};
+
+// Standard WCA face order (U, R, F, D, L, B) and sticker color palette
+const KUDZU_COLOR_MAP = {
+  W: 0xf8fafc, // U (+Y) White
+  R: 0xdc2626, // R (+X) Red
+  G: 0x16a34a, // F (+Z) Green
+  Y: 0xfacc15, // D (-Y) Yellow
+  O: 0xf97316, // L (-X) Orange
+  B: 0x0284c7, // B (-Z) Blue
+};
+const KUDZU_FACE_CODES = ['W', 'R', 'G', 'Y', 'O', 'B'];
+
+function kudzuSolvedState(n) {
+  const perFace = n * n;
+  let out = '';
+  for (let f = 0; f < 6; f++) out += KUDZU_FACE_CODES[f].repeat(perFace);
+  return out;
+}
+
+function kudzuValidateState(n, str) {
+  if (typeof str !== 'string' || str.length !== 6 * n * n) return kudzuSolvedState(n);
+  for (let i = 0; i < str.length; i++) {
+    if (!KUDZU_COLOR_MAP[str[i]]) return kudzuSolvedState(n);
+  }
+  return str;
+}
+
+// Build a rounded-rectangle 2D THREE.Shape centered at (0, 0)
+function kudzuRoundedRectShape(size, radius) {
+  const s = new THREE.Shape();
+  const h = size * 0.5;
+  const r = Math.min(radius, h * 0.45);
+  s.moveTo(-h + r, -h);
+  s.lineTo(h - r, -h);
+  s.quadraticCurveTo(h, -h, h, -h + r);
+  s.lineTo(h, h - r);
+  s.quadraticCurveTo(h, h, h - r, h);
+  s.lineTo(-h + r, h);
+  s.quadraticCurveTo(-h, h, -h, h - r);
+  s.lineTo(-h, -h + r);
+  s.quadraticCurveTo(-h, -h, -h + r, -h);
+  return s;
+}
+
+// Beveled dark-charcoal plastic cubie core centered at (0, 0, 0)
+function kudzuBuildCubieGeo(size = 1.0, bevel = 0.052) {
+  const inner = size - bevel * 2;
+  const shape = kudzuRoundedRectShape(inner, 0.042);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: inner,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 4,
+    curveSegments: 5,
+  });
+  geo.center();
+  return geo;
+}
+
+// Raised rounded-square sticker tile with slight physical thickness & top edge bevel
+function kudzuBuildStickerGeo(size = 0.86, thick = 0.022) {
+  const shape = kudzuRoundedRectShape(size - 0.016, 0.06);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thick,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.008,
+    bevelSegments: 1,
+    curveSegments: 3,
+  });
+  // Shift so back face sits cleanly at z = 0 and sticker protrudes slightly along +Z
+  geo.translate(0, 0, 0.004);
+  return geo;
+}
+
+// Snap a quaternion's 3x3 rotation matrix to exact {-1, 0, +1} integers (zero float drift)
+function kudzuSnapQuaternionExact(quat, scratchMat) {
+  scratchMat.makeRotationFromQuaternion(quat);
+  const e = scratchMat.elements;
+  e[0] = Math.round(e[0]); e[1] = Math.round(e[1]); e[2] = Math.round(e[2]); e[3] = 0;
+  e[4] = Math.round(e[4]); e[5] = Math.round(e[5]); e[6] = Math.round(e[6]); e[7] = 0;
+  e[8] = Math.round(e[8]); e[9] = Math.round(e[9]); e[10] = Math.round(e[10]); e[11] = 0;
+  e[12] = 0;               e[13] = 0;               e[14] = 0;                e[15] = 1;
+  quat.setFromRotationMatrix(scratchMat);
+}
+
+// Exact integer 90-degree rotation of (gx, gy, gz) in [0..n-1] around positive axisIdx by k quarter-turns
+function kudzuRotateGridIndex(gx, gy, gz, axisIdx, quarterTurns, n) {
+  const steps = ((quarterTurns % 4) + 4) % 4;
+  const last = n - 1;
+  let x = gx;
+  let y = gy;
+  let z = gz;
+  for (let s = 0; s < steps; s++) {
+    if (axisIdx === 0) {
+      const ny = last - z;
+      const nz = y;
+      y = ny;
+      z = nz;
+    } else if (axisIdx === 1) {
+      const nx = z;
+      const nz = last - x;
+      x = nx;
+      z = nz;
+    } else {
+      const nx = last - y;
+      const ny = x;
+      x = nx;
+      y = ny;
+    }
+  }
+  return [x, y, z];
+}
+class KudzuScene {
+  constructor(ctx) {
+    this.ctx = ctx;
+    // Fixed camera at (0, 0, 10) looking at origin; FOV locked to short edge; manual camera disabled
+    this.rs = new Redshift(ctx, {
+      background: '#283375', // midnight-leaning indigo blue
+      fov: 38,
+      fovAxis: 'minor',
+      cameraPos: [0, 0, 10],
+      cameraTarget: [0, 0, 0],
+      manualCamera: false,
+      defaultLighting: false,
+      defaultGround: false,
+      showResetButtons: false,
+      showInfo: false,
+      embedText: 'Rubik’s Cube',
+    });
+
+    if (this.rs.isEmbed) return;
+
+    // Bright ambient + full white directional light at (10, 10, 10) + opposite fill light
+    this.ambientLight = new THREE.AmbientLight(0xf1f5f9, 1.45);
+    this.rs.scene.add(this.ambientLight);
+
+    this.dirLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    this.dirLight.position.set(10, 10, 10);
+    this.rs.scene.add(this.dirLight);
+
+    this.fillLight = new THREE.DirectionalLight(0xe2e8f0, 0.45);
+    this.fillLight.position.set(-8, -6, 6);
+    this.rs.scene.add(this.fillLight);
+
+    // Root container for the active cube (spins with pole-locked 1-finger drag)
+    this.cubeRoot = new THREE.Group();
+    this.cubeRoot.rotation.order = 'XYZ';
+    this.rs.scene.add(this.cubeRoot);
+
+    this.cubiesGroup = new THREE.Group();
+    this.cubeRoot.add(this.cubiesGroup);
+
+    // Temporary pivot for rotating an active slice cleanly around a single axis
+    this.slicePivot = new THREE.Group();
+    this.cubeRoot.add(this.slicePivot);
+
+    // Shared geometries & distinct materials: soft-sheen dark charcoal plastic vs. satin-vinyl stickers
+    this.cubieGeo = kudzuBuildCubieGeo(1.0, 0.052);
+    this.stickerGeo = kudzuBuildStickerGeo(0.86, 0.022);
+    this.plasticMat = new THREE.MeshPhysicalMaterial({
+      color: 0x22262e,         // slightly lighter dark charcoal
+      roughness: 0.36,         // softer sheen so directional light doesn't glare white
+      metalness: 0.04,
+      specularIntensity: 0.35, // caps specular highlight so bevels never pop white
+    });
+    this.stickerMats = {};
+    for (const [code, hex] of Object.entries(KUDZU_COLOR_MAP)) {
+      this.stickerMats[code] = new THREE.MeshStandardMaterial({
+        color: hex,
+        roughness: 0.38, // rich satin vinyl feel
+        metalness: 0.02,
+      });
+    }
+
+    // Helper to build a framed cubie-face highlight square (green = start, orange = fwd, yellow = bwd)
+    this.targetRimGeo = new THREE.PlaneGeometry(0.92, 0.92);
+    this.targetGeo = new THREE.PlaneGeometry(0.82, 0.82);
+    const makeMarker = (rimHex, fillHex) => {
+      const grp = new THREE.Group();
+      const rimMat = new THREE.MeshBasicMaterial({ color: rimHex, side: THREE.DoubleSide });
+      const fillMat = new THREE.MeshBasicMaterial({ color: fillHex, side: THREE.DoubleSide });
+      const rim = new THREE.Mesh(this.targetRimGeo, rimMat);
+      const fill = new THREE.Mesh(this.targetGeo, fillMat);
+      fill.position.z = 0.008;
+      grp.add(rim, fill);
+      grp.visible = false;
+      this.cubeRoot.add(grp);
+      return { grp, rimMat, fillMat };
+    };
+
+    const startM = makeMarker(0x052e16, 0x4ade80); // Green: touched cubie
+    const fwdM = makeMarker(0x431407, 0xff8800);   // Orange: forward projected neighbor
+    const bwdM = makeMarker(0x422006, 0xffe600);   // Yellow: backward projected neighbor
+    this.targetGroup = startM.grp;
+    this.fwdTargetGroup = fwdM.grp;
+    this.bwdTargetGroup = bwdM.grp;
+    this._markerMats = [
+      startM.rimMat, startM.fillMat,
+      fwdM.rimMat, fwdM.fillMat,
+      bwdM.rimMat, bwdM.fillMat,
+    ];
+
+    // 2D SVG overlay for two full-screen crosshairs (green = finger down, orange = live drag)
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.style.position = 'absolute';
+    svg.style.inset = '0';
+    svg.style.width = '100%';
+    svg.style.height = '100%';
+    svg.style.pointerEvents = 'none';
+    svg.style.zIndex = '5';
+    svg.style.display = 'none';
+
+    const makeEl = (tag, attrs) => {
+      const el = document.createElementNS(svgNS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      return el;
+    };
+
+    const makeCrosshair = (color) => {
+      const hBg = makeEl('line', { stroke: 'rgba(15, 23, 42, 0.75)', 'stroke-width': 6 });
+      const vBg = makeEl('line', { stroke: 'rgba(15, 23, 42, 0.75)', 'stroke-width': 6 });
+      const h = makeEl('line', { stroke: color, 'stroke-width': 3 });
+      const v = makeEl('line', { stroke: color, 'stroke-width': 3 });
+      const dot = makeEl('circle', {
+        r: 9,
+        fill: 'none',
+        stroke: color,
+        'stroke-width': 3,
+      });
+      svg.appendChild(hBg);
+      svg.appendChild(vBg);
+      svg.appendChild(h);
+      svg.appendChild(v);
+      svg.appendChild(dot);
+      return { hBg, vBg, h, v, dot };
+    };
+
+    this._crossDown = makeCrosshair('#4ade80'); // Green: finger-down
+    this._crossDrag = makeCrosshair('#ff8800'); // Orange: live drag
+    this._touchDownPos = null;
+
+    ctx.el.appendChild(svg);
+    this._dragSvg = svg;
+
+    // Scratch math objects for analytic raycast, screen projection & exact rotation snapping
+    this._raycaster = new THREE.Raycaster();
+    this._ndc = new THREE.Vector2();
+    this._invCubeMat = new THREE.Matrix4();
+    this._rayOrigin = new THREE.Vector3();
+    this._rayDir = new THREE.Vector3();
+    this._hitNormal = new THREE.Vector3();
+    this._tmpVecA = new THREE.Vector3();
+    this._tmpVecB = new THREE.Vector3();
+    this._tmpMat = new THREE.Matrix4();
+    this._tmpQuat = new THREE.Quaternion();
+
+    // Gesture & diagnostic drag-vector state (slab rotation temporarily disabled for UX tuning)
+    this._dragMode = null; // 'rotate' | 'diag'
+    this._diagDrag = null;
+    this._sliceGrab = null;
+    this._sliceAnim = null;
+    this._clockSec = 0;
+
+    // Pole-locked cube rotation state, tilted slightly down to show top face
+    this.yaw = 0.45;
+    this.pitch = 0.42;
+    this.desiredYaw = this.yaw;
+    this.desiredPitch = this.pitch;
+    this._prevTouchCount = 0;
+    this.cubeRoot.rotation.set(this.pitch, this.yaw, 0);
+
+    // Load persisted active cube size and per-size facelet states (2x2 through 5x5)
+    const saved = ctx.saved || {};
+    const savedCubes = saved.cubes && typeof saved.cubes === 'object' ? saved.cubes : {};
+    this.savedCubes = {};
+    for (const n of KUDZU_SIZES) {
+      this.savedCubes[n] = kudzuValidateState(n, savedCubes[n]);
+    }
+    this.cubeSize = KUDZU_SIZES.includes(saved.size) ? saved.size : 3;
+    this.cubies = [];
+
+    // Explode hold-button state (0.5s ease-out expand to ~5x5x5 world volume, 0.075s linear slam-shut)
+    this._exploding = false;
+    this._explodeT = 0;
+    this._explodeVisual = 0;
+    this._explodeMaxGap = 1.0;
+
+    // Two-button size switcher row: <  >
+    const sizeRow = document.createElement('div');
+    sizeRow.className = 'pd-etch-stepper';
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    prevBtn.textContent = '<';
+    prevBtn.addEventListener('click', () => this._stepSize(-1));
+    sizeRow.appendChild(prevBtn);
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    nextBtn.textContent = '>';
+    nextBtn.addEventListener('click', () => this._stepSize(1));
+    sizeRow.appendChild(nextBtn);
+
+    this._prevSizeBtn = prevBtn;
+    this._nextSizeBtn = nextBtn;
+    this.rs.addControl(sizeRow);
+
+    // Shared press-and-hold binder (touchstart/touchend + desktop pointerdown/pointerup)
+    const bindHold = (btn, onChange) => {
+      btn.addEventListener(
+        'touchstart',
+        (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onChange(true);
+        },
+        { passive: false }
+      );
+      const endTouch = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        onChange(false);
+      };
+      btn.addEventListener('touchend', endTouch, { passive: false });
+      btn.addEventListener('touchcancel', endTouch, { passive: false });
+
+      btn.addEventListener('pointerdown', (ev) => {
+        if (ev.pointerType === 'touch') return;
+        ev.preventDefault();
+        onChange(true);
+      });
+      const endPointer = (ev) => {
+        if (ev.pointerType === 'touch') return;
+        onChange(false);
+      };
+      btn.addEventListener('pointerup', endPointer);
+      btn.addEventListener('pointercancel', endPointer);
+      btn.addEventListener('pointerleave', endPointer);
+    };
+
+    const makeBadgedHoldRow = (label, onChange) => {
+      const row = document.createElement('div');
+      row.style.display = 'flex';
+      row.style.alignItems = 'center';
+      row.style.justifyContent = 'flex-end';
+      row.style.gap = '6px';
+      row.style.pointerEvents = 'none';
+
+      const badge = document.createElement('span');
+      badge.style.display = 'none';
+      badge.style.padding = '3px 7px';
+      badge.style.borderRadius = '6px';
+      badge.style.background = 'rgba(15, 23, 42, 0.78)';
+      badge.style.border = '1px solid rgba(148, 163, 184, 0.35)';
+      badge.style.color = '#f8fafc';
+      badge.style.fontSize = '12px';
+      badge.style.fontWeight = '700';
+      badge.style.fontVariantNumeric = 'tabular-nums';
+      badge.style.lineHeight = '1.2';
+      badge.style.pointerEvents = 'none';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pd-etch-btn pd-etch-toggle';
+      btn.textContent = label;
+      bindHold(btn, onChange);
+
+      row.appendChild(badge);
+      row.appendChild(btn);
+      this.rs.addControl(row);
+      return { row, badge, btn };
+    };
+
+    // Press-and-hold Explode button
+    const explodeBtn = document.createElement('button');
+    explodeBtn.type = 'button';
+    explodeBtn.className = 'pd-etch-btn pd-etch-toggle';
+    explodeBtn.textContent = 'Explode';
+    this._explodeBtn = explodeBtn;
+
+    const setExploding = (active) => {
+      if (this._exploding === active) return;
+      if (active) {
+        this._scrambling = false;
+        if (this._scrambleBtn) this._scrambleBtn.classList.remove('is-on');
+        this._forceFinishSlice();
+      }
+      this._exploding = active;
+      explodeBtn.classList.toggle('is-on', active);
+    };
+    bindHold(explodeBtn, setExploding);
+    this.rs.addControl(explodeBtn);
+
+    // Scramble state & press-and-hold button (3 turns/sec -> ramps to 6 turns/sec after turn 3)
+    this._scrambling = false;
+    this._scrambleCount = 0;
+    this._scrambleFade = 0;
+    this._lastScrambleMove = null;
+
+    const scrambleUi = makeBadgedHoldRow('Scramble', (active) => {
+      if (this._scrambling === active) return;
+      this._scrambling = active;
+      scrambleUi.btn.classList.toggle('is-on', active);
+      if (active) {
+        // Cancel any active hint, explode, or human drag cleanly
+        if (this._hinting) {
+          this._hinting = false;
+          this._hintQueue = null;
+          if (this._hintBtn) this._hintBtn.classList.remove('is-on');
+        }
+        if (this._exploding) {
+          this._exploding = false;
+          explodeBtn.classList.remove('is-on');
+        }
+        if (this._sliceGrab) {
+          if (this._sliceGrab.locked && this._sliceGrab.cubies) {
+            this._commitSliceAnim({
+              axisIdx: this._sliceGrab.locked.axisIdx,
+              cubies: this._sliceGrab.cubies,
+              targetQuarterTurns: 0,
+            });
+          }
+          this._sliceGrab = null;
+          this._dragMode = null;
+        }
+        this._scrambleCount = 0;
+        this._scrambleFade = 0;
+        if (!this._sliceAnim) {
+          this._startNextScrambleMove();
+        }
+      } else if (this._scrambleCount > 0) {
+        this._scrambleFade = KUDZU_BADGE_PERSIST;
+      }
+    });
+    this._scrambleBtn = scrambleUi.btn;
+    this._scrambleBadge = scrambleUi.badge;
+
+    // Hint state & press-and-hold button (synchronously solves and executes solve steps while held)
+    this._hinting = false;
+    this._hintFade = 0;
+    this._hintQueue = null;
+    this._hintTurnCount = 0;
+
+    const hintUi = makeBadgedHoldRow('Hint', (active) => {
+      if (this._hinting === active) return;
+      this._hinting = active;
+      hintUi.btn.classList.toggle('is-on', active);
+      if (active) {
+        // Cancel any active scramble, explode, or human drag, and commit any in-flight anim first
+        if (this._scrambling) {
+          this._scrambling = false;
+          if (this._scrambleBtn) this._scrambleBtn.classList.remove('is-on');
+        }
+        if (this._exploding) {
+          this._exploding = false;
+          explodeBtn.classList.remove('is-on');
+        }
+        if (this._sliceGrab) {
+          if (this._sliceGrab.locked && this._sliceGrab.cubies) {
+            this._commitSliceAnim({
+              axisIdx: this._sliceGrab.locked.axisIdx,
+              cubies: this._sliceGrab.cubies,
+              targetQuarterTurns: 0,
+            });
+          }
+          this._sliceGrab = null;
+          this._dragMode = null;
+        }
+        if (this._sliceAnim) {
+          this._commitSliceAnim(this._sliceAnim);
+        }
+
+        this._hintFade = 0;
+        this._hintTurnCount = 0;
+        const topFaceIdx = this._getTopMostFaceIdx();
+        const sol = kudzuSolveCube(this.cubeSize, this.savedCubes[this.cubeSize], topFaceIdx);
+        this._hintQueue = sol ? sol.slice() : null;
+        hintUi.badge.textContent = sol ? String(sol.length) : '—';
+        hintUi.badge.style.display = 'inline-block';
+
+        if (this._hintQueue && this._hintQueue.length > 0 && this._explodeVisual < 0.05) {
+          this._startNextHintMove();
+        }
+      } else {
+        this._hintFade = KUDZU_BADGE_PERSIST;
+      }
+    });
+    this._hintBtn = hintUi.btn;
+    this._hintBadge = hintUi.badge;
+
+    this._buildCube(this.cubeSize);
+    this._syncSizeButtons();
+  }
+
+  // Among the visible faces (facing camera at +Z, i.e. v.z > 0), return the one most aligned with the Y axis (max |v.y|)
+  _getTopMostFaceIdx() {
+    const localNormals = [
+      [0, 1, 0],  // 0: U (+Y)
+      [1, 0, 0],  // 1: R (+X)
+      [0, 0, 1],  // 2: F (+Z)
+      [0, -1, 0], // 3: D (-Y)
+      [-1, 0, 0], // 4: L (-X)
+      [0, 0, -1], // 5: B (-Z)
+    ];
+    let bestFace = 0;
+    let bestAbsY = -Infinity;
+    const v = this._tmpVecA;
+    for (let f = 0; f < 6; f++) {
+      v.set(localNormals[f][0], localNormals[f][1], localNormals[f][2]);
+      v.applyQuaternion(this.cubeRoot.quaternion);
+      if (v.z <= 1e-4) continue; // only consider visible faces
+      const absY = Math.abs(v.y);
+      if (absY > bestAbsY) {
+        bestAbsY = absY;
+        bestFace = f;
+      }
+    }
+    return bestFace;
+  }
+
+  _saveState() {
+    if (this.ctx && this.ctx.pulsar) {
+      this.ctx.pulsar.save({
+        size: this.cubeSize,
+        cubes: this.savedCubes,
+      });
+    }
+  }
+
+  // Derive the WCA 6*N^2 facelet string directly from cubies' exact integer positions & normals
+  _serializeCurrentCube() {
+    const n = this.cubeSize;
+    const last = n - 1;
+    const perFace = n * n;
+    const chars = new Array(6 * perFace).fill('W');
+    const worldNormal = this._tmpVecA;
+
+    for (let i = 0; i < this.cubies.length; i++) {
+      const c = this.cubies[i];
+      const { gx, gy, gz, stickers } = c;
+      for (let j = 0; j < stickers.length; j++) {
+        const st = stickers[j];
+        worldNormal.copy(st.localNormal).applyQuaternion(c.group.quaternion);
+        const nx = Math.round(worldNormal.x);
+        const ny = Math.round(worldNormal.y);
+        const nz = Math.round(worldNormal.z);
+
+        let faceIdx = -1;
+        let row = 0;
+        let col = 0;
+        if (ny === 1 && gy === last) {
+          faceIdx = 0; row = gz; col = gx;
+        } else if (nx === 1 && gx === last) {
+          faceIdx = 1; row = last - gy; col = last - gz;
+        } else if (nz === 1 && gz === last) {
+          faceIdx = 2; row = last - gy; col = gx;
+        } else if (ny === -1 && gy === 0) {
+          faceIdx = 3; row = last - gz; col = gx;
+        } else if (nx === -1 && gx === 0) {
+          faceIdx = 4; row = last - gy; col = gz;
+        } else if (nz === -1 && gz === 0) {
+          faceIdx = 5; row = last - gy; col = last - gx;
+        }
+
+        if (faceIdx >= 0) {
+          chars[faceIdx * perFace + row * n + col] = st.colorCode;
+        }
+      }
+    }
+    this.savedCubes[n] = chars.join('');
+  }
+
+  _syncSizeButtons() {
+    const idx = KUDZU_SIZES.indexOf(this.cubeSize);
+    if (this._prevSizeBtn) this._prevSizeBtn.disabled = idx <= 0;
+    if (this._nextSizeBtn) this._nextSizeBtn.disabled = idx >= KUDZU_SIZES.length - 1;
+  }
+
+  _stepSize(delta) {
+    const idx = KUDZU_SIZES.indexOf(this.cubeSize);
+    const nextIdx = Math.max(0, Math.min(KUDZU_SIZES.length - 1, idx + delta));
+    if (nextIdx === idx) return;
+    this._forceFinishSlice();
+    this.cubeSize = KUDZU_SIZES[nextIdx];
+    this._buildCube(this.cubeSize);
+    this._syncSizeButtons();
+    this._saveState();
+  }
+
+  _buildCube(n) {
+    // Clear any lingering slice pivot & cubie groups (shared geometries & materials stay alive)
+    while (this.slicePivot.children.length > 0) {
+      this.slicePivot.remove(this.slicePivot.children[0]);
+    }
+    this.slicePivot.rotation.set(0, 0, 0);
+    while (this.cubiesGroup.children.length > 0) {
+      this.cubiesGroup.remove(this.cubiesGroup.children[0]);
+    }
+    this.cubies = [];
+    this._sliceGrab = null;
+    this._sliceAnim = null;
+    this._dragMode = null;
+
+    // Reset explode & hover target on cube switch
+    this._exploding = false;
+    this._explodeT = 0;
+    this._explodeVisual = 0;
+    if (this._explodeBtn) this._explodeBtn.classList.remove('is-on');
+    this.targetGroup.visible = false;
+
+    const outerWidth = KUDZU_OUTER_WIDTH[n] || 3.0;
+    const scale = outerWidth / n;
+    this.cubeRoot.scale.setScalar(scale);
+
+    // Explode fills a consistent ~5x5x5 world volume regardless of N
+    const maxSpacing = (5.0 / scale - 1.0) / Math.max(1, n - 1);
+    this._explodeMaxGap = Math.max(0.25, maxSpacing - 1.0);
+
+    const state = kudzuValidateState(n, this.savedCubes[n]);
+    this.savedCubes[n] = state;
+    const perFace = n * n;
+    const stickerAt = (faceIdx, row, col) => state[faceIdx * perFace + row * n + col];
+
+    const centerOffset = (n - 1) * 0.5;
+    const stickerOffset = 0.498;
+    const last = n - 1;
+
+    for (let gx = 0; gx < n; gx++) {
+      for (let gy = 0; gy < n; gy++) {
+        for (let gz = 0; gz < n; gz++) {
+          // Skip hidden strictly-interior cubies
+          if (gx > 0 && gx < last && gy > 0 && gy < last && gz > 0 && gz < last) continue;
+
+          const cx = gx - centerOffset;
+          const cy = gy - centerOffset;
+          const cz = gz - centerOffset;
+
+          const group = new THREE.Group();
+          group.position.set(cx, cy, cz);
+
+          const body = new THREE.Mesh(this.cubieGeo, this.plasticMat);
+          group.add(body);
+
+          const stickers = [];
+          const addSticker = (colorCode, px, py, pz, rx, ry, nx, ny, nz) => {
+            const st = new THREE.Mesh(this.stickerGeo, this.stickerMats[colorCode]);
+            st.position.set(px, py, pz);
+            st.rotation.set(rx, ry, 0);
+            group.add(st);
+            stickers.push({
+              colorCode,
+              localNormal: new THREE.Vector3(nx, ny, nz),
+            });
+          };
+
+          // Standard WCA face order: 0=U(+Y), 1=R(+X), 2=F(+Z), 3=D(-Y), 4=L(-X), 5=B(-Z)
+          if (gy === last) addSticker(stickerAt(0, gz, gx), 0, stickerOffset, 0, -Math.PI / 2, 0, 0, 1, 0);
+          if (gx === last) addSticker(stickerAt(1, last - gy, last - gz), stickerOffset, 0, 0, 0, Math.PI / 2, 1, 0, 0);
+          if (gz === last) addSticker(stickerAt(2, last - gy, gx), 0, 0, stickerOffset, 0, 0, 0, 0, 1);
+          if (gy === 0)    addSticker(stickerAt(3, last - gz, gx), 0, -stickerOffset, 0, Math.PI / 2, 0, 0, -1, 0);
+          if (gx === 0)    addSticker(stickerAt(4, last - gy, gz), -stickerOffset, 0, 0, 0, -Math.PI / 2, -1, 0, 0);
+          if (gz === 0)    addSticker(stickerAt(5, last - gy, last - gx), 0, 0, -stickerOffset, 0, Math.PI, 0, 0, -1);
+
+          this.cubiesGroup.add(group);
+          this.cubies.push({ gx, gy, gz, cx, cy, cz, group, stickers });
+        }
+      }
+    }
+  }
+
+  // Project a cubeRoot-local 3D point into logical screen pixels (matching Quasar finger coords)
+  _localToScreen(localVec, out2D) {
+    const lw = Math.max(1, this.rs.q.logicalWidth);
+    const lh = Math.max(1, this.rs.q.logicalHeight);
+    this._tmpVecB.copy(localVec).applyMatrix4(this.cubeRoot.matrixWorld);
+    this._tmpVecB.project(this.rs.camera);
+    out2D.x = (this._tmpVecB.x * 0.5 + 0.5) * lw;
+    out2D.y = (-this._tmpVecB.y * 0.5 + 0.5) * lh;
+  }
+
+  // Pure analytic ray-vs-AABB slab test against the idealized NxNxN cube [-N/2, +N/2]^3 in local space
+  _raycastCubie(finger) {
+    const lw = Math.max(1, this.rs.q.logicalWidth);
+    const lh = Math.max(1, this.rs.q.logicalHeight);
+    this._ndc.set((finger.x / lw) * 2 - 1, -(finger.y / lh) * 2 + 1);
+    this.cubeRoot.updateMatrixWorld();
+
+    this._raycaster.setFromCamera(this._ndc, this.rs.camera);
+    this._invCubeMat.copy(this.cubeRoot.matrixWorld).invert();
+    this._rayOrigin.copy(this._raycaster.ray.origin).applyMatrix4(this._invCubeMat);
+    this._rayDir.copy(this._raycaster.ray.direction).transformDirection(this._invCubeMat);
+
+    const n = this.cubeSize;
+    const half = n * 0.5;
+    let tMin = -Infinity;
+    let tMax = Infinity;
+    let hitAxis = -1;
+    let hitSign = 0;
+
+    const orig = [this._rayOrigin.x, this._rayOrigin.y, this._rayOrigin.z];
+    const dir = [this._rayDir.x, this._rayDir.y, this._rayDir.z];
+
+    for (let axis = 0; axis < 3; axis++) {
+      const d = dir[axis];
+      const o = orig[axis];
+      if (Math.abs(d) < 1e-8) {
+        if (o < -half || o > half) return null;
+      } else {
+        let t1 = (-half - o) / d;
+        let t2 = (half - o) / d;
+        let sign = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          sign = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitAxis = axis;
+          hitSign = sign;
+        }
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return null;
+      }
+    }
+
+    if (tMax < 0 || hitAxis < 0) return null;
+    const t = tMin >= 0 ? tMin : tMax;
+    const hx = orig[0] + dir[0] * t;
+    const hy = orig[1] + dir[1] * t;
+    const hz = orig[2] + dir[2] * t;
+
+    this._hitNormal.set(
+      hitAxis === 0 ? hitSign : 0,
+      hitAxis === 1 ? hitSign : 0,
+      hitAxis === 2 ? hitSign : 0
+    );
+
+    const centerOffset = (n - 1) * 0.5;
+    const clampIdx = (v) => Math.max(0, Math.min(n - 1, Math.floor(v + half)));
+    const gx = hitAxis === 0 ? (hitSign > 0 ? n - 1 : 0) : clampIdx(hx);
+    const gy = hitAxis === 1 ? (hitSign > 0 ? n - 1 : 0) : clampIdx(hy);
+    const gz = hitAxis === 2 ? (hitSign > 0 ? n - 1 : 0) : clampIdx(hz);
+
+    const hover = half + 0.08;
+    const cx = hitAxis === 0 ? hitSign * hover : gx - centerOffset;
+    const cy = hitAxis === 1 ? hitSign * hover : gy - centerOffset;
+    const cz = hitAxis === 2 ? hitSign * hover : gz - centerOffset;
+
+    return {
+      pos: [cx, cy, cz],
+      normal: this._hitNormal.clone(),
+      hitAxis,
+      hitSign,
+      grid: [gx, gy, gz],
+      hitPoint: new THREE.Vector3(hx, hy, hz),
+    };
+  }
+
+  _showCubieTarget(hitInfo) {
+    if (!KUDZU_DEBUG_TOUCH || !hitInfo) {
+      this.targetGroup.visible = false;
+      return;
+    }
+    this.targetGroup.position.set(hitInfo.pos[0], hitInfo.pos[1], hitInfo.pos[2]);
+    this.targetGroup.quaternion.setFromUnitVectors(KUDZU_Z_AXIS, hitInfo.normal);
+    this.targetGroup.visible = true;
+  }
+
+  _setMarkerOnGrid(markerGroup, hitAxis, hitSign, normal, gx, gy, gz) {
+    const n = this.cubeSize;
+    if (gx < 0 || gx >= n || gy < 0 || gy >= n || gz < 0 || gz >= n) {
+      markerGroup.visible = false;
+      return;
+    }
+    const half = n * 0.5;
+    const centerOffset = (n - 1) * 0.5;
+    const hover = half + 0.08;
+    const cx = hitAxis === 0 ? hitSign * hover : gx - centerOffset;
+    const cy = hitAxis === 1 ? hitSign * hover : gy - centerOffset;
+    const cz = hitAxis === 2 ? hitSign * hover : gz - centerOffset;
+    markerGroup.position.set(cx, cy, cz);
+    markerGroup.quaternion.setFromUnitVectors(KUDZU_Z_AXIS, normal);
+    markerGroup.visible = true;
+  }
+
+  _clearDiagDrag() {
+    this._diagDrag = null;
+    if (this.targetGroup) this.targetGroup.visible = false;
+    if (this.fwdTargetGroup) this.fwdTargetGroup.visible = false;
+    if (this.bwdTargetGroup) this.bwdTargetGroup.visible = false;
+    if (this._dragSvg) this._dragSvg.style.display = 'none';
+  }
+
+  _beginDiagDrag(hit, finger) {
+    this.cubeRoot.updateMatrixWorld();
+    const { hitAxis, hitPoint } = hit;
+    const a1 = (hitAxis + 1) % 3;
+    const a2 = (hitAxis + 2) % 3;
+
+    const p0 = { x: 0, y: 0 };
+    const p1 = { x: 0, y: 0 };
+    const p2 = { x: 0, y: 0 };
+    const eps = 0.05;
+    this._localToScreen(hitPoint, p0);
+    this._localToScreen(hitPoint.clone().addScaledVector(KUDZU_AXIS_VECS[a1], eps), p1);
+    this._localToScreen(hitPoint.clone().addScaledVector(KUDZU_AXIS_VECS[a2], eps), p2);
+
+    this._diagDrag = {
+      hit,
+      a1,
+      a2,
+      startX: finger.x,
+      startY: finger.y,
+      // Screen-space Jacobian columns: pixels per +1 local cubie step along a1 and a2
+      u1x: (p1.x - p0.x) / eps,
+      u1y: (p1.y - p0.y) / eps,
+      u2x: (p2.x - p0.x) / eps,
+      u2y: (p2.y - p0.y) / eps,
+    };
+
+    this._showCubieTarget(hit);
+    this.fwdTargetGroup.visible = false;
+    this.bwdTargetGroup.visible = false;
+    if (this._dragSvg) this._dragSvg.style.display = 'none';
+  }
+
+  _updateDiagDrag(finger) {
+    const diag = this._diagDrag;
+    if (!diag) return;
+
+    const dx = finger.x - diag.startX;
+    const dy = finger.y - diag.startY;
+    const distPx = Math.hypot(dx, dy);
+
+    if (distPx < 2) {
+      this.fwdTargetGroup.visible = false;
+      this.bwdTargetGroup.visible = false;
+      if (this._dragSvg) this._dragSvg.style.display = 'none';
+      return;
+    }
+
+    const lw = Math.max(1, this.rs.q.logicalWidth);
+    const lh = Math.max(1, this.rs.q.logicalHeight);
+    const ux = dx / distPx;
+    const uy = dy / distPx;
+    const vecLen = 0.5 * Math.min(lw, lh); // half-screen length vector
+
+    const sx = diag.startX;
+    const sy = diag.startY;
+    const fx = sx + ux * vecLen;
+    const fy = sy + uy * vecLen;
+    const bx = sx - ux * vecLen;
+    const by = sy - uy * vecLen;
+
+    // Draw SVG vector anchored at initial touch point
+    if (this._dragSvg) {
+      this._dragSvg.setAttribute('viewBox', `0 0 ${lw} ${lh}`);
+      this._dragSvg.style.display = 'block';
+
+      const setLine = (el, x1, y1, x2, y2) => {
+        el.setAttribute('x1', x1.toFixed(1));
+        el.setAttribute('y1', y1.toFixed(1));
+        el.setAttribute('x2', x2.toFixed(1));
+        el.setAttribute('y2', y2.toFixed(1));
+      };
+      setLine(this._svgFwdBg, sx, sy, fx, fy);
+      setLine(this._svgFwdLine, sx, sy, fx, fy);
+      setLine(this._svgBwdBg, sx, sy, bx, by);
+      setLine(this._svgBwdLine, sx, sy, bx, by);
+
+      // Arrowhead at forward tip
+      const headLen = 18;
+      const headHalfW = 9;
+      const px = -uy;
+      const py = ux;
+      const tipX = fx + ux * 4;
+      const tipY = fy + uy * 4;
+      const baseX = fx - ux * headLen;
+      const baseY = fy - uy * headLen;
+      const p1x = baseX + px * headHalfW;
+      const p1y = baseY + py * headHalfW;
+      const p2x = baseX - px * headHalfW;
+      const p2y = baseY - py * headHalfW;
+      this._svgArrow.setAttribute(
+        'points',
+        `${tipX.toFixed(1)},${tipY.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)} ${p2x.toFixed(1)},${p2y.toFixed(1)}`
+      );
+
+      this._svgAnchor.setAttribute('cx', sx.toFixed(1));
+      this._svgAnchor.setAttribute('cy', sy.toFixed(1));
+    }
+
+    // Invert 2x2 screen Jacobian [u1, u2] to get exact 3D face-plane direction (da1, da2)
+    // Properly accounts for perspective foreshortening at oblique viewing angles
+    const det = diag.u1x * diag.u2y - diag.u2x * diag.u1y;
+    let da1 = 0;
+    let da2 = 0;
+    if (Math.abs(det) > 1e-6) {
+      da1 = (diag.u2y * dx - diag.u2x * dy) / det;
+      da2 = (-diag.u1y * dx + diag.u1x * dy) / det;
+    } else {
+      da1 = dx * diag.u1x + dy * diag.u1y;
+      da2 = dx * diag.u2x + dy * diag.u2y;
+    }
+
+    // Resolve to dominant right-angle neighbor (breaks exact diagonals cleanly)
+    let step1 = 0;
+    let step2 = 0;
+    if (Math.abs(da1) >= Math.abs(da2)) {
+      step1 = da1 >= 0 ? 1 : -1;
+    } else {
+      step2 = da2 >= 0 ? 1 : -1;
+    }
+
+    const { hit, a1, a2 } = diag;
+    const fwdGrid = [hit.grid[0], hit.grid[1], hit.grid[2]];
+    fwdGrid[a1] += step1;
+    fwdGrid[a2] += step2;
+
+    const bwdGrid = [hit.grid[0], hit.grid[1], hit.grid[2]];
+    bwdGrid[a1] -= step1;
+    bwdGrid[a2] -= step2;
+
+    // Highlight forward neighbor in orange and backward neighbor in yellow (hidden if over cube edge)
+    this._setMarkerOnGrid(
+      this.fwdTargetGroup,
+      hit.hitAxis,
+      hit.hitSign,
+      hit.normal,
+      fwdGrid[0],
+      fwdGrid[1],
+      fwdGrid[2]
+    );
+    this._setMarkerOnGrid(
+      this.bwdTargetGroup,
+      hit.hitAxis,
+      hit.hitSign,
+      hit.normal,
+      bwdGrid[0],
+      bwdGrid[1],
+      bwdGrid[2]
+    );
+  }
+
+  // Build 2x2 screen-space Jacobian [u1, u2] at the touched point on the face
+  // Inverting [u1, u2] maps 2D screen drag directly into exact 3D face-plane cubie units (da1, da2)
+  _beginSliceGrab(hit, finger) {
+    this.cubeRoot.updateMatrixWorld();
+    const { hitAxis, hitSign, grid, hitPoint } = hit;
+    const a1 = (hitAxis + 1) % 3;
+    const a2 = (hitAxis + 2) % 3;
+
+    const p0 = { x: 0, y: 0 };
+    const p1 = { x: 0, y: 0 };
+    const p2 = { x: 0, y: 0 };
+    const eps = 0.05;
+    this._localToScreen(hitPoint, p0);
+    this._localToScreen(hitPoint.clone().addScaledVector(KUDZU_AXIS_VECS[a1], eps), p1);
+    this._localToScreen(hitPoint.clone().addScaledVector(KUDZU_AXIS_VECS[a2], eps), p2);
+
+    const u1x = (p1.x - p0.x) / eps;
+    const u1y = (p1.y - p0.y) / eps;
+    const u2x = (p2.x - p0.x) / eps;
+    const u2y = (p2.y - p0.y) / eps;
+
+    this._sliceGrab = {
+      startX: finger.x,
+      startY: finger.y,
+      hitAxis,
+      hitSign,
+      a1,
+      a2,
+      grid,
+      u1x,
+      u1y,
+      u2x,
+      u2y,
+      det: u1x * u2y - u2x * u1y,
+      half: this.cubeSize * 0.5,
+      locked: null,     // { axisIdx, layer, useAxis1, sign }
+      cubies: null,     // array of cubies attached to slicePivot
+      angle: 0,
+      maxDistPx: 0,
+      samples: [{ t: this._clockSec, a: 0 }], // rolling angle history for flick detection
+    };
+  }
+
+  _unlockSliceCandidate(grab) {
+    if (grab.cubies) {
+      for (let i = 0; i < grab.cubies.length; i++) {
+        const c = grab.cubies[i];
+        c.group.position.set(c.cx, c.cy, c.cz);
+        this.cubiesGroup.add(c.group);
+      }
+    }
+    this.slicePivot.rotation.set(0, 0, 0);
+    grab.locked = null;
+    grab.cubies = null;
+    grab.angle = 0;
+  }
+
+  _lockSliceCandidate(grab, locked) {
+    grab.locked = locked;
+    const axisKey = KUDZU_AXIS_NAMES[locked.axisIdx];
+    const gridProp = axisKey === 'x' ? 'gx' : axisKey === 'y' ? 'gy' : 'gz';
+    const sliceCubies = [];
+    for (let i = 0; i < this.cubies.length; i++) {
+      const c = this.cubies[i];
+      if (c[gridProp] === locked.layer) {
+        sliceCubies.push(c);
+        this.slicePivot.add(c.group);
+      }
+    }
+    this.slicePivot.rotation.set(0, 0, 0);
+    grab.cubies = sliceCubies;
+    this._showCubieTarget(null);
+  }
+
+  _updateSliceGrab(finger) {
+    const grab = this._sliceGrab;
+    if (!grab) return;
+
+    const dx = finger.x - grab.startX;
+    const dy = finger.y - grab.startY;
+    const distPx = Math.hypot(dx, dy);
+    if (distPx > grab.maxDistPx) grab.maxDistPx = distPx;
+
+    // Invert 2x2 screen Jacobian [u1, u2] -> exact 3D face-plane displacement (da1, da2) in cubie units
+    let da1 = 0;
+    let da2 = 0;
+    if (Math.abs(grab.det) > 1e-6) {
+      da1 = (grab.u2y * dx - grab.u2x * dy) / grab.det;
+      da2 = (-grab.u1y * dx + grab.u1x * dy) / grab.det;
+    } else {
+      da1 = (dx * grab.u1x + dy * grab.u1y) / Math.max(1e-4, grab.u1x * grab.u1x + grab.u1y * grab.u1y);
+      da2 = (dx * grab.u2x + dy * grab.u2y) / Math.max(1e-4, grab.u2x * grab.u2x + grab.u2y * grab.u2y);
+    }
+
+    const abs1 = Math.abs(da1);
+    const abs2 = Math.abs(da2);
+    const makeLocked = (useAxis1) =>
+      useAxis1
+        ? { axisIdx: grab.a2, layer: grab.grid[grab.a2], useAxis1: true, sign: grab.hitSign }
+        : { axisIdx: grab.a1, layer: grab.grid[grab.a1], useAxis1: false, sign: -grab.hitSign };
+
+    if (!grab.locked) {
+      if (distPx < KUDZU_LOCK_PX) return;
+      this._lockSliceCandidate(grab, makeLocked(abs1 >= abs2));
+    } else if (distPx >= KUDZU_LOCK_PX) {
+      // Allow live aim-correction anytime (even after returning from 180°) ONLY when BOTH
+      // the current slab and the candidate new slab are within < 4° of the initial start
+      const curMag = grab.locked.useAxis1 ? abs1 : abs2;
+      const otherMag = grab.locked.useAxis1 ? abs2 : abs1;
+      const curAngleAbs = curMag / grab.half;
+      const otherAngleAbs = otherMag / grab.half;
+      if (
+        curAngleAbs < KUDZU_UNLOCK_ANGLE &&
+        otherAngleAbs < KUDZU_ALT_UNLOCK_ANGLE &&
+        otherMag > curMag * 1.15
+      ) {
+        const nextUseAxis1 = !grab.locked.useAxis1;
+        this._unlockSliceCandidate(grab);
+        this._lockSliceCandidate(grab, makeLocked(nextUseAxis1));
+        grab.samples = [{ t: this._clockSec, a: 0 }];
+      }
+    }
+
+    const locked = grab.locked;
+    const da = locked.useAxis1 ? da1 : da2;
+    // 1:1 finger-stuck tracking across the first 90°, then 1.6x continuation to a hard stop at ±180°
+    const rawAngle = locked.sign * (da / grab.half);
+    const q = Math.PI / 2;
+    let angle = rawAngle;
+    if (Math.abs(rawAngle) > q) {
+      angle = Math.sign(rawAngle) * (q + (Math.abs(rawAngle) - q) * 1.6);
+    }
+    grab.angle = Math.max(-Math.PI, Math.min(Math.PI, angle));
+    this.slicePivot.rotation[KUDZU_AXIS_NAMES[locked.axisIdx]] = grab.angle;
+
+    // Record timestamped angle sample for smooth flick velocity on release
+    const now = this._clockSec;
+    grab.samples.push({ t: now, a: grab.angle });
+    while (grab.samples.length > 2 && now - grab.samples[0].t > 0.09) {
+      grab.samples.shift();
+    }
+  }
+
+  _releaseSliceGrab() {
+    const grab = this._sliceGrab;
+    this._sliceGrab = null;
+    this._showCubieTarget(null);
+    if (!grab || !grab.locked) return;
+
+    const locked = grab.locked;
+    const angle = grab.angle;
+    const absAngle = Math.abs(angle);
+    const q = Math.PI / 2;
+
+    // Estimate recent angular velocity over the last ~70-90ms for flick gesture
+    let angVel = 0;
+    const samples = grab.samples;
+    if (samples.length >= 2) {
+      const oldest = samples[0];
+      const newest = samples[samples.length - 1];
+      const span = newest.t - oldest.t;
+      if (span > 0.008) {
+        angVel = (newest.a - oldest.a) / span;
+      }
+    }
+
+    let targetQuarterTurns = 0;
+    if (absAngle >= q + KUDZU_SNAP_THRESHOLD) {
+      // Dragged past 90° + 1/3 of second turn (120°): complete full 180° double turn
+      targetQuarterTurns = Math.sign(angle) * 2;
+    } else if (absAngle >= KUDZU_SNAP_THRESHOLD) {
+      // Slow drag past 1/3 threshold (30°): complete 90° turn
+      targetQuarterTurns = Math.sign(angle);
+    } else if (grab.maxDistPx >= KUDZU_FLICK_MIN_PX && Math.abs(angVel) >= KUDZU_FLICK_VEL) {
+      // Quick flick gesture: commit a 90° turn in the flick direction
+      targetQuarterTurns = Math.sign(angVel);
+    }
+
+    this._sliceAnim = {
+      axisIdx: locked.axisIdx,
+      layer: locked.layer,
+      cubies: grab.cubies,
+      angle,
+      targetQuarterTurns,
+      targetAngle: targetQuarterTurns * q,
+    };
+  }
+
+  // Commit exact integer grid indices + exact orthogonal quaternions (zero float drift)
+  _commitSliceAnim(anim) {
+    const { axisIdx, cubies, targetQuarterTurns } = anim;
+    const n = this.cubeSize;
+    const centerOffset = (n - 1) * 0.5;
+
+    if (targetQuarterTurns !== 0) {
+      this._tmpQuat.setFromAxisAngle(
+        KUDZU_AXIS_VECS[axisIdx],
+        targetQuarterTurns * (Math.PI / 2)
+      );
+    }
+
+    for (let i = 0; i < cubies.length; i++) {
+      const c = cubies[i];
+      if (targetQuarterTurns !== 0) {
+        const [ngx, ngy, ngz] = kudzuRotateGridIndex(
+          c.gx,
+          c.gy,
+          c.gz,
+          axisIdx,
+          targetQuarterTurns,
+          n
+        );
+        c.gx = ngx;
+        c.gy = ngy;
+        c.gz = ngz;
+        c.cx = ngx - centerOffset;
+        c.cy = ngy - centerOffset;
+        c.cz = ngz - centerOffset;
+
+        c.group.quaternion.premultiply(this._tmpQuat);
+        kudzuSnapQuaternionExact(c.group.quaternion, this._tmpMat);
+      }
+      c.group.position.set(c.cx, c.cy, c.cz);
+      this.cubiesGroup.add(c.group);
+    }
+
+    this.slicePivot.rotation.set(0, 0, 0);
+    this._sliceAnim = null;
+
+    if (targetQuarterTurns !== 0) {
+      this._serializeCurrentCube();
+      this._saveState();
+    }
+  }
+
+  _startNextScrambleMove() {
+    const n = this.cubeSize;
+    let axisIdx = 0;
+    let layer = 0;
+    let dir = 1;
+    // Pick a fresh slice/move that never immediately undoes the previous move
+    for (let attempt = 0; attempt < 16; attempt++) {
+      axisIdx = (Math.random() * 3) | 0;
+      layer = (Math.random() * n) | 0;
+      dir = Math.random() < 0.5 ? -1 : 1;
+      const prev = this._lastScrambleMove;
+      if (!prev) break;
+      // Always switch axis consecutively so 2x2–5x5 never undo or rigidly rotate on the previous move
+      if (prev.axisIdx !== axisIdx) break;
+    }
+    this._lastScrambleMove = { axisIdx, layer, dir };
+
+    const axisKey = KUDZU_AXIS_NAMES[axisIdx];
+    const gridProp = axisKey === 'x' ? 'gx' : axisKey === 'y' ? 'gy' : 'gz';
+    const sliceCubies = [];
+    for (let i = 0; i < this.cubies.length; i++) {
+      const c = this.cubies[i];
+      if (c[gridProp] === layer) {
+        sliceCubies.push(c);
+        this.slicePivot.add(c.group);
+      }
+    }
+    this.slicePivot.rotation.set(0, 0, 0);
+
+    // Scramble badge increments immediately as the turn begins
+    this._scrambleCount++;
+    if (this._scrambleBadge) {
+      this._scrambleBadge.textContent = String(this._scrambleCount);
+      this._scrambleBadge.style.display = 'inline-block';
+    }
+
+    this._sliceAnim = {
+      axisIdx,
+      layer,
+      cubies: sliceCubies,
+      angle: 0,
+      targetQuarterTurns: dir,
+      targetAngle: dir * (Math.PI / 2),
+      speed: kudzuAutoTurnSpeed(this._scrambleCount),
+      isAuto: true,
+    };
+  }
+
+  _startNextHintMove() {
+    if (!this._hintQueue || this._hintQueue.length === 0) return;
+    const move = this._hintQueue.shift();
+    const { axisIdx, layer, dir } = move;
+
+    const axisKey = KUDZU_AXIS_NAMES[axisIdx];
+    const gridProp = axisKey === 'x' ? 'gx' : axisKey === 'y' ? 'gy' : 'gz';
+    const sliceCubies = [];
+    for (let i = 0; i < this.cubies.length; i++) {
+      const c = this.cubies[i];
+      if (c[gridProp] === layer) {
+        sliceCubies.push(c);
+        this.slicePivot.add(c.group);
+      }
+    }
+    this.slicePivot.rotation.set(0, 0, 0);
+
+    this._hintTurnCount++;
+    this._sliceAnim = {
+      axisIdx,
+      layer,
+      cubies: sliceCubies,
+      angle: 0,
+      targetQuarterTurns: dir,
+      targetAngle: dir * (Math.PI / 2),
+      speed: kudzuAutoTurnSpeed(this._hintTurnCount),
+      isAuto: true,
+      isHint: true,
+    };
+  }
+
+  _forceFinishSlice() {
+    this._clearDiagDrag();
+    this._scrambling = false;
+    this._scrambleFade = 0;
+    this._hinting = false;
+    this._hintFade = 0;
+    this._hintQueue = null;
+    this._hintTurnCount = 0;
+    this._lastScrambleMove = null;
+    if (this._scrambleBtn) this._scrambleBtn.classList.remove('is-on');
+    if (this._scrambleBadge) this._scrambleBadge.style.display = 'none';
+    if (this._hintBtn) this._hintBtn.classList.remove('is-on');
+    if (this._hintBadge) this._hintBadge.style.display = 'none';
+
+    if (this._sliceGrab) {
+      if (this._sliceGrab.locked && this._sliceGrab.cubies) {
+        this._commitSliceAnim({
+          axisIdx: this._sliceGrab.locked.axisIdx,
+          cubies: this._sliceGrab.cubies,
+          targetQuarterTurns: 0,
+        });
+      }
+      this._sliceGrab = null;
+    }
+    if (this._sliceAnim) {
+      this._commitSliceAnim(this._sliceAnim);
+    }
+    this._dragMode = null;
+  }
+
+  _updateCrosshairs(downX, downY, dragX, dragY) {
+    if (!KUDZU_DEBUG_TOUCH || !this._dragSvg) return;
+    const lw = Math.max(1, this.rs.q.logicalWidth);
+    const lh = Math.max(1, this.rs.q.logicalHeight);
+    this._dragSvg.setAttribute('viewBox', `0 0 ${lw} ${lh}`);
+    this._dragSvg.style.display = 'block';
+
+    const setCross = (ch, x, y, visible) => {
+      const disp = visible ? '' : 'none';
+      ch.hBg.style.display = disp;
+      ch.vBg.style.display = disp;
+      ch.h.style.display = disp;
+      ch.v.style.display = disp;
+      ch.dot.style.display = disp;
+      if (!visible) return;
+
+      const xs = x.toFixed(1);
+      const ys = y.toFixed(1);
+      ch.hBg.setAttribute('x1', '0'); ch.hBg.setAttribute('y1', ys);
+      ch.hBg.setAttribute('x2', String(lw)); ch.hBg.setAttribute('y2', ys);
+      ch.h.setAttribute('x1', '0'); ch.h.setAttribute('y1', ys);
+      ch.h.setAttribute('x2', String(lw)); ch.h.setAttribute('y2', ys);
+
+      ch.vBg.setAttribute('x1', xs); ch.vBg.setAttribute('y1', '0');
+      ch.vBg.setAttribute('x2', xs); ch.vBg.setAttribute('y2', String(lh));
+      ch.v.setAttribute('x1', xs); ch.v.setAttribute('y1', '0');
+      ch.v.setAttribute('x2', xs); ch.v.setAttribute('y2', String(lh));
+
+      ch.dot.setAttribute('cx', xs);
+      ch.dot.setAttribute('cy', ys);
+    };
+
+    const dragging = Math.hypot(dragX - downX, dragY - downY) >= 2;
+    setCross(this._crossDown, downX, downY, true);
+    setCross(this._crossDrag, dragX, dragY, dragging);
+  }
+
+  _hideCrosshairs() {
+    this._touchDownPos = null;
+    if (this._dragSvg) this._dragSvg.style.display = 'none';
+  }
+
+  draw(dt) {
+    this.rs.frame(dt, {
+      onUpdate: (delta, touch) => {
+        if (!this.cubeRoot) return;
+        this._clockSec += delta;
+
+        // 1. Update Explode animation:
+        //    - Held: 0.5s cubic ease-out expanding to ~5x5x5 world volume
+        //    - Released: 0.075s linear slam-shut snap-back (no easing)
+        const prevVisual = this._explodeVisual;
+        if (this._exploding) {
+          this._explodeT = Math.min(1, this._explodeT + delta / 0.5);
+          const inv = 1 - this._explodeT;
+          this._explodeVisual = 1 - inv * inv * inv; // cubic ease-out
+        } else if (this._explodeVisual > 0) {
+          this._explodeVisual = Math.max(0, this._explodeVisual - delta / 0.075);
+          this._explodeT = 1 - Math.cbrt(Math.max(0, 1 - this._explodeVisual));
+        }
+
+        if (this._explodeVisual !== prevVisual) {
+          const spacing = 1.0 + this._explodeVisual * this._explodeMaxGap;
+          for (let i = 0; i < this.cubies.length; i++) {
+            const c = this.cubies[i];
+            c.group.position.set(c.cx * spacing, c.cy * spacing, c.cz * spacing);
+          }
+        }
+
+        // 2. Advance active slice snap/scramble/hint animation at constant speed
+        if (this._sliceAnim) {
+          const anim = this._sliceAnim;
+          const diff = anim.targetAngle - anim.angle;
+          const step = (anim.speed || KUDZU_SNAP_SPEED) * delta;
+          if (Math.abs(diff) <= step) {
+            anim.angle = anim.targetAngle;
+            this.slicePivot.rotation[KUDZU_AXIS_NAMES[anim.axisIdx]] = anim.angle;
+            this._commitSliceAnim(anim);
+            // Hint badge updates only once the quarter turn has actually completed
+            if (anim.isHint && this._hintBadge) {
+              const rem = this._hintQueue ? this._hintQueue.length : 0;
+              this._hintBadge.textContent = String(rem);
+              this._hintBadge.style.display = 'inline-block';
+            }
+            if (this._scrambling && this._explodeVisual < 0.05) {
+              this._startNextScrambleMove();
+            } else if (
+              this._hinting &&
+              this._hintQueue &&
+              this._hintQueue.length > 0 &&
+              this._explodeVisual < 0.05
+            ) {
+              this._startNextHintMove();
+            }
+          } else {
+            anim.angle += Math.sign(diff) * step;
+            this.slicePivot.rotation[KUDZU_AXIS_NAMES[anim.axisIdx]] = anim.angle;
+          }
+        } else if (this._scrambling && this._explodeVisual < 0.05) {
+          this._startNextScrambleMove();
+        } else if (
+          this._hinting &&
+          this._hintQueue &&
+          this._hintQueue.length > 0 &&
+          this._explodeVisual < 0.05
+        ) {
+          this._startNextHintMove();
+        }
+
+        // 2b. Persist Scramble and Hint count badges for 2s after release
+        if (!this._scrambling && this._scrambleFade > 0) {
+          this._scrambleFade = Math.max(0, this._scrambleFade - delta);
+          if (this._scrambleFade === 0 && this._scrambleBadge) {
+            this._scrambleBadge.style.display = 'none';
+          }
+        }
+        if (!this._hinting && this._hintFade > 0) {
+          this._hintFade = Math.max(0, this._hintFade - delta);
+          if (this._hintFade === 0 && this._hintBadge) {
+            this._hintBadge.style.display = 'none';
+          }
+        }
+
+        // 3. Single-finger outside-rotate vs. on-cube Jacobian-projected slice drag/flick
+        //    While an auto/scramble/hint slab rotation is underway, disable human slab grabs
+        //    but still allow whole-cube rotation.
+        const fingers = touch && touch.fingers ? touch.fingers : [];
+        const count = fingers.length;
+
+        if (count === 1 && !this._exploding) {
+          const f = fingers[0];
+          if (f.justDown || this._prevTouchCount !== 1) {
+            this._touchDownPos = { x: f.x, y: f.y };
+            this._updateCrosshairs(f.x, f.y, f.x, f.y);
+            const allowSlab =
+              this._explodeVisual < 0.05 &&
+              !this._sliceAnim &&
+              !this._scrambling &&
+              !this._hinting;
+            const hit = allowSlab ? this._raycastCubie(f) : null;
+            if (hit) {
+              this._dragMode = 'slice';
+              this._showCubieTarget(hit);
+              this._beginSliceGrab(hit, f);
+            } else {
+              this._dragMode = 'rotate';
+              this._showCubieTarget(null);
+            }
+          } else {
+            if (!this._touchDownPos) this._touchDownPos = { x: f.x, y: f.y };
+            this._updateCrosshairs(this._touchDownPos.x, this._touchDownPos.y, f.x, f.y);
+            if (this._dragMode === 'rotate') {
+              const rotSpeed = 0.0085;
+              this.desiredYaw += f.dx * rotSpeed;
+              this.desiredPitch = Math.max(
+                -KUDZU_MAX_PITCH,
+                Math.min(KUDZU_MAX_PITCH, this.desiredPitch + f.dy * rotSpeed)
+              );
+            } else if (this._dragMode === 'slice') {
+              this._updateSliceGrab(f);
+            }
+          }
+        } else {
+          if (this._dragMode === 'slice' && this._sliceGrab) {
+            this._releaseSliceGrab();
+          }
+          this._dragMode = null;
+          this._showCubieTarget(null);
+          this._hideCrosshairs();
+        }
+        this._prevTouchCount = count;
+
+        const damp = 1 - Math.exp(-16 * delta);
+        this.yaw += (this.desiredYaw - this.yaw) * damp;
+        this.pitch += (this.desiredPitch - this.pitch) * damp;
+        this.cubeRoot.rotation.set(this.pitch, this.yaw, 0);
+      },
+    });
+  }
+
+  destroy() {
+    this._forceFinishSlice();
+    if (this._dragSvg && this._dragSvg.parentNode) {
+      this._dragSvg.parentNode.removeChild(this._dragSvg);
+      this._dragSvg = null;
+    }
+    if (this.cubieGeo) {
+      this.cubieGeo.dispose();
+      this.cubieGeo = null;
+    }
+    if (this.stickerGeo) {
+      this.stickerGeo.dispose();
+      this.stickerGeo = null;
+    }
+    if (this.plasticMat) {
+      this.plasticMat.dispose();
+      this.plasticMat = null;
+    }
+    if (this.stickerMats) {
+      for (const m of Object.values(this.stickerMats)) m.dispose();
+      this.stickerMats = null;
+    }
+    if (this.targetGeo) {
+      this.targetGeo.dispose();
+      this.targetGeo = null;
+    }
+    if (this.targetRimGeo) {
+      this.targetRimGeo.dispose();
+      this.targetRimGeo = null;
+    }
+    if (this._markerMats) {
+      for (const m of this._markerMats) m.dispose();
+      this._markerMats = null;
+    }
+    this.cubies = [];
+    if (this.rs) {
+      this.rs.destroy();
+      this.rs = null;
+    }
+  }
+}
+
 // --- pulsar-demo/scenes/settings.js ---
 function inlineJson(value) {
   if (value === null || typeof value !== 'object') {
@@ -14249,6 +16702,7 @@ function createPulsarDemo(options = {}) {
     .register('haven', HavenScene, { title: 'Haven — Pulsar Demo', config: { label: 'Haven' } })
     .register('ivy', IvyScene, { title: 'Ivy — Pulsar Demo', config: { label: 'Ivy' } })
     .register('jump', JumpScene, { title: 'Jump — Pulsar Demo', config: { label: 'Jump' } })
+    .register('kudzu', KudzuScene, { title: 'Kudzu — Pulsar Demo', config: { label: 'Kudzu' } })
     .register('settings', SettingsScene, { title: 'Settings — Pulsar Demo', config: { label: 'Settings' } });
 
   return pulsar;
