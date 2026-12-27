@@ -698,6 +698,10 @@ export class FacetScene {
   }
 
   _clearProps() {
+    if (!this.propsGroup) {
+      this._placedPropCount = 0;
+      return;
+    }
     while (this.propsGroup.children.length > 0) {
       this.propsGroup.remove(this.propsGroup.children[0]);
     }
@@ -833,13 +837,14 @@ export class FacetScene {
         fig.update(this._animTime);
       }
     }
-    const baseLine = `${this.gpLabel} · ${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`;
-    const infoLine = this.showFigures
-      ? `${baseLine} · ${this._figures.length} figs · ${this._placedPropCount} props`
-      : baseLine;
-    this.rs.frame(dt, {
-      infoLines: [infoLine],
-    });
+    const infoLines = [
+      this.gpLabel,
+      `${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`,
+    ];
+    if (this.showFigures) {
+      infoLines.push(`${this._figures.length} figs · ${this._placedPropCount} props`);
+    }
+    this.rs.frame(dt, { infoLines });
   }
 
   destroy() {

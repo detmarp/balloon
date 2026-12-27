@@ -93,7 +93,9 @@ export class MenuScene {
   destroy() {
     this._destroyed = true;
     for (const child of this.children) {
-      child.destroy();
+      try {
+        child.destroy();
+      } catch (_) {}
     }
     this.children = [];
   }

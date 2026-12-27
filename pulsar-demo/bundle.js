@@ -13,8 +13,8 @@ return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationB
 })();
 
 // --- pulsar-demo/version.js ---
-const APP_VERSION = 'v127';
-const APP_BUILD_TIME = 1798326835938;
+const APP_VERSION = 'v134';
+const APP_BUILD_TIME = 1798331063132;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -6272,7 +6272,9 @@ class MenuScene {
   destroy() {
     this._destroyed = true;
     for (const child of this.children) {
-      child.destroy();
+      try {
+        child.destroy();
+      } catch (_) {}
     }
     this.children = [];
   }
@@ -8531,6 +8533,10 @@ class FacetScene {
   }
 
   _clearProps() {
+    if (!this.propsGroup) {
+      this._placedPropCount = 0;
+      return;
+    }
     while (this.propsGroup.children.length > 0) {
       this.propsGroup.remove(this.propsGroup.children[0]);
     }
@@ -8666,13 +8672,14 @@ class FacetScene {
         fig.update(this._animTime);
       }
     }
-    const baseLine = `${this.gpLabel} · ${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`;
-    const infoLine = this.showFigures
-      ? `${baseLine} · ${this._figures.length} figs · ${this._placedPropCount} props`
-      : baseLine;
-    this.rs.frame(dt, {
-      infoLines: [infoLine],
-    });
+    const infoLines = [
+      this.gpLabel,
+      `${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`,
+    ];
+    if (this.showFigures) {
+      infoLines.push(`${this._figures.length} figs · ${this._placedPropCount} props`);
+    }
+    this.rs.frame(dt, { infoLines });
   }
 
   destroy() {
@@ -12572,7 +12579,7 @@ class HavenScene {
           fig.update(this._animTime);
         }
       },
-      infoLines: [`Haven · 16×16 · ${this._propCount} props · 4 sentinels`],
+      infoLines: ['Haven · 16×16', `${this._propCount} props · 4 sentinels`],
     });
   }
 
@@ -12583,6 +12590,794 @@ class HavenScene {
       this._disposables = null;
     }
     this._sentinels = [];
+    if (this.rs) {
+      this.rs.destroy();
+      this.rs = null;
+    }
+  }
+}
+
+// --- pulsar-demo/scenes/ivyEarthData.js ---
+// ============================================================================
+// Ivy Earth Biome Data — Lossless RLE-Packed 512x256 Equirectangular Map
+// Source: detmarp/three_next five/data/map_color.png (8 discrete biomes)
+// ============================================================================
+const IVY_EARTH_W = 512;
+const IVY_EARTH_H = 256;
+const IVY_EARTH_BIOMES = [
+  { id: 0, name: "ocean",    hex: "#004c9c", rgb: [0, 76, 156] },
+  { id: 1, name: "ice",      hex: "#ffffff", rgb: [255, 255, 255] },
+  { id: 2, name: "forest",   hex: "#226d11", rgb: [34, 109, 17] },
+  { id: 3, name: "grass",    hex: "#30e242", rgb: [48, 226, 66] },
+  { id: 4, name: "savanna",  hex: "#ed8311", rgb: [237, 131, 17] },
+  { id: 5, name: "desert",   hex: "#e7c269", rgb: [231, 194, 105] },
+  { id: 6, name: "mountain", hex: "#696c64", rgb: [105, 108, 100] },
+  { id: 7, name: "jungle",   hex: "#08a309", rgb: [8, 163, 9] },
+];
+
+const IVY_EARTH_RLE = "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14E2D3G3C3H3C6HC9H3D7ArD7EDA1aC3A19EC1cHC4HD8CD4C2A3C4BdC5B7C3A1xC3DCADED3AeD2AE3AaEC3DCvHDC7DH3D3C8DrC14EG7C4H2CgHC7A3EApD7E2A1aCA1cECHC19HC4HD2H3D8C2A3CD3CDB7CcDH3C3A1xC3D2A3D4AdD2E2A2DEA3C2HE2C4DC14D6HC7DsHCiG4ChAG4DG2C4HCpH2ArD2GD3E2A17C2A1bE2A2E3HCfG2C2D4C3H2C5H2C9HC4HDH4DH3D6A4D7CD3CbD3H2ACD2GCA1tCDC3DA4D5EA8ED3H3D3C6H2ChHC8HD4C4H2C9D6HC5DuHCiG4CgACG5DC5DCmGC2HC2AHC2A3DAiD5EA17CA1kE2HC2H2C7HC2G3CDhHC9HdD6C3ACD5C2D3C7D7H3D5A1uCD4A3D8EA3ED6H3D3C6HDCbH2C4HC7D6C4D2C7D8HC5DuHC4HCbG6C2H2CaAC2G2DbClG3CaD2AiD3EAkE2AfCA1tEH3DH2CG3C4DG3CDhHCiH4D6C2A3D6CD3CD2C3DaH3D3CA1sCD4GA3D9A3D3HC3H3D4C4D8C6HC3H2D3C3DuC3DjED3EDcHC3G3C5G4C4G6C9H3DbCbH2D2HC5G3CaD2AjD2EA2wED2GD2HG3C3EG3C2DjC3H2CcH3C3HD2HC3D3H3D6H3CeH2CAGCA22D7A2ED4C4HC3D3C4DeHC3H2D3C3D12E9D5ED3E2D9C2GC3G7CG5CG9CfHD8C9H2D2HCgGA2HAjFA2xE7DG3C4G3D7C5DaH3D2HCaH2C6H5D3H7DH4CeHA2C2A21D2EDE2AEAD5C6HC3H2DC9D9HC3H2D15EcD3E3DeC2G3CG7D2GeC4HDHC8HD2ED5HC7H3D3CgA2EHEAhEA2yE3C3EC4HC3G3HD6C5DfHC17A3CACECA4DA21EAEA7D5C6HCjHDbC3DrE3D6EdD3E3D7E4D3C2G3C3G8DGcC4D2HC8HD2ED6C6HD7CfA3C2A3jC2EAEC3HC6HD5C6D4CDaHC15A5C2A5CD2C3HDA22E2D7C5H3DHCiDaC3DpE6D3EfD3E3D7E4D3C2G3CDG9EGbH2C3D2HC6H2D3E2D6H2C3D3CkA2ECE2AeEA35C2AC3H2C6H3D2CbDaHC13A2C4A8D3C3HCA22DaHC4D2C9DCcD8C3DkE11D4E5D5G3DGaF2GcD5G3CHD5E4D5H3C3D3CfG2C2EA2C2A3mEC2HC2D3HC5H2D7C6DbHC7A8CtA8C4H3CA1zDdH2C3D2C3GC5DCdDuE11D3E6DaG3DG5F2GcD2ED2G3D5E6D5H5D4CfGC3A3EA3oC5DE2DHCG2CH2D7C7DbC6A3C2A4CsAdCA2CA21DaC6D2CG3C5D7C8DoE2D3E8F3ErD6E2DeGjE5G3EeD2H3D7HC4HD2HC8A4E2A3nC5DED2HG3CG3D2G3DC8DaCcA3CuA4CA6CA24GD9C3HD3B3D2G2C2HD7C3HC4DcGEAD9E4D3E6F3EF3EnD6E2DfGiEmD6ED6C3D4HC7A5E2A3nC4HED4G3CG4DGBGDC9DcCaA2CAC2A2CnDC5A2cD9C3D4C3D2CGC2D7C4HC4D4A4ED2A4D9E4D2E2A2E4F6ECE8F3E8DaG2D6F6EF3GeDFE3F9E9D6E2D5H3D4HC6EA3uC4DED5H2B2GBGB3G5C6DdC8A2C3A2CA2C7HCaE2AECD2ECA2dDaBD5C3DAEC5D5C4H2C3D3EA4ED2E3C4D5E5GEA3E6F5H2E8F3E8D3F2E2D2G3D3E3F6EF4GdFgE6D3E2F3ED4HC3H3DHC5A6EHA7EA3gC4HED7B2GB3GB2G4E2D3CDhC4AC4A2ClA2C3EA2gDjEA3C8DC4H3D4A7DA5C3DaEA4EF2E3F5HCEF3E4F3E8D3E2D4G4D7F3E7G3E2G7FiE2D5E2F3D5HC5HC6A8HGA3nC2G2DED6GB2G3BGB2G4E2D3EDkAC3H3DC5A3C9EA5CEA28CEA8DcEA3ED3EA3EC3G2C5HD7AfCDbA5FbE2F4EhDGD2GD4G9DE5G5E5FnE2D5E2F3D4CdA8C6A3jEC2G3E6DG3EDGB4G3E3D3E2DjA2CD7CeA2gD2H7GED7A2EDA6D5A3EDCGC4HC6D2AhEB2D8A5EFbEF4E9GEGEGD3G5D4G9DF3E2G5FE5F4E6FcEG3DE7D4C3HC4EC2EA8EC6A3jC2G7E3G4EG2BG2BGBG2E7DjA2D5ChA2gD2H8D4BD2EAaED4A5EDG2C2HC6DEAjD5B2GDA6EFaEF6E7G3DG2B3G7D2G8DF4EF2G4FoG3EG4DE5D5CG2HC3EACEA8EDC4A3mC2GdDGB3GBGB2G4E4DqChEA2fDgEAdED5A5GDH2C2G2C2D2A6CH2DEA8G3D4G3A5E3FgE6G3B4G2DG6D4F2E3FaG5FmG3DG4DaGC3GHAeE2A3qC2H3GaDGB4GB4G3E4DqCeEA2iD7E2D6EAfE2D3EA4D5C4D4E4C2H2D4EA4G7D5A5E3FfE7D5B3G7FjG5FgE6G3DfG2C2D2AfEA3qC2H3GcB2G2B6G2E4DuHC7A2lD7E2D5AbDEA7D3AEA2D4E2A3ED6HD6G3DE2G9D5EA3E2FgE3D3G2E2B3GBG4FhG6FG6FdE7DaAD7C3DAfC3A3pD5GcB2G4B4G2E5DoH3EH2C3HD3A2lD7E2D4A3E2A7DEA9EA4D5A4D8E5G4DE2G9D2E3A5E2FdE5D2G3B6G2FeG7BG2B6G7F9E4DbA3D2EAED3EAhC3EA3pD4G3FGeB5GE7D7C4H2D3H3D3C7H3D2A2mCEdAmEA5ED3EA4D5E4FE2G4E3GbEA8E5F8E6D2G2B6G3FeG3BfG2BG2F7E6D8EDEA8D3C2AgC2EA3rD6GfB4G2E8D6C7D2H3D2CaH2DA2mCEcAiE2AE2A7EDEDEA2ED2E3G3E4G4E7G8A8E6F6E9D2B8GFaG5BaGB5GB3G3F5E5D8E3D2A8D2HC3AfC2A3sD6FGdB5G3E7D4CcHCdHE2A2mCE3D3E5AjE4A8ED2EA4EDE2DG3EGE4GF8G7E2A7DF3E2F3E6F3E5B9GF6G6BGB5GBeGBG2F4G4EDgA5E2HC3AeCD2A3tE2D2G2EGE3G8B7GE7D3CsEA2rD2EAEA5E3D3E3D3E3AgEA8ED2AG3EAE3F9G7EGD2ED3GF4EaF3E3GE3BbF3G3BrG5EG4DhA7H4AaEC4DEA3uE4GE5G9B4G3E6D4C8D2CeHD2C2A2rE2A7E2F2D3E2G3DF2EAnEA2EA3E2A3EFbGaD2G3F4EaF2G5B7GBaG2BdG2BGBG3B2G2B2G5EG3DgEA9D3AaCBC4EA3uE4G2E4G6B2G2B2G2E8D4C8H2CcH3D2C2A2rE2A5E3F8G2F5AhE2AgEFdG8FDG3F8E3G4EG5B3D2B4GB12G5DjA9ED3A5EAE3C6EA3vE5F3E3G4B5G2E9D4C7DCeH3D2EA2sE7FhEAuE2A3FeG6FiG4E3G3E3D2GBaG2B3GBGBqG3CDiEA7EDEA6E4HC2ECAEA3zE3F4E2G5BGBG4E6D6C7HCeH2D2A2tE2FG3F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";
+
+let _ivyEarthGridCache = null;
+function ivyGetEarthGrid() {
+  if (_ivyEarthGridCache) return _ivyEarthGridCache;
+  const grid = new Uint8Array(IVY_EARTH_W * IVY_EARTH_H);
+  let out = 0;
+  let i = 0;
+  const n = IVY_EARTH_RLE.length;
+  while (i < n) {
+    const biome = IVY_EARTH_RLE.charCodeAt(i++) - 65;
+    let count = 0;
+    while (i < n) {
+      const ch = IVY_EARTH_RLE.charCodeAt(i);
+      if (ch >= 65 && ch <= 72) break;
+      const d = ch <= 57 ? ch - 48 : ch - 87;
+      count = count * 36 + d;
+      i++;
+    }
+    if (count === 0) count = 1;
+    grid.fill(biome, out, out + count);
+    out += count;
+  }
+  _ivyEarthGridCache = grid;
+  return grid;
+}
+
+// --- pulsar-demo/scenes/ivy.js ---
+// ============================================================================
+// Ivy — Earth Goldberg Sphere Scene (Clean Base Copy of Facet, No Ground Grid)
+// ============================================================================
+
+
+
+
+const IVY_MIN_DEPTH = 0;
+const IVY_MAX_DEPTH = 40;
+const IVY_RADIUS = 0.75;
+
+const IVY_EARTH_MAP_W = 4.64;
+const IVY_EARTH_MAP_H = 2.32;
+const IVY_BIOME_THREE_COLORS = IVY_EARTH_BIOMES.map((b) => new THREE.Color(b.hex));
+
+function ivyClamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function ivyDirToUV(nx, ny, nz) {
+  const lat = Math.asin(ivyClamp(ny, -1, 1));
+  const lon = Math.atan2(nx, nz);
+  const u = ((lon / (2 * Math.PI)) + 0.5 + 1) % 1;
+  const v = 0.5 - lat / Math.PI;
+  return [u, v];
+}
+
+function ivySampleBiomeAtDir(grid, nx, ny, nz) {
+  const [u, v] = ivyDirToUV(nx, ny, nz);
+  const px = Math.floor(u * IVY_EARTH_W) % IVY_EARTH_W;
+  const py = ivyClamp(Math.floor(v * IVY_EARTH_H), 0, IVY_EARTH_H - 1);
+  return grid[py * IVY_EARTH_W + px];
+}
+
+// Multi-sample majority vote (center + midpoints toward vertices) for crisp coastlines at every depth
+function ivySampleFaceBiome(grid, vx, vy, vz, ordered, dualVerts, radius) {
+  const votes = [0, 0, 0, 0, 0, 0, 0, 0];
+  // Weight center sample slightly higher (2 votes) + 1 vote per midpoint toward each corner
+  votes[ivySampleBiomeAtDir(grid, vx, vy, vz)] += 2;
+  const invR = 1 / radius;
+  for (let i = 0; i < ordered.length; i++) {
+    const p = dualVerts[ordered[i]];
+    const mx = vx * 0.5 + p[0] * invR * 0.5;
+    const my = vy * 0.5 + p[1] * invR * 0.5;
+    const mz = vz * 0.5 + p[2] * invR * 0.5;
+    const ml = Math.hypot(mx, my, mz) || 1;
+    votes[ivySampleBiomeAtDir(grid, mx / ml, my / ml, mz / ml)] += 1;
+  }
+  let best = 0;
+  let bestVotes = -1;
+  for (let b = 0; b < 8; b++) {
+    if (votes[b] > bestVotes) {
+      bestVotes = votes[b];
+      best = b;
+    }
+  }
+  return best;
+}
+
+function ivyBuildGoldbergGeometry(depth, radius) {
+  const d = Math.max(0, Math.floor(depth));
+  const isClass2 = (d & 1) === 1;
+  const m = isClass2 ? (d + 1) >> 1 : (d >> 1) + 1;
+  const gpLabel = isClass2 ? `GP(${m},${m})` : `GP(${m},0)`;
+  const earthGrid = ivyGetEarthGrid();
+
+  const yRing = 1 / Math.sqrt(5);
+  const rRing = 2 / Math.sqrt(5);
+  const step = (2 * Math.PI) / 5;
+  const icoVerts = [[0, 1, 0]];
+  for (let i = 0; i < 5; i++) {
+    const a = i * step;
+    icoVerts.push([rRing * Math.sin(a), yRing, rRing * Math.cos(a)]);
+  }
+  for (let i = 0; i < 5; i++) {
+    const a = (i + 0.5) * step;
+    icoVerts.push([rRing * Math.sin(a), -yRing, rRing * Math.cos(a)]);
+  }
+  icoVerts.push([0, -1, 0]);
+
+  const H = Math.sqrt(3) / 2;
+  const icoFaces = [];
+  const icoFaces2D = [];
+  for (let i = 0; i < 5; i++) {
+    const iNext = (i + 1) % 5;
+    icoFaces.push([0, 1 + i, 1 + iNext]);
+    icoFaces2D.push([[i + 0.5, 1.5 * H], [i, 0.5 * H], [i + 1, 0.5 * H]]);
+
+    icoFaces.push([1 + i, 6 + i, 1 + iNext]);
+    icoFaces2D.push([[i, 0.5 * H], [i + 0.5, -0.5 * H], [i + 1, 0.5 * H]]);
+
+    icoFaces.push([6 + i, 6 + iNext, 1 + iNext]);
+    icoFaces2D.push([[i + 0.5, -0.5 * H], [i + 1.5, -0.5 * H], [i + 1, 0.5 * H]]);
+
+    icoFaces.push([11, 6 + iNext, 6 + i]);
+    icoFaces2D.push([[i + 1, -1.5 * H], [i + 1.5, -0.5 * H], [i + 0.5, -0.5 * H]]);
+  }
+
+  let verts = [];
+  const verts2D = [];
+  const vertMap = new Map();
+  const addVert = (x, y, z, x2, y2, allowPlace2D) => {
+    const len = Math.hypot(x, y, z);
+    const nx = x / len;
+    const ny = y / len;
+    const nz = z / len;
+    const key = `${Math.round(nx * 1e5)},${Math.round(ny * 1e5)},${Math.round(nz * 1e5)}`;
+    const existing = vertMap.get(key);
+    if (existing !== undefined) {
+      if (verts2D[existing] === null && allowPlace2D) {
+        verts2D[existing] = [x2, y2];
+      }
+      return existing;
+    }
+    const idx = verts.length;
+    verts.push([nx, ny, nz]);
+    if (ny > 0.9999) verts2D.push([0.5, 1.5 * H]);
+    else if (ny < -0.9999) verts2D.push([1.0, -1.5 * H]);
+    else verts2D.push(allowPlace2D ? [x2, y2] : null);
+    vertMap.set(key, idx);
+    return idx;
+  };
+
+  let primalTris = [];
+  const triCentroids2D = [];
+
+  for (let f = 0; f < icoFaces.length; f++) {
+    const triType = f % 4;
+    const [ia, ib, ic] = icoFaces[f];
+    const A = icoVerts[ia];
+    const B = icoVerts[ib];
+    const C = icoVerts[ic];
+    const [A2, B2, C2] = icoFaces2D[f];
+
+    const grid = new Array(m + 1);
+    const grid2D = new Array(m + 1);
+    for (let i = 0; i <= m; i++) {
+      grid[i] = new Array(m - i + 1);
+      grid2D[i] = new Array(m - i + 1);
+      for (let j = 0; j <= m - i; j++) {
+        const k = m - i - j;
+        const x = (k * A[0] + i * B[0] + j * C[0]) / m;
+        const y = (k * A[1] + i * B[1] + j * C[1]) / m;
+        const z = (k * A[2] + i * B[2] + j * C[2]) / m;
+        const x2 = (k * A2[0] + i * B2[0] + j * C2[0]) / m;
+        const y2 = (k * A2[1] + i * B2[1] + j * C2[1]) / m;
+        const isRightCut =
+          (triType === 0 && i === 0 && j > 0 && j < m) ||
+          (triType === 3 && j === 0 && i > 0 && i < m);
+        grid[i][j] = addVert(x, y, z, x2, y2, !isRightCut);
+        grid2D[i][j] = [x2, y2];
+      }
+    }
+
+    const pushPrimalTri = (i0, j0, i1, j1, i2, j2) => {
+      primalTris.push([grid[i0][j0], grid[i1][j1], grid[i2][j2]]);
+      const q0 = grid2D[i0][j0];
+      const q1 = grid2D[i1][j1];
+      const q2 = grid2D[i2][j2];
+      triCentroids2D.push([(q0[0] + q1[0] + q2[0]) / 3, (q0[1] + q1[1] + q2[1]) / 3]);
+    };
+
+    for (let i = 0; i < m; i++) {
+      for (let j = 0; j < m - i; j++) {
+        pushPrimalTri(i, j, i + 1, j, i, j + 1);
+        if (i + j + 1 < m) {
+          pushPrimalTri(i + 1, j, i + 1, j + 1, i, j + 1);
+        }
+      }
+    }
+  }
+
+  if (isClass2) {
+    const origVertCount = verts.length;
+    const edgeToTri = new Map();
+    const recordDirEdge = (a, b, triIdx) => {
+      edgeToTri.set(a * origVertCount + b, triIdx);
+    };
+
+    for (let t = 0; t < primalTris.length; t++) {
+      const [v0, v1, v2] = primalTris[t];
+      const p0 = verts[v0];
+      const p1 = verts[v1];
+      const p2 = verts[v2];
+      const cx = p0[0] + p1[0] + p2[0];
+      const cy = p0[1] + p1[1] + p2[1];
+      const cz = p0[2] + p1[2] + p2[2];
+      const clen = Math.hypot(cx, cy, cz);
+      verts.push([cx / clen, cy / clen, cz / clen]);
+      verts2D.push(triCentroids2D[t]);
+      recordDirEdge(v0, v1, t);
+      recordDirEdge(v1, v2, t);
+      recordDirEdge(v2, v0, t);
+    }
+
+    const refinedTris = [];
+    for (let t = 0; t < primalTris.length; t++) {
+      const tri = primalTris[t];
+      for (let e = 0; e < 3; e++) {
+        const a = tri[e];
+        const b = tri[(e + 1) % 3];
+        if (a < b) {
+          const tLeft = t;
+          const tRight = edgeToTri.get(b * origVertCount + a);
+          const cLeft = origVertCount + tLeft;
+          const cRight = origVertCount + tRight;
+          refinedTris.push([a, cRight, cLeft]);
+          refinedTris.push([b, cLeft, cRight]);
+        }
+      }
+    }
+    primalTris = refinedTris;
+  }
+
+  const dualVerts = new Array(primalTris.length);
+  const incident = Array.from({ length: verts.length }, () => []);
+
+  for (let t = 0; t < primalTris.length; t++) {
+    const [v0, v1, v2] = primalTris[t];
+    const p0 = verts[v0];
+    const p1 = verts[v1];
+    const p2 = verts[v2];
+    const cx = p0[0] + p1[0] + p2[0];
+    const cy = p0[1] + p1[1] + p2[1];
+    const cz = p0[2] + p1[2] + p2[2];
+    const clen = Math.hypot(cx, cy, cz);
+    dualVerts[t] = [(cx / clen) * radius, (cy / clen) * radius, (cz / clen) * radius];
+
+    incident[v0].push(t);
+    incident[v1].push(t);
+    incident[v2].push(t);
+  }
+
+  const posArr = [];
+  const normArr = [];
+  const colorArr = [];
+  const edgeArr = [];
+  const edgeSet = new Set();
+  const earthEdgeArr = [];
+  const faceBiomes = new Uint8Array(verts.length);
+  let pentCount = 0;
+  let hexCount = 0;
+  const invR = 1 / radius;
+
+  for (let v = 0; v < verts.length; v++) {
+    const ring = incident[v];
+    const n = ring.length;
+    if (n === 5) pentCount++;
+    else if (n === 6) hexCount++;
+
+    const [vx, vy, vz] = verts[v];
+
+    const rx = Math.abs(vy) < 0.9 ? 0 : 1;
+    const ry = Math.abs(vy) < 0.9 ? 1 : 0;
+    const rz = 0;
+    let ux = ry * vz - rz * vy;
+    let uy = rz * vx - rx * vz;
+    let uz = rx * vy - ry * vx;
+    const ulen = Math.hypot(ux, uy, uz);
+    ux /= ulen;
+    uy /= ulen;
+    uz /= ulen;
+    const wx = vy * uz - vz * uy;
+    const wy = vz * ux - vx * uz;
+    const wz = vx * uy - vy * ux;
+
+    const ordered = ring
+      .map((dIdx) => {
+        const p = dualVerts[dIdx];
+        const angle = Math.atan2(p[0] * wx + p[1] * wy + p[2] * wz, p[0] * ux + p[1] * uy + p[2] * uz);
+        return { dIdx, angle };
+      })
+      .sort((a, b) => a.angle - b.angle)
+      .map((item) => item.dIdx);
+
+    const p0 = dualVerts[ordered[0]];
+    const p1 = dualVerts[ordered[1]];
+    const p2 = dualVerts[ordered[2]];
+    const e1x = p1[0] - p0[0], e1y = p1[1] - p0[1], e1z = p1[2] - p0[2];
+    const e2x = p2[0] - p0[0], e2y = p2[1] - p0[1], e2z = p2[2] - p0[2];
+    const crossDot =
+      (e1y * e2z - e1z * e2y) * vx +
+      (e1z * e2x - e1x * e2z) * vy +
+      (e1x * e2y - e1y * e2x) * vz;
+    if (crossDot < 0) ordered.reverse();
+
+    // Sample Earth biome for this face (used on BOTH 3D globe AND flat hex map!)
+    const biomeId = ivySampleFaceBiome(earthGrid, vx, vy, vz, ordered, dualVerts, radius);
+    faceBiomes[v] = biomeId;
+    const c = IVY_BIOME_THREE_COLORS[biomeId];
+
+    let cx = 0, cy = 0, cz = 0;
+    for (let i = 0; i < n; i++) {
+      const p = dualVerts[ordered[i]];
+      cx += p[0];
+      cy += p[1];
+      cz += p[2];
+    }
+    cx /= n;
+    cy /= n;
+    cz /= n;
+
+    let nx = 0, ny = 0, nz = 0;
+    for (let i = 0; i < n; i++) {
+      const a = dualVerts[ordered[i]];
+      const b = dualVerts[ordered[(i + 1) % n]];
+      const ax = a[0] - cx, ay = a[1] - cy, az = a[2] - cz;
+      const bx = b[0] - cx, by = b[1] - cy, bz = b[2] - cz;
+      nx += ay * bz - az * by;
+      ny += az * bx - ax * bz;
+      nz += ax * by - ay * bx;
+    }
+    const nlen = Math.hypot(nx, ny, nz) || 1;
+    nx /= nlen;
+    ny /= nlen;
+    nz /= nlen;
+
+    for (let i = 0; i < n; i++) {
+      const aIdx = ordered[i];
+      const bIdx = ordered[(i + 1) % n];
+      const a = dualVerts[aIdx];
+      const b = dualVerts[bIdx];
+
+      posArr.push(cx, cy, cz, a[0], a[1], a[2], b[0], b[1], b[2]);
+      normArr.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      colorArr.push(c.r, c.g, c.b, c.r, c.g, c.b, c.r, c.g, c.b);
+
+      const lo = aIdx < bIdx ? aIdx : bIdx;
+      const hi = aIdx < bIdx ? bIdx : aIdx;
+      const eKey = lo * dualVerts.length + hi;
+      if (!edgeSet.has(eKey)) {
+        edgeSet.add(eKey);
+        edgeArr.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+      }
+    }
+
+    // Project this face's polygon outline onto the 2:1 Earth map plane (local space)
+    if (Math.abs(vy) > 0.999) {
+      // North/South Pole pentagon: spans full width of the equirectangular map at its cap latitude
+      let vSum = 0;
+      for (let i = 0; i < n; i++) {
+        const p = dualVerts[ordered[i]];
+        const [, vp] = ivyDirToUV(p[0] * invR, p[1] * invR, p[2] * invR);
+        vSum += vp;
+      }
+      const yCap = (0.5 - vSum / n) * IVY_EARTH_MAP_H;
+      const halfW = IVY_EARTH_MAP_W * 0.5;
+      earthEdgeArr.push(-halfW, yCap, 0, halfW, yCap, 0);
+    } else {
+      const [uCenter] = ivyDirToUV(vx, vy, vz);
+      const pts2D = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const p = dualVerts[ordered[i]];
+        let [up, vp] = ivyDirToUV(p[0] * invR, p[1] * invR, p[2] * invR);
+        // Unwrap relative to face center so edge hexes extend cleanly past left/right borders
+        const du = up - uCenter;
+        if (du > 0.5) up -= 1;
+        else if (du < -0.5) up += 1;
+        pts2D[i] = [(up - 0.5) * IVY_EARTH_MAP_W, (0.5 - vp) * IVY_EARTH_MAP_H];
+      }
+      for (let i = 0; i < n; i++) {
+        const a2 = pts2D[i];
+        const b2 = pts2D[(i + 1) % n];
+        earthEdgeArr.push(a2[0], a2[1], 0, b2[0], b2[1], 0);
+      }
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normArr, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colorArr, 3));
+
+  const edgesGeo = new THREE.BufferGeometry();
+  edgesGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgeArr, 3));
+
+  const earthEdgesGeo = new THREE.BufferGeometry();
+  earthEdgesGeo.setAttribute('position', new THREE.Float32BufferAttribute(earthEdgeArr, 3));
+
+  // Vertical interrupted icosahedral flat hex map behind the globe (colored by Earth biomes!)
+  const mapScale = 0.85;
+  const mapCenterX = 2.75;
+  const mapCenterY = 0;
+  const hexR = (isClass2 ? 1 / (3 * m) : 1 / (m * Math.sqrt(3))) * mapScale;
+  const angleOffset = isClass2 ? 0 : Math.PI / 6;
+  const hexOffX = new Array(6);
+  const hexOffY = new Array(6);
+  for (let s = 0; s < 6; s++) {
+    const a = angleOffset + (s * Math.PI) / 3;
+    hexOffX[s] = hexR * Math.cos(a);
+    hexOffY[s] = hexR * Math.sin(a);
+  }
+
+  const mapPosArr = [];
+  const mapNormArr = [];
+  const mapColorArr = [];
+  const mapEdgeArr = [];
+  const mapEdgeSet = new Set();
+
+  for (let v = 0; v < verts.length; v++) {
+    const p2 = verts2D[v];
+    const mx = (p2[0] - mapCenterX) * mapScale;
+    const my = (p2[1] - mapCenterY) * mapScale;
+    const c = IVY_BIOME_THREE_COLORS[faceBiomes[v]];
+
+    for (let s = 0; s < 6; s++) {
+      const sNext = (s + 1) % 6;
+      const ax = mx + hexOffX[s];
+      const ay = my + hexOffY[s];
+      const bx = mx + hexOffX[sNext];
+      const by = my + hexOffY[sNext];
+
+      mapPosArr.push(mx, my, 0, ax, ay, 0, bx, by, 0);
+      mapNormArr.push(0, 0, 1, 0, 0, 1, 0, 0, 1);
+      mapColorArr.push(c.r, c.g, c.b, c.r, c.g, c.b, c.r, c.g, c.b);
+
+      const qax = Math.round(ax * 1e4);
+      const qay = Math.round(ay * 1e4);
+      const qbx = Math.round(bx * 1e4);
+      const qby = Math.round(by * 1e4);
+      const eKey =
+        qax < qbx || (qax === qbx && qay < qby)
+          ? `${qax},${qay}|${qbx},${qby}`
+          : `${qbx},${qby}|${qax},${qay}`;
+      if (!mapEdgeSet.has(eKey)) {
+        mapEdgeSet.add(eKey);
+        mapEdgeArr.push(ax, ay, 0, bx, by, 0);
+      }
+    }
+  }
+
+  const mapGeo = new THREE.BufferGeometry();
+  mapGeo.setAttribute('position', new THREE.Float32BufferAttribute(mapPosArr, 3));
+  mapGeo.setAttribute('normal', new THREE.Float32BufferAttribute(mapNormArr, 3));
+  mapGeo.setAttribute('color', new THREE.Float32BufferAttribute(mapColorArr, 3));
+
+  const mapEdgesGeo = new THREE.BufferGeometry();
+  mapEdgesGeo.setAttribute('position', new THREE.Float32BufferAttribute(mapEdgeArr, 3));
+
+  return {
+    geometry,
+    edgesGeo,
+    earthEdgesGeo,
+    mapGeo,
+    mapEdgesGeo,
+    gpLabel,
+    faceCount: verts.length,
+    pentCount,
+    hexCount,
+  };
+}
+
+function ivyBuildEarthMapTexture() {
+  const grid = ivyGetEarthGrid();
+  const rgba = new Uint8Array(IVY_EARTH_W * IVY_EARTH_H * 4);
+  for (let y = 0; y < IVY_EARTH_H; y++) {
+    const srcRow = y * IVY_EARTH_W;
+    // Flip Y so row 0 (North Pole) lands at v = 1 (+Y top of PlaneGeometry)
+    const dstRow = (IVY_EARTH_H - 1 - y) * IVY_EARTH_W;
+    for (let x = 0; x < IVY_EARTH_W; x++) {
+      const rgb = IVY_EARTH_BIOMES[grid[srcRow + x]].rgb;
+      const o = (dstRow + x) * 4;
+      rgba[o] = rgb[0];
+      rgba[o + 1] = rgb[1];
+      rgba[o + 2] = rgb[2];
+      rgba[o + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(rgba, IVY_EARTH_W, IVY_EARTH_H, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+class IvyScene {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.rs = new Redshift(ctx, {
+      version: APP_VERSION,
+      buildTime: APP_BUILD_TIME,
+      background: '#0b132b', // deep cosmic night-sky indigo
+      cameraTarget: [0, 2, 0],
+      defaultGround: false,
+      embedText: '3D hex Earth',
+    });
+
+    if (this.rs.isEmbed) return;
+
+    const savedDepth =
+      ctx.saved && typeof ctx.saved.depth === 'number' && Number.isFinite(ctx.saved.depth)
+        ? ivyClamp(Math.round(ctx.saved.depth), IVY_MIN_DEPTH, IVY_MAX_DEPTH)
+        : 1;
+    this.depth = savedDepth;
+
+    const initial = ivyBuildGoldbergGeometry(this.depth, IVY_RADIUS);
+    this.geometry = initial.geometry;
+    this.edgesGeo = initial.edgesGeo;
+    this.earthEdgesGeo = initial.earthEdgesGeo;
+    this.mapGeo = initial.mapGeo;
+    this.mapEdgesGeo = initial.mapEdgesGeo;
+    this.gpLabel = initial.gpLabel;
+    this.faceCount = initial.faceCount;
+    this.pentCount = initial.pentCount;
+    this.hexCount = initial.hexCount;
+
+    this.material = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.45,
+      metalness: 0.0,
+      flatShading: false,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+    this.solid = new THREE.Mesh(this.geometry, this.material);
+    this.solid.position.set(0, 2, 0);
+
+    this.edgesMat = new THREE.LineBasicMaterial({
+      color: 0x6b7280,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.edgesLines = new THREE.LineSegments(this.edgesGeo, this.edgesMat);
+    this.edgesLines.scale.setScalar(1.002);
+    this.solid.add(this.edgesLines);
+
+    this.rs.scene.add(this.solid);
+
+    this.mapMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.5,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+    this.flatMap = new THREE.Mesh(this.mapGeo, this.mapMaterial);
+    this.flatMap.position.set(0, 2, -2);
+
+    this.mapEdgesLines = new THREE.LineSegments(this.mapEdgesGeo, this.edgesMat);
+    this.mapEdgesLines.position.z = 0.004;
+    this.flatMap.add(this.mapEdgesLines);
+
+    this.rs.scene.add(this.flatMap);
+
+    // 2:1 Equirectangular Earth color map right above the flat hex map at z = -2
+    this.earthMapTex = ivyBuildEarthMapTexture();
+    this.earthMapGeo = new THREE.PlaneGeometry(IVY_EARTH_MAP_W, IVY_EARTH_MAP_H);
+    this.earthMapMat = new THREE.MeshStandardMaterial({
+      map: this.earthMapTex,
+      roughness: 0.55,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    this.earthMapMesh = new THREE.Mesh(this.earthMapGeo, this.earthMapMat);
+    this.earthMapMesh.position.set(0, 4.55, -2);
+
+    // White projected hex/pentagon outlines overlaid on the Earth color map
+    this.earthEdgesMat = new THREE.LineBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.75,
+    });
+    this.earthEdgesLines = new THREE.LineSegments(this.earthEdgesGeo, this.earthEdgesMat);
+    this.earthEdgesLines.position.z = 0.006;
+    this.earthMapMesh.add(this.earthEdgesLines);
+
+    this.rs.scene.add(this.earthMapMesh);
+
+    this.showEdges = true;
+    this.edgesLines.visible = this.showEdges;
+    this.mapEdgesLines.visible = this.showEdges;
+    this.earthEdgesLines.visible = this.showEdges;
+    this._minusBtn = null;
+    this._plusBtn = null;
+    this._depthValEl = null;
+
+    const depthRow = document.createElement('div');
+    depthRow.className = 'pd-etch-stepper';
+
+    const minusBtn = document.createElement('button');
+    minusBtn.type = 'button';
+    minusBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    minusBtn.textContent = '−';
+    minusBtn.addEventListener('click', () => {
+      this._setDepth(this.depth - 1);
+    });
+    depthRow.appendChild(minusBtn);
+
+    const depthVal = document.createElement('span');
+    depthVal.className = 'pd-etch-step-val';
+    depthVal.textContent = String(this.depth);
+    depthRow.appendChild(depthVal);
+
+    const plusBtn = document.createElement('button');
+    plusBtn.type = 'button';
+    plusBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    plusBtn.textContent = '+';
+    plusBtn.addEventListener('click', () => {
+      this._setDepth(this.depth + 1);
+    });
+    depthRow.appendChild(plusBtn);
+
+    this._minusBtn = minusBtn;
+    this._plusBtn = plusBtn;
+    this._depthValEl = depthVal;
+    this._syncDepthUi();
+    this.rs.addControl(depthRow);
+
+    const edgesBtn = document.createElement('button');
+    edgesBtn.type = 'button';
+    edgesBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
+    edgesBtn.textContent = 'Edges: On';
+    edgesBtn.addEventListener('click', () => {
+      this.showEdges = !this.showEdges;
+      this.edgesLines.visible = this.showEdges;
+      this.mapEdgesLines.visible = this.showEdges;
+      this.earthEdgesLines.visible = this.showEdges;
+      edgesBtn.classList.toggle('is-on', this.showEdges);
+      edgesBtn.textContent = this.showEdges ? 'Edges: On' : 'Edges: Off';
+    });
+    this.rs.addControl(edgesBtn);
+  }
+
+  _syncDepthUi() {
+    if (this._depthValEl) this._depthValEl.textContent = String(this.depth);
+    if (this._minusBtn) this._minusBtn.disabled = this.depth <= IVY_MIN_DEPTH;
+    if (this._plusBtn) this._plusBtn.disabled = this.depth >= IVY_MAX_DEPTH;
+  }
+
+  _setDepth(nextDepth) {
+    const clamped = ivyClamp(Math.round(nextDepth), IVY_MIN_DEPTH, IVY_MAX_DEPTH);
+    if (clamped === this.depth) return;
+    this.depth = clamped;
+    this._syncDepthUi();
+    this.ctx.pulsar.save({ depth: this.depth });
+
+    const next = ivyBuildGoldbergGeometry(this.depth, IVY_RADIUS);
+    const oldGeo = this.geometry;
+    const oldEdgesGeo = this.edgesGeo;
+    const oldEarthEdgesGeo = this.earthEdgesGeo;
+    const oldMapGeo = this.mapGeo;
+    const oldMapEdgesGeo = this.mapEdgesGeo;
+
+    this.geometry = next.geometry;
+    this.edgesGeo = next.edgesGeo;
+    this.earthEdgesGeo = next.earthEdgesGeo;
+    this.mapGeo = next.mapGeo;
+    this.mapEdgesGeo = next.mapEdgesGeo;
+    this.gpLabel = next.gpLabel;
+    this.faceCount = next.faceCount;
+    this.pentCount = next.pentCount;
+    this.hexCount = next.hexCount;
+
+    this.solid.geometry = this.geometry;
+    this.edgesLines.geometry = this.edgesGeo;
+    this.earthEdgesLines.geometry = this.earthEdgesGeo;
+    this.flatMap.geometry = this.mapGeo;
+    this.mapEdgesLines.geometry = this.mapEdgesGeo;
+
+    if (oldGeo) oldGeo.dispose();
+    if (oldEdgesGeo) oldEdgesGeo.dispose();
+    if (oldEarthEdgesGeo) oldEarthEdgesGeo.dispose();
+    if (oldMapGeo) oldMapGeo.dispose();
+    if (oldMapEdgesGeo) oldMapEdgesGeo.dispose();
+  }
+
+  draw(dt) {
+    this.rs.frame(dt, {
+      onUpdate: (delta) => {
+        if (this.solid) {
+          this.solid.rotation.y += ((Math.PI * 2) / 60) * delta;
+        }
+      },
+      infoLines: [
+        this.gpLabel,
+        `${this.faceCount}f (${this.pentCount}p, ${this.hexCount}h)`,
+      ],
+    });
+  }
+
+  destroy() {
+    if (this.earthEdgesGeo) {
+      this.earthEdgesGeo.dispose();
+      this.earthEdgesGeo = null;
+    }
+    if (this.earthEdgesMat) {
+      this.earthEdgesMat.dispose();
+      this.earthEdgesMat = null;
+    }
+    if (this.earthMapGeo) {
+      this.earthMapGeo.dispose();
+      this.earthMapGeo = null;
+    }
+    if (this.earthMapMat) {
+      this.earthMapMat.dispose();
+      this.earthMapMat = null;
+    }
+    if (this.earthMapTex) {
+      this.earthMapTex.dispose();
+      this.earthMapTex = null;
+    }
+    if (this.edgesGeo) {
+      this.edgesGeo.dispose();
+      this.edgesGeo = null;
+    }
+    if (this.edgesMat) {
+      this.edgesMat.dispose();
+      this.edgesMat = null;
+    }
+    if (this.mapGeo) {
+      this.mapGeo.dispose();
+      this.mapGeo = null;
+    }
+    if (this.mapEdgesGeo) {
+      this.mapEdgesGeo.dispose();
+      this.mapEdgesGeo = null;
+    }
+    if (this.mapMaterial) {
+      this.mapMaterial.dispose();
+      this.mapMaterial = null;
+    }
+    if (this.geometry) {
+      this.geometry.dispose();
+      this.geometry = null;
+    }
+    if (this.material) {
+      this.material.dispose();
+      this.material = null;
+    }
     if (this.rs) {
       this.rs.destroy();
       this.rs = null;
@@ -12736,6 +13531,7 @@ function createPulsarDemo(options = {}) {
     .register('facet', FacetScene, { title: 'Facet — Pulsar Demo', config: { label: 'Facet' } })
     .register('gable', GableScene, { title: 'Gable — Pulsar Demo', config: { label: 'Gable' } })
     .register('haven', HavenScene, { title: 'Haven — Pulsar Demo', config: { label: 'Haven' } })
+    .register('ivy', IvyScene, { title: 'Ivy — Pulsar Demo', config: { label: 'Ivy' } })
     .register('settings', SettingsScene, { title: 'Settings — Pulsar Demo', config: { label: 'Settings' } });
 
   return pulsar;

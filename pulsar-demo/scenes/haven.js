@@ -119,7 +119,7 @@ export class HavenScene {
           fig.update(this._animTime);
         }
       },
-      infoLines: [`Haven · 16×16 · ${this._propCount} props · 4 sentinels`],
+      infoLines: ['Haven · 16×16', `${this._propCount} props · 4 sentinels`],
     });
   }
 
