@@ -273,27 +273,33 @@ export class Redshift {
       this.controlsEl.style.display = 'contents';
       hud.appendChild(this.controlsEl);
 
-      const resetLookBtn = document.createElement('button');
-      resetLookBtn.type = 'button';
-      resetLookBtn.className = 'pd-etch-btn';
-      resetLookBtn.textContent = 'Reset Look';
-      resetLookBtn.addEventListener('click', () => {
-        this.resetLook();
-      });
-      hud.appendChild(resetLookBtn);
+      const showResetButtons = options.showResetButtons !== undefined ? options.showResetButtons : true;
+      if (showResetButtons) {
+        const resetLookBtn = document.createElement('button');
+        resetLookBtn.type = 'button';
+        resetLookBtn.className = 'pd-etch-btn';
+        resetLookBtn.textContent = 'Reset Look';
+        resetLookBtn.addEventListener('click', () => {
+          this.resetLook();
+        });
+        hud.appendChild(resetLookBtn);
 
-      const resetCamBtn = document.createElement('button');
-      resetCamBtn.type = 'button';
-      resetCamBtn.className = 'pd-etch-btn';
-      resetCamBtn.textContent = 'Reset Cam';
-      resetCamBtn.addEventListener('click', () => {
-        this.resetCamera();
-      });
-      hud.appendChild(resetCamBtn);
+        const resetCamBtn = document.createElement('button');
+        resetCamBtn.type = 'button';
+        resetCamBtn.className = 'pd-etch-btn';
+        resetCamBtn.textContent = 'Reset Cam';
+        resetCamBtn.addEventListener('click', () => {
+          this.resetCamera();
+        });
+        hud.appendChild(resetCamBtn);
+      }
 
-      this.infoEl = document.createElement('pre');
-      this.infoEl.className = 'pd-etch-info';
-      hud.appendChild(this.infoEl);
+      const showInfo = options.showInfo !== undefined ? options.showInfo : true;
+      if (showInfo) {
+        this.infoEl = document.createElement('pre');
+        this.infoEl.className = 'pd-etch-info';
+        hud.appendChild(this.infoEl);
+      }
 
       this.hudEl = hud;
       ctx.el.appendChild(hud);
