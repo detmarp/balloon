@@ -51,7 +51,7 @@ const MOUSE_BODIES = {
       defaultOn: true,
       innerScale: 1.35,
       outerScale: 2.3,
-      tiltOffset: 0.32,
+      tiltOffset: 0,
       color: '#d8c39b',
       opacity: 0.78,
       segments: 72,
@@ -113,17 +113,177 @@ export class MouseScene {
     this._time = 0;
     this._activeBody = null;
     this._secondaryOn = true;
+    this._camMode = 'free'; // 'free' | 'picker' | 'standing'
+    this._selectedHexDir = new THREE.Vector3(0, 1, 0);
+    this._raycaster = new THREE.Raycaster();
+    this._standLocalPos = new THREE.Vector3(0, 1, 0);
+    this._standLocalUp = new THREE.Vector3(0, 1, 0);
+    this._standPrevWorldQuat = new THREE.Quaternion();
+    this._standWorldPos = new THREE.Vector3();
+    this._standWorldUp = new THREE.Vector3();
+    this._standWorldQuat = new THREE.Quaternion();
+    this._standDeltaQuat = new THREE.Quaternion();
+    this._standInvPrevQuat = new THREE.Quaternion();
+    this._pickDownX = 0;
+    this._pickDownY = 0;
+    this._pickLastX = 0;
+    this._pickLastY = 0;
+    this._pickActive = false;
 
     // Collapsible right-hand submenu sections (min view vs expanded max view)
+    this._sections = [];
+    this._menusVisible = true;
     this._buildSceneSection();
     this._buildObjectSection();
     this._buildSecondarySection();
+    this._buildTopMenuControls();
 
     // Instant touch/pointer press feedback for iPad/iOS buttons
     this._bindPressFeedback();
 
     // Show Earth on startup
     this._mountBody('earth');
+  }
+
+  _buildTopMenuControls() {
+    if (!this.rs || !this.rs.hudEl) return;
+    const hud = this.rs.hudEl;
+    const nav = hud.querySelector('.pd-etch-nav');
+    if (!nav) return;
+
+    const backBtn = nav.querySelector('.pd-etch-back');
+    if (backBtn) {
+      backBtn.classList.add('pd-mouse-back-left');
+    }
+
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.className = 'pd-etch-btn pd-etch-step-btn pd-etch-toggle is-on';
+    menuBtn.textContent = '☰';
+    menuBtn.setAttribute('aria-label', 'Toggle menus');
+    menuBtn.addEventListener('click', () => {
+      this._menusVisible = !this._menusVisible;
+      hud.classList.toggle('pd-mouse-menus-hidden', !this._menusVisible);
+      menuBtn.classList.toggle('is-on', this._menusVisible);
+    });
+    nav.appendChild(menuBtn);
+    this._menuToggleBtn = menuBtn;
+  }
+
+  _uniformHexDiameter(level, radius) {
+    const m = Math.max(0, Math.floor(level)) + 1;
+    const faceCount = 10 * m * m + 2;
+    // Equal-area regular hexagon diameter = 2 * circumradius
+    return 2 * radius * Math.sqrt((4 * Math.PI) / (faceCount * (3 * Math.sqrt(3) * 0.5)));
+  }
+
+  _updatePickerTouch(touch) {
+    const fingers = touch.fingers;
+    if (fingers.length === 1) {
+      const f = fingers[0];
+      if (f.justDown) {
+        this._pickDownX = this._pickLastX = f.x;
+        this._pickDownY = this._pickLastY = f.y;
+        this._pickActive = true;
+      } else if (this._pickActive) {
+        this._pickLastX = f.x;
+        this._pickLastY = f.y;
+      }
+    } else if (fingers.length === 0 && this._pickActive) {
+      this._pickActive = false;
+      if (Math.hypot(this._pickLastX - this._pickDownX, this._pickLastY - this._pickDownY) <= 12) {
+        this._pickAtLogical(this._pickLastX, this._pickLastY);
+      }
+    } else if (fingers.length > 1) {
+      this._pickActive = false;
+    }
+  }
+
+  _findNearestFace(faces, localDir) {
+    let best = null;
+    let bestDot = -Infinity;
+    for (let i = 0; i < faces.length; i++) {
+      const n = faces[i].normal;
+      const d = n[0] * localDir.x + n[1] * localDir.y + n[2] * localDir.z;
+      if (d > bestDot) {
+        bestDot = d;
+        best = faces[i];
+      }
+    }
+    return best;
+  }
+
+  _enterStandingOnFace(body, face, keepLook = false) {
+    if (!body || !face) return;
+    const eyeHeight = 0.1 * this._uniformHexDiameter(this._currentLevel, body.def.radius);
+    const up = new THREE.Vector3(face.normal[0], face.normal[1], face.normal[2]).normalize();
+    this._standLocalUp.copy(up);
+    this._standLocalPos.set(
+      face.center[0] + up.x * eyeHeight,
+      face.center[1] + up.y * eyeHeight,
+      face.center[2] + up.z * eyeHeight
+    );
+    this._selectedHexDir.copy(up);
+
+    body.root.updateMatrixWorld(true);
+    body.mesh.getWorldQuaternion(this._standWorldQuat);
+    this._standPrevWorldQuat.copy(this._standWorldQuat);
+
+    this._standWorldPos.copy(this._standLocalPos);
+    body.mesh.localToWorld(this._standWorldPos);
+    this._standWorldUp.copy(this._standLocalUp).applyQuaternion(this._standWorldQuat).normalize();
+
+    let lookDir;
+    if (keepLook && this.rs.povLookDir.lengthSq() > 1e-6) {
+      lookDir = this.rs.povLookDir.clone().normalize();
+    } else {
+      const ref = Math.abs(up.y) > 0.99 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+      const east = new THREE.Vector3().crossVectors(ref, up).normalize();
+      const north = new THREE.Vector3().crossVectors(up, east).normalize();
+      lookDir = north.applyQuaternion(this._standWorldQuat).normalize();
+    }
+
+    this._setCameraMode('standing');
+    if (this.rs && this.rs.camera) {
+      this.rs.camera.near = Math.max(0.01, Math.min(0.2, eyeHeight * 0.25));
+      this.rs.camera.updateProjectionMatrix();
+    }
+    this.rs.setPov(this._standWorldPos, this._standWorldUp, lookDir);
+  }
+
+  _updateStandingCamera(body) {
+    if (!body || !body.mesh || !this.rs) return;
+    body.root.updateMatrixWorld(true);
+    body.mesh.getWorldQuaternion(this._standWorldQuat);
+
+    // Rotate the current POV look direction by the planet's frame rotation delta
+    this._standInvPrevQuat.copy(this._standPrevWorldQuat).invert();
+    this._standDeltaQuat.multiplyQuaternions(this._standWorldQuat, this._standInvPrevQuat);
+    this.rs.povLookDir.applyQuaternion(this._standDeltaQuat).normalize();
+    this._standPrevWorldQuat.copy(this._standWorldQuat);
+
+    this._standWorldPos.copy(this._standLocalPos);
+    body.mesh.localToWorld(this._standWorldPos);
+    this._standWorldUp.copy(this._standLocalUp).applyQuaternion(this._standWorldQuat).normalize();
+
+    this.rs.povPos.copy(this._standWorldPos);
+    this.rs.povUp.copy(this._standWorldUp);
+  }
+
+  _pickAtLogical(lx, ly) {
+    const body = this._activeBody;
+    if (!body || !body.mesh || !body.faces || !this.rs.q) return;
+    const lw = Math.max(1, this.rs.q.logicalWidth);
+    const lh = Math.max(1, this.rs.q.logicalHeight);
+    const ndc = new THREE.Vector2((lx / lw) * 2 - 1, -(ly / lh) * 2 + 1);
+    body.root.updateMatrixWorld(true);
+    this._raycaster.setFromCamera(ndc, this.rs.camera);
+    const hits = this._raycaster.intersectObject(body.mesh, false);
+    if (!hits.length) return;
+    const localPt = body.mesh.worldToLocal(hits[0].point.clone()).normalize();
+    const face = this._findNearestFace(body.faces, localPt);
+    if (!face) return;
+    this._enterStandingOnFace(body, face, false);
   }
 
   _bindPressFeedback() {
@@ -160,12 +320,27 @@ export class MouseScene {
     hdr.type = 'button';
     hdr.className = 'pd-etch-btn pd-mouse-section-hdr';
     let isExpanded = Boolean(expanded);
+    let curTitle = title;
     const syncHeader = () => {
-      hdr.textContent = `${isExpanded ? '−' : '+'} ${title}`;
+      hdr.textContent = `${isExpanded ? '−' : '+'} ${curTitle}`;
       wrap.classList.toggle('is-expanded', isExpanded);
     };
+    const section = {
+      wrap,
+      hdr,
+      body: null,
+      maxWrap: null,
+      setExpanded: (v) => { isExpanded = Boolean(v); syncHeader(); },
+      setTitle: (t) => { curTitle = t; syncHeader(); },
+    };
     hdr.addEventListener('click', () => {
-      isExpanded = !isExpanded;
+      const next = !isExpanded;
+      if (next && this._sections) {
+        for (const other of this._sections) {
+          if (other !== section) other.setExpanded(false);
+        }
+      }
+      isExpanded = next;
       syncHeader();
     });
     syncHeader();
@@ -179,9 +354,13 @@ export class MouseScene {
     for (const el of max) maxWrap.appendChild(el);
     body.appendChild(maxWrap);
 
+    section.body = body;
+    section.maxWrap = maxWrap;
+
     wrap.append(hdr, body);
     this.rs.addControl(wrap);
-    return { wrap, hdr, body, maxWrap, setExpanded: (v) => { isExpanded = Boolean(v); syncHeader(); } };
+    if (this._sections) this._sections.push(section);
+    return section;
   }
 
   _buildSceneSection() {
@@ -190,8 +369,18 @@ export class MouseScene {
     resetCamBtn.className = 'pd-etch-btn';
     resetCamBtn.textContent = 'Reset Cam';
     resetCamBtn.addEventListener('click', () => {
+      this._setCameraMode('free');
       this.rs.resetCamera();
     });
+
+    const pickerBtn = document.createElement('button');
+    pickerBtn.type = 'button';
+    pickerBtn.className = 'pd-etch-btn pd-etch-toggle';
+    pickerBtn.textContent = 'Picker';
+    pickerBtn.addEventListener('click', () => {
+      this._setCameraMode(this._camMode === 'picker' ? 'free' : 'picker');
+    });
+    this._pickerBtn = pickerBtn;
 
     const backfillBtn = document.createElement('button');
     backfillBtn.type = 'button';
@@ -204,6 +393,7 @@ export class MouseScene {
       const amb = this._backfillOn ? MOUSE_AMBIENT_ON : MOUSE_AMBIENT_OFF;
       this.ambientLight.color.setHex(amb.color);
       this.ambientLight.intensity = amb.intensity;
+      this._syncEffectUi();
     });
     this._backfillBtn = backfillBtn;
 
@@ -216,9 +406,27 @@ export class MouseScene {
 
     this._sceneSection = this._createSection('Scene', {
       min: [resetCamBtn],
-      max: [backfillBtn, camInfoEl],
+      max: [pickerBtn, backfillBtn, camInfoEl],
       expanded: false,
     });
+  }
+
+  _setCameraMode(mode) {
+    this._camMode = mode;
+    this._pickActive = false;
+    if (this._pickerBtn) {
+      this._pickerBtn.classList.toggle('is-on', mode === 'picker');
+    }
+    if (!this.rs) return;
+    if (mode === 'standing') {
+      this.rs.setCameraMode('pov');
+    } else {
+      this.rs.setCameraMode('orbit');
+      if (this.rs.camera && this.rs.camera.near !== 0.2) {
+        this.rs.camera.near = 0.2;
+        this.rs.camera.updateProjectionMatrix();
+      }
+    }
   }
 
   _buildObjectSection() {
@@ -248,11 +456,23 @@ export class MouseScene {
     nextBtn.textContent = '>';
     nextBtn.addEventListener('click', () => stepObject(1));
 
-    stepRow.append(prevBtn, nextBtn);
+    const pickWrap = document.createElement('div');
+    pickWrap.className = 'pd-etch-btn';
+    pickWrap.style.position = 'relative';
+    pickWrap.style.overflow = 'hidden';
+    pickWrap.style.padding = '8px 14px';
+    pickWrap.textContent = 'Body ↕';
 
     const select = document.createElement('select');
     select.className = 'pd-mouse-select';
-    select.setAttribute('aria-label', 'Object');
+    select.setAttribute('aria-label', 'Pick object');
+    select.style.position = 'absolute';
+    select.style.inset = '0';
+    select.style.width = '100%';
+    select.style.height = '100%';
+    select.style.minWidth = '0';
+    select.style.opacity = '0';
+    select.style.cursor = 'pointer';
     for (const key of keys) {
       const opt = document.createElement('option');
       opt.value = key;
@@ -264,12 +484,136 @@ export class MouseScene {
       this._mountBody(select.value);
     });
     this._objectSelect = select;
+    pickWrap.appendChild(select);
+
+    stepRow.append(prevBtn, pickWrap, nextBtn);
+
+    const gpRow = document.createElement('div');
+    gpRow.className = 'pd-etch-stepper';
+
+    const gpPrevBtn = document.createElement('button');
+    gpPrevBtn.type = 'button';
+    gpPrevBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    gpPrevBtn.textContent = '<';
+    gpPrevBtn.addEventListener('click', () => this._setLevel(this._currentLevel - 1));
+
+    const gpValBtn = document.createElement('button');
+    gpValBtn.type = 'button';
+    gpValBtn.className = 'pd-etch-btn';
+    gpValBtn.style.padding = '8px 10px';
+    gpValBtn.style.fontSize = '14px';
+    gpValBtn.textContent = 'GP(1,0)';
+    gpValBtn.addEventListener('click', () => {
+      const def = MOUSE_BODIES[this._currentBodyName];
+      if (def) this._setLevel(def.level);
+    });
+
+    const gpNextBtn = document.createElement('button');
+    gpNextBtn.type = 'button';
+    gpNextBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    gpNextBtn.textContent = '>';
+    gpNextBtn.addEventListener('click', () => this._setLevel(this._currentLevel + 1));
+
+    gpRow.append(gpPrevBtn, gpValBtn, gpNextBtn);
+    this._gpPrevBtn = gpPrevBtn;
+    this._gpValBtn = gpValBtn;
+    this._gpNextBtn = gpNextBtn;
+
+    const faceInfoEl = document.createElement('pre');
+    faceInfoEl.className = 'pd-etch-info';
+    faceInfoEl.style.fontSize = '11px';
+    faceInfoEl.style.padding = '6px 8px';
+    this._faceInfoEl = faceInfoEl;
+
+    const rotateBtn = document.createElement('button');
+    rotateBtn.type = 'button';
+    rotateBtn.className = 'pd-etch-btn pd-etch-toggle';
+    rotateBtn.textContent = 'Rotate: On';
+    rotateBtn.addEventListener('click', () => {
+      this._rotateOn = !this._rotateOn;
+      this._syncRotateUi();
+    });
+    this._rotateBtn = rotateBtn;
+
+    const earthSunsetBtn = document.createElement('button');
+    earthSunsetBtn.type = 'button';
+    earthSunsetBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
+    earthSunsetBtn.textContent = 'Sunset: On';
+    earthSunsetBtn.addEventListener('click', () => {
+      this._earthSunsetOn = !this._earthSunsetOn;
+      this._syncEffectUi();
+    });
+    this._earthSunsetBtn = earthSunsetBtn;
 
     this._objectSection = this._createSection('Object', {
-      min: [stepRow, select],
-      max: [],
+      min: [stepRow],
+      max: [gpRow, faceInfoEl, rotateBtn, earthSunsetBtn],
       expanded: false,
     });
+  }
+
+  _syncRotateUi() {
+    if (!this._rotateBtn) return;
+    this._rotateBtn.textContent = this._rotateOn ? 'Rotate: On' : 'Rotate: Off';
+    this._rotateBtn.classList.toggle('is-on', Boolean(this._rotateOn));
+  }
+
+  _syncEffectUi() {
+    if (this._earthSunsetOn === undefined) this._earthSunsetOn = true;
+    if (this._cloudSunsetOn === undefined) this._cloudSunsetOn = true;
+    if (this._ringShadowOn === undefined) this._ringShadowOn = true;
+
+    const isEarth = this._currentBodyName === 'earth';
+    if (this._earthSunsetBtn) {
+      this._earthSunsetBtn.style.display = isEarth ? '' : 'none';
+      this._earthSunsetBtn.textContent = this._earthSunsetOn ? 'Sunset: On' : 'Sunset: Off';
+      this._earthSunsetBtn.classList.toggle('is-on', Boolean(this._earthSunsetOn));
+    }
+
+    const sec = this._activeBody && this._activeBody.def ? this._activeBody.def.secondary : null;
+    if (this._secondaryEffectBtn) {
+      if (sec && sec.type === 'clouds') {
+        this._secondaryEffectBtn.style.display = '';
+        this._secondaryEffectBtn.textContent = this._cloudSunsetOn ? 'Sunset: On' : 'Sunset: Off';
+        this._secondaryEffectBtn.classList.toggle('is-on', Boolean(this._cloudSunsetOn));
+      } else if (sec && sec.type === 'rings') {
+        this._secondaryEffectBtn.style.display = '';
+        this._secondaryEffectBtn.textContent = this._ringShadowOn ? 'Shadow: On' : 'Shadow: Off';
+        this._secondaryEffectBtn.classList.toggle('is-on', Boolean(this._ringShadowOn));
+      } else {
+        this._secondaryEffectBtn.style.display = 'none';
+      }
+    }
+
+    if (this._activeBody && this._activeBody.setEffects) {
+      this._activeBody.setEffects({
+        earthSunset: this._earthSunsetOn,
+        cloudSunset: this._cloudSunsetOn,
+        ringShadow: this._ringShadowOn,
+        backfillOn: this._backfillOn,
+      });
+    }
+  }
+
+  _syncLevelUi() {
+    if (!this._gpValBtn) return;
+    const lvl = this._currentLevel || 0;
+    const m = lvl + 1;
+    const total = 10 * m * m + 2;
+    const hex = total - 12;
+    this._gpValBtn.textContent = `GP(${m},0)`;
+    if (this._gpPrevBtn) this._gpPrevBtn.disabled = lvl <= 0;
+    if (this._gpNextBtn) this._gpNextBtn.disabled = lvl >= 49;
+    if (this._faceInfoEl) {
+      this._faceInfoEl.textContent = `faces  ${total}\nhex    ${hex}\npent   12`;
+    }
+  }
+
+  _setLevel(level) {
+    if (!this._currentBodyName) return;
+    const clamped = Math.max(0, Math.min(49, Math.floor(level)));
+    if (clamped === this._currentLevel) return;
+    this._mountBody(this._currentBodyName, clamped, true);
   }
 
   _buildSecondarySection() {
@@ -287,8 +631,23 @@ export class MouseScene {
     });
     this._secondaryToggleBtn = toggleBtn;
 
+    const effectBtn = document.createElement('button');
+    effectBtn.type = 'button';
+    effectBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
+    effectBtn.textContent = 'Sunset: On';
+    effectBtn.addEventListener('click', () => {
+      const sec = this._activeBody && this._activeBody.def ? this._activeBody.def.secondary : null;
+      if (sec && sec.type === 'clouds') {
+        this._cloudSunsetOn = !this._cloudSunsetOn;
+      } else if (sec && sec.type === 'rings') {
+        this._ringShadowOn = !this._ringShadowOn;
+      }
+      this._syncEffectUi();
+    });
+    this._secondaryEffectBtn = effectBtn;
+
     this._secondarySection = this._createSection('Secondary', {
-      min: [labelEl, toggleBtn],
+      min: [labelEl, toggleBtn, effectBtn],
       max: [],
       expanded: false,
     });
@@ -308,11 +667,16 @@ export class MouseScene {
     if (this._activeBody.secondaryMesh) {
       this._activeBody.secondaryMesh.visible = this._secondaryOn;
     }
+    this._syncEffectUi();
   }
 
-  _mountBody(name) {
+  _mountBody(name, levelOverride = null, keepCamera = false) {
     const def = MOUSE_BODIES[name];
     if (!def) return;
+
+    const prevRotY = keepCamera && this._activeBody ? this._activeBody.root.rotation.y : 0;
+    const prevSecondaryOn = keepCamera ? this._secondaryOn : null;
+    const prevRotateOn = keepCamera ? this._rotateOn : null;
 
     if (this._activeBody) {
       this.rs.scene.remove(this._activeBody.root);
@@ -320,19 +684,38 @@ export class MouseScene {
       this._activeBody = null;
     }
 
-    const body = this._buildBody(def);
+    const effectiveLevel = levelOverride !== null
+      ? Math.max(0, Math.min(49, Math.floor(levelOverride)))
+      : def.level;
+    const buildDef = { ...def, level: effectiveLevel };
+    const body = this._buildBody(buildDef);
     if (!body) return;
     body.def = def;
+    body.root.rotation.y = prevRotY;
 
+    this._currentBodyName = name;
+    this._currentLevel = effectiveLevel;
     this._activeBody = body;
-    this._secondaryOn = def.secondary ? Boolean(def.secondary.defaultOn) : false;
+    this._secondaryOn = prevSecondaryOn !== null
+      ? prevSecondaryOn
+      : (def.secondary ? Boolean(def.secondary.defaultOn) : false);
+    this._rotateOn = prevRotateOn !== null ? prevRotateOn : def.spinSeconds > 0;
     this.rs.scene.add(body.root);
     if (this._objectSelect) this._objectSelect.value = name;
+    if (this._objectSection) this._objectSection.setTitle(def.label);
+    this._syncLevelUi();
+    this._syncRotateUi();
     this._syncSecondaryUi();
 
-    const r0 = Math.hypot(0, 20, 40);
-    this.rs.desiredTarget.set(0, 0, 0);
-    this.rs.desiredRadius = def.cameraRadius !== null ? def.cameraRadius : r0;
+    if (keepCamera && this._camMode === 'standing') {
+      const face = this._findNearestFace(body.faces, this._selectedHexDir);
+      if (face) this._enterStandingOnFace(body, face, true);
+    } else if (!keepCamera) {
+      this._setCameraMode('free');
+      const r0 = Math.hypot(0, 20, 40);
+      this.rs.desiredTarget.set(0, 0, 0);
+      this.rs.desiredRadius = def.cameraRadius !== null ? def.cameraRadius : r0;
+    }
   }
 
   _buildBody(def) {
@@ -359,16 +742,119 @@ export class MouseScene {
     disposables.push(built.geometry, built.edgesGeo);
 
     let mainMat = null;
-    if (s.type === 'earthBiomes' || s.type === 'bands') {
-      mainMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        vertexColors: true,
-        roughness: s.roughness,
-        metalness: s.metalness,
+    let earthMat = null;
+    let saturnMat = null;
+    let ringMat = null;
+    const ambInit = this._backfillOn ? MOUSE_AMBIENT_ON : MOUSE_AMBIENT_OFF;
+    const ambCol = new THREE.Color(ambInit.color).multiplyScalar(ambInit.intensity);
+    const backCol = new THREE.Color(0x64748b).multiplyScalar(this._backfillOn ? 0.95 : 0.0);
+
+    if (s.type === 'earthBiomes') {
+      earthMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uSunDir: { value: MOUSE_SUN_DIR.clone() },
+          uAmbient: { value: ambCol.clone() },
+          uBackfill: { value: backCol.clone() },
+          uSunset: { value: this._earthSunsetOn === false ? 0.0 : 1.0 },
+        },
         polygonOffset: true,
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
+        vertexShader: `
+          attribute vec3 color;
+          varying vec3 vColor;
+          varying vec3 vWorldN;
+          void main() {
+            vColor = color;
+            vWorldN = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          uniform vec3 uAmbient;
+          uniform vec3 uBackfill;
+          uniform float uSunset;
+          varying vec3 vColor;
+          varying vec3 vWorldN;
+          void main() {
+            vec3 N = normalize(vWorldN);
+            vec3 L = normalize(uSunDir);
+            float ndotl = dot(N, L);
+            float diff = max(ndotl, 0.0);
+            float back = max(dot(N, -L), 0.0);
+            vec3 lit = vColor * (uAmbient + vec3(1.0) * diff * 0.72 + uBackfill * back * 0.55);
+            // Sunset only in a narrow band straddling the terminator; zero on the daylight side
+            float band = smoothstep(-0.10, 0.01, ndotl) * (1.0 - smoothstep(0.01, 0.14, ndotl));
+            vec3 sunsetTint = vec3(1.0, 0.42, 0.12);
+            lit = mix(lit, lit * 0.78 + sunsetTint * 0.22, band * 0.45 * uSunset);
+            gl_FragColor = vec4(lit, 1.0);
+            #include <colorspace_fragment>
+          }
+        `,
       });
+      mainMat = earthMat;
+    } else if (s.type === 'bands') {
+      const rSec = def.secondary || { innerScale: 1.35, outerScale: 2.3 };
+      saturnMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uSunDir: { value: MOUSE_SUN_DIR.clone() },
+          uAmbient: { value: ambCol.clone() },
+          uBackfill: { value: backCol.clone() },
+          uRingInner: { value: def.radius * rSec.innerScale },
+          uRingOuter: { value: def.radius * rSec.outerScale },
+          uRingShadow: { value: this._ringShadowOn === false ? 0.0 : 1.0 },
+        },
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+        vertexShader: `
+          attribute vec3 color;
+          varying vec3 vColor;
+          varying vec3 vWorldPos;
+          varying vec3 vWorldN;
+          void main() {
+            vColor = color;
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            vWorldN = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          uniform vec3 uAmbient;
+          uniform vec3 uBackfill;
+          uniform float uRingInner;
+          uniform float uRingOuter;
+          uniform float uRingShadow;
+          varying vec3 vColor;
+          varying vec3 vWorldPos;
+          varying vec3 vWorldN;
+          void main() {
+            vec3 N = normalize(vWorldN);
+            vec3 L = normalize(uSunDir);
+            float diff = max(dot(N, L), 0.0);
+            float back = max(dot(N, -L), 0.0);
+
+            float sunMask = 1.0;
+            if (uRingShadow > 0.5 && abs(L.y) > 0.0001) {
+              float t = -vWorldPos.y / L.y;
+              if (t > 0.0) {
+                vec2 q = vWorldPos.xz + L.xz * t;
+                float r = length(q);
+                float inside = step(uRingInner, r) * step(r, uRingOuter);
+                sunMask = 1.0 - inside;
+              }
+            }
+
+            vec3 lit = vColor * (uAmbient + vec3(1.0) * diff * 0.72 * sunMask + uBackfill * back * 0.55);
+            gl_FragColor = vec4(lit, 1.0);
+            #include <colorspace_fragment>
+          }
+        `,
+      });
+      mainMat = saturnMat;
     } else if (s.type === 'solarStorm') {
       sunMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -561,11 +1047,13 @@ export class MouseScene {
       cloudMat = new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
+        side: THREE.DoubleSide,
         uniforms: {
           uTime: { value: 0 },
           uSunDir: { value: MOUSE_SUN_DIR.clone() },
           uDrift: { value: new THREE.Vector3(sec.driftSpeed[0], sec.driftSpeed[1], sec.driftSpeed[2]) },
           uOpacity: { value: sec.opacity },
+          uSunset: { value: this._cloudSunsetOn === false ? 0.0 : 1.0 },
         },
         vertexShader: `
           attribute vec3 color;
@@ -584,6 +1072,7 @@ export class MouseScene {
           uniform vec3 uSunDir;
           uniform vec3 uDrift;
           uniform float uOpacity;
+          uniform float uSunset;
           varying float vCover;
           varying vec3 vDir;
           varying vec3 vWorldN;
@@ -606,8 +1095,13 @@ export class MouseScene {
             float n = vnoise(p) * 0.55 + vnoise(p * 2.1) * 0.3 + vnoise(p * 4.3) * 0.15;
             float d = n + (vCover - 0.5) * 0.9;
             float a = smoothstep(0.52, 0.72, d);
-            float lit = clamp(dot(normalize(vWorldN), normalize(uSunDir)) * 0.9 + 0.25, 0.12, 1.0);
-            gl_FragColor = vec4(vec3(lit), a * uOpacity);
+            float ndotl = dot(normalize(vWorldN), normalize(uSunDir));
+            float lit = clamp(ndotl * 0.9 + 0.25, 0.12, 1.0);
+            vec3 col = vec3(lit);
+            float band = smoothstep(-0.12, 0.01, ndotl) * (1.0 - smoothstep(0.01, 0.16, ndotl));
+            vec3 sunsetCol = vec3(1.0, 0.52, 0.18) * max(lit, 0.45);
+            col = mix(col, sunsetCol, band * 0.65 * uSunset);
+            gl_FragColor = vec4(col, a * uOpacity);
           }
         `,
       });
@@ -621,13 +1115,51 @@ export class MouseScene {
         def.radius * sec.outerScale,
         sec.segments
       );
-      const ringMat = new THREE.MeshStandardMaterial({
-        color: sec.color,
-        roughness: 0.85,
-        metalness: 0.0,
+      ringMat = new THREE.ShaderMaterial({
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: sec.opacity,
+        uniforms: {
+          uColor: { value: new THREE.Color(sec.color) },
+          uOpacity: { value: sec.opacity },
+          uSunDir: { value: MOUSE_SUN_DIR.clone() },
+          uAmbient: { value: ambCol.clone() },
+          uBackfill: { value: backCol.clone() },
+          uPlanetRadius: { value: def.radius },
+          uRingShadow: { value: this._ringShadowOn === false ? 0.0 : 1.0 },
+        },
+        vertexShader: `
+          varying vec3 vWorldPos;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          uniform vec3 uSunDir;
+          uniform vec3 uAmbient;
+          uniform vec3 uBackfill;
+          uniform float uPlanetRadius;
+          uniform float uRingShadow;
+          varying vec3 vWorldPos;
+          void main() {
+            vec3 L = normalize(uSunDir);
+            float sunMask = 1.0;
+            if (uRingShadow > 0.5) {
+              // Parallel-ray shadow cylinder from infinitely distant sun
+              float proj = dot(vWorldPos, L);
+              if (proj < 0.0) {
+                float d = length(vWorldPos - L * proj);
+                sunMask = step(uPlanetRadius, d);
+              }
+            }
+            vec3 lit = uColor * (uAmbient + vec3(0.75) * sunMask + uBackfill * 0.55);
+            gl_FragColor = vec4(lit, uOpacity);
+            #include <colorspace_fragment>
+          }
+        `,
       });
       secondaryMesh = new THREE.Mesh(ringGeo, ringMat);
       secondaryMesh.rotation.x = Math.PI / 2 - sec.tiltOffset;
@@ -637,12 +1169,38 @@ export class MouseScene {
 
     return {
       root,
+      mesh,
+      faces: built.faces,
       secondaryMesh,
-      update: (delta, time) => {
+      setEffects: ({ earthSunset, cloudSunset, ringShadow, backfillOn }) => {
+        const amb = backfillOn ? MOUSE_AMBIENT_ON : MOUSE_AMBIENT_OFF;
+        const aCol = new THREE.Color(amb.color).multiplyScalar(amb.intensity);
+        const bCol = new THREE.Color(0x64748b).multiplyScalar(backfillOn ? 0.95 : 0.0);
+        if (earthMat) {
+          earthMat.uniforms.uSunset.value = earthSunset ? 1.0 : 0.0;
+          earthMat.uniforms.uAmbient.value.copy(aCol);
+          earthMat.uniforms.uBackfill.value.copy(bCol);
+        }
+        if (cloudMat) {
+          cloudMat.uniforms.uSunset.value = cloudSunset ? 1.0 : 0.0;
+        }
+        if (saturnMat) {
+          saturnMat.uniforms.uRingShadow.value = ringShadow ? 1.0 : 0.0;
+          saturnMat.uniforms.uAmbient.value.copy(aCol);
+          saturnMat.uniforms.uBackfill.value.copy(bCol);
+        }
+        if (ringMat) {
+          ringMat.uniforms.uRingShadow.value = ringShadow ? 1.0 : 0.0;
+          ringMat.uniforms.uAmbient.value.copy(aCol);
+          ringMat.uniforms.uBackfill.value.copy(bCol);
+        }
+      },
+      update: (delta, time, rotateOn) => {
         if (cloudMat) cloudMat.uniforms.uTime.value = time;
         if (sunMat) sunMat.uniforms.uTime.value = time;
-        if (def.spinSeconds > 0) {
-          spinTarget.rotation.y += delta * ((Math.PI * 2) / def.spinSeconds);
+        if (rotateOn) {
+          const period = def.spinSeconds > 0 ? def.spinSeconds : 60;
+          spinTarget.rotation.y += delta * ((Math.PI * 2) / period);
         }
         if (moonMat) {
           const ry = root.rotation.y;
@@ -661,10 +1219,15 @@ export class MouseScene {
 
   draw(dt) {
     this.rs.frame(dt, {
-      onUpdate: (delta) => {
+      onUpdate: (delta, touch) => {
         if (!this._activeBody) return;
         this._time += delta;
-        this._activeBody.update(delta, this._time);
+        this._activeBody.update(delta, this._time, this._rotateOn);
+        if (this._camMode === 'picker') {
+          this._updatePickerTouch(touch);
+        } else if (this._camMode === 'standing') {
+          this._updateStandingCamera(this._activeBody);
+        }
         if (this._camInfoEl && this._sceneSection && this._sceneSection.wrap.classList.contains('is-expanded')) {
           const c = this.rs.camera.position;
           const t = this.rs.lookAtTarget;

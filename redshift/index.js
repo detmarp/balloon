@@ -58,6 +58,15 @@ export class Redshift {
     this._maxRadius = options.maxRadius !== undefined ? options.maxRadius : REDSHIFT_MAX_RADIUS;
     this._maxPitch = options.maxPitch !== undefined ? options.maxPitch : REDSHIFT_MAX_PITCH;
     this._manualCamera = options.manualCamera !== undefined ? options.manualCamera : true;
+    this.cameraMode = options.cameraMode === 'pov' ? 'pov' : 'orbit';
+    this.povPos = new THREE.Vector3();
+    this.povUp = new THREE.Vector3(0, 1, 0);
+    this.povLookDir = new THREE.Vector3(0, 0, -1);
+    this._povPendingYaw = 0;
+    this._povPendingPitch = 0;
+    this._povRight = new THREE.Vector3();
+    this._povTarget = new THREE.Vector3();
+    this._povQuat = new THREE.Quaternion();
 
     this.q = null;
     this.renderer = null;
@@ -430,6 +439,80 @@ export class Redshift {
     this.camera.lookAt(this.lookAtTarget);
   }
 
+  setCameraMode(mode) {
+    this.cameraMode = mode === 'pov' ? 'pov' : 'orbit';
+    this._povPendingYaw = 0;
+    this._povPendingPitch = 0;
+    this._prevTouchCount = 0;
+    if (this.cameraMode === 'orbit' && this.camera) {
+      this.camera.up.set(0, 1, 0);
+    }
+  }
+
+  setPov(pos, up, lookDir) {
+    if (pos) this.povPos.copy(pos);
+    if (up) this.povUp.copy(up).normalize();
+    if (lookDir) this.povLookDir.copy(lookDir).normalize();
+    this._povPendingYaw = 0;
+    this._povPendingPitch = 0;
+    this._applyPovCamera();
+  }
+
+  _updatePovCamera(touch, dt) {
+    const fingers = touch.fingers;
+    const count = fingers.length;
+    if (count === 1) {
+      const f = fingers[0];
+      if (!f.justDown && this._prevTouchCount === 1) {
+        const lh = Math.max(1, this.q.logicalHeight);
+        const vFovRad = (this.camera.fov * Math.PI) / 180;
+        const radPerLogical = vFovRad / lh;
+        this._povPendingYaw += f.dx * radPerLogical;
+        this._povPendingPitch += f.dy * radPerLogical;
+      }
+    }
+    this._prevTouchCount = count;
+
+    const damp = 1 - Math.exp(-16 * dt);
+    const stepYaw = this._povPendingYaw * damp;
+    const stepPitch = this._povPendingPitch * damp;
+    this._povPendingYaw -= stepYaw;
+    this._povPendingPitch -= stepPitch;
+
+    if (this.povUp.lengthSq() > 1e-8) this.povUp.normalize();
+    if (this.povLookDir.lengthSq() > 1e-8) this.povLookDir.normalize();
+
+    if (Math.abs(stepYaw) > 1e-7) {
+      this._povQuat.setFromAxisAngle(this.povUp, stepYaw);
+      this.povLookDir.applyQuaternion(this._povQuat).normalize();
+    }
+
+    if (Math.abs(stepPitch) > 1e-7) {
+      this._povRight.crossVectors(this.povLookDir, this.povUp);
+      if (this._povRight.lengthSq() > 1e-6) {
+        this._povRight.normalize();
+        const curSin = redshiftClamp(this.povLookDir.dot(this.povUp), -1, 1);
+        const curPitch = Math.asin(curSin);
+        const nextPitch = redshiftClamp(curPitch + stepPitch, -this._maxPitch, this._maxPitch);
+        const actualStep = nextPitch - curPitch;
+        if (Math.abs(actualStep) > 1e-7) {
+          this._povQuat.setFromAxisAngle(this._povRight, actualStep);
+          this.povLookDir.applyQuaternion(this._povQuat).normalize();
+        }
+      }
+    }
+
+    this._applyPovCamera();
+  }
+
+  _applyPovCamera() {
+    this.camera.position.copy(this.povPos);
+    this.camera.up.copy(this.povUp);
+    this._povTarget.copy(this.povPos).addScaledVector(this.povLookDir, 10.0);
+    this.lookAtTarget.copy(this._povTarget);
+    this.camera.lookAt(this._povTarget);
+  }
+
   frame(dt, { onUpdate, infoLines } = {}) {
     if (this.isEmbed) return;
     const touch = this.q.frame();
@@ -454,12 +537,16 @@ export class Redshift {
         this.camera.updateProjectionMatrix();
       }
 
-      if (this.ctx.pulsar.mode === 'app' && this._manualCamera) {
-        this._updateManualCamera(touch, dt);
-      }
-
       if (onUpdate) {
         onUpdate(dt, touch);
+      }
+
+      if (this.ctx.pulsar.mode === 'app' && this._manualCamera) {
+        if (this.cameraMode === 'pov') {
+          this._updatePovCamera(touch, dt);
+        } else {
+          this._updateManualCamera(touch, dt);
+        }
       }
 
       this.renderer.render(this.scene, this.camera);

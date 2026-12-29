@@ -535,8 +535,23 @@ html, body {
   gap: 6px;
 }
 
+.pd-mouse-section.is-expanded {
+  border-color: rgba(255, 255, 255, 0.92);
+}
+
 .pd-mouse-section.is-expanded .pd-mouse-section-max {
   display: flex;
+}
+
+.pd-etch-hud.pd-mouse-menus-hidden .pd-mouse-section {
+  display: none !important;
+}
+
+.pd-etch-hud .pd-mouse-back-left {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
 }
 
 .pd-mouse-select {
