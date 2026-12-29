@@ -16,6 +16,7 @@ export class ArgyleScene {
     const backRow = document.createElement('div');
     const backBtn = document.createElement('button');
     backBtn.type = 'button';
+    backBtn.className = 'pd-etch-btn';
     backBtn.textContent = 'Back';
     backBtn.addEventListener('click', () => {
       ctx.pulsar.back();
@@ -25,6 +26,7 @@ export class ArgyleScene {
     if (ctx.pulsar.previousName && ctx.pulsar.previousName !== ctx.pulsar.root) {
       const menuBtn = document.createElement('button');
       menuBtn.type = 'button';
+      menuBtn.className = 'pd-etch-btn';
       menuBtn.textContent = 'Menu';
       menuBtn.style.marginLeft = '8px';
       menuBtn.addEventListener('click', () => {

@@ -209,6 +209,10 @@ export class Redshift {
       hud.addEventListener(
         'touchstart',
         (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('select')) {
+            activeTouchBtn = null;
+            return;
+          }
           if (ev.touches.length === 1) {
             const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
             activeTouchBtn = btn && !btn.disabled ? btn : null;
@@ -222,6 +226,10 @@ export class Redshift {
       hud.addEventListener(
         'touchend',
         (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('select')) {
+            activeTouchBtn = null;
+            return;
+          }
           ev.preventDefault();
           const btn = activeTouchBtn;
           activeTouchBtn = null;

@@ -1,5 +1,7 @@
 import { Pulsar } from '../../pulsar/index.js';
 
+let menuLastScrollTop = null;
+
 const MENU_PENT = (cx, cy, r, rot) => Array.from({ length: 5 }, (_, k) => {
   const a = ((rot + 72 * k) * Math.PI) / 180;
   return `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`;
@@ -101,7 +103,7 @@ export class MenuScene {
 
     const header = document.createElement('div');
     header.className = 'pd-header';
-    header.textContent = 'Pulsar Demo';
+    header.textContent = 'Web things 2';
 
     const scroll = document.createElement('div');
     scroll.className = 'pd-scroll';
@@ -129,6 +131,7 @@ export class MenuScene {
       overlay.className = 'pd-tile-overlay';
       overlay.textContent = item.label;
       overlay.addEventListener('click', () => {
+        menuLastScrollTop = scroll.scrollTop;
         ctx.pulsar.goto(item.scene.name);
       });
 
@@ -144,15 +147,19 @@ export class MenuScene {
     }
 
     this._destroyed = false;
+    this._scroll = scroll;
     scroll.appendChild(grid);
     page.append(header, scroll);
     ctx.el.appendChild(page);
 
-    scroll.scrollTop = scroll.scrollHeight;
+    const applyScroll = () => {
+      scroll.scrollTop = menuLastScrollTop !== null ? menuLastScrollTop : scroll.scrollHeight;
+    };
+    applyScroll();
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => {
         if (!this._destroyed) {
-          scroll.scrollTop = scroll.scrollHeight;
+          applyScroll();
         }
       });
     }
@@ -189,6 +196,10 @@ export class MenuScene {
 
   destroy() {
     this._destroyed = true;
+    if (this._scroll) {
+      menuLastScrollTop = this._scroll.scrollTop;
+      this._scroll = null;
+    }
     for (const child of this.children) {
       try {
         child.destroy();

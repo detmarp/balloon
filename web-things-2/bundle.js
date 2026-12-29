@@ -12,9 +12,9 @@ const t="170",e={LEFT:0,MIDDLE:1,RIGHT:2,ROTATE:0,DOLLY:1,PAN:2},n={ROTATE:0,PAN
 return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationBlendMode:ze,AdditiveBlending:g,AgXToneMapping:it,AlphaFormat:Bt,AlwaysCompare:Tn,AlwaysDepth:V,AlwaysStencilFunc:gn,AmbientLight:fp,AnimationAction:rm,AnimationClip:zd,AnimationLoader:Yd,AnimationMixer:am,AnimationObjectGroup:im,AnimationUtils:Ed,ArcCurve:Wh,ArrayCamera:Xl,ArrowHelper:Qm,AttachedBindMode:st,Audio:Hp,AudioAnalyser:Yp,AudioContext:Cp,AudioListener:Vp,AudioLoader:Ip,AxesHelper:tf,BackSide:d,BasicDepthPacking:Ge,BasicShadowMap:o,BatchedMesh:mh,Bone:Fc,BooleanKeyframeTrack:Ld,Box2:ym,Box3:Li,Box3Helper:Ym,BoxGeometry:ks,BoxHelper:qm,BufferAttribute:cs,BufferGeometry:Es,BufferGeometryLoader:Sp,ByteType:At,Cache:Vd,Camera:js,CameraHelper:Wm,CanvasTexture:Vh,CapsuleGeometry:uu,CatmullRomCurve3:Jh,CineonToneMapping:tt,CircleGeometry:du,ClampToEdgeWrapping:mt,Clock:Np,Color:Kr,ColorKeyframeTrack:Ud,ColorManagement:ai,CompressedArrayTexture:zh,CompressedCubeTexture:kh,CompressedTexture:Bh,CompressedTextureLoader:Zd,ConeGeometry:mu,ConstantAlphaFactor:B,ConstantColorFactor:O,Controls:nf,CubeCamera:$s,CubeReflectionMapping:lt,CubeRefractionMapping:ct,CubeTexture:Qs,CubeTextureLoader:Kd,CubeUVReflectionMapping:dt,CubicBezierCurve:tu,CubicBezierCurve3:eu,CubicInterpolant:Rd,CullFaceBack:r,CullFaceFront:s,CullFaceFrontBack:a,CullFaceNone:i,Curve:Hh,CurvePath:lu,CustomBlending:x,CustomToneMapping:nt,CylinderGeometry:pu,Cylindrical:vm,Data3DTexture:Ei,DataArrayTexture:Ti,DataTexture:Bc,DataTextureLoader:$d,DataUtils:as,DecrementStencilOp:sn,DecrementWrapStencilOp:on,DefaultLoadingManager:Gd,DepthFormat:Gt,DepthStencilFormat:Wt,DepthTexture:Ya,DetachedBindMode:at,DirectionalLight:mp,DirectionalLightHelper:Vm,DiscreteInterpolant:Id,DodecahedronGeometry:gu,DoubleSide:p,DstAlphaFactor:P,DstColorFactor:U,DynamicCopyUsage:Ln,DynamicDrawUsage:En,DynamicReadUsage:Cn,EdgesGeometry:Mu,EllipseCurve:Gh,EqualCompare:xn,EqualDepth:W,EqualStencilFunc:un,EquirectangularReflectionMapping:ht,EquirectangularRefractionMapping:ut,Euler:fr,EventDispatcher:Bn,ExtrudeGeometry:Ku,FileLoader:qd,Float16BufferAttribute:vs,Float32BufferAttribute:_s,FloatType:Lt,Fog:ic,FogExp2:nc,FramebufferTexture:Fh,FrontSide:u,Frustum:oa,GLBufferAttribute:um,GLSL1:Dn,GLSL3:Nn,GreaterCompare:Mn,GreaterDepth:j,GreaterEqualCompare:bn,GreaterEqualDepth:X,GreaterEqualStencilFunc:fn,GreaterStencilFunc:pn,GridHelper:Om,Group:jl,HalfFloatType:Ut,HemisphereLight:ep,HemisphereLightHelper:Nm,IcosahedronGeometry:Qu,ImageBitmapLoader:Ap,ImageLoader:Jd,ImageUtils:fi,IncrementStencilOp:rn,IncrementWrapStencilOp:an,InstancedBufferAttribute:Hc,InstancedBufferGeometry:Mp,InstancedInterleavedBuffer:hm,InstancedMesh:Jc,Int16BufferAttribute:ps,Int32BufferAttribute:fs,Int8BufferAttribute:hs,IntType:It,InterleavedBuffer:sc,InterleavedBufferAttribute:oc,Interpolant:Ad,InterpolateDiscrete:Le,InterpolateLinear:Ue,InterpolateSmooth:De,InvertStencilOp:ln,KeepStencilOp:en,KeyframeTrack:Pd,LOD:Ec,LatheGeometry:hu,Layers:gr,LessCompare:_n,LessDepth:H,LessEqualCompare:yn,LessEqualDepth:G,LessEqualStencilFunc:dn,LessStencilFunc:hn,Light:tp,LightProbe:_p,Line:bh,Line3:bm,LineBasicMaterial:fh,LineCurve:nu,LineCurve3:iu,LineDashedMaterial:yd,LineLoop:Rh,LineSegments:Ah,LinearFilter:Mt,LinearInterpolant:Cd,LinearMipMapLinearFilter:wt,LinearMipMapNearestFilter:bt,LinearMipmapLinearFilter:Tt,LinearMipmapNearestFilter:St,LinearSRGBColorSpace:Ke,LinearToneMapping:$,LinearTransfer:$e,Loader:Wd,LoaderUtils:yp,LoadingManager:Hd,LoopOnce:Ce,LoopPingPong:Pe,LoopRepeat:Ie,LuminanceAlphaFormat:Ht,LuminanceFormat:Vt,MOUSE:e,Material:ts,MaterialLoader:xp,MathUtils:Zn,Matrix2:_m,Matrix3:Kn,Matrix4:sr,MaxEquation:T,Mesh:Bs,MeshBasicMaterial:es,MeshDepthMaterial:Ol,MeshDistanceMaterial:Fl,MeshLambertMaterial:_d,MeshMatcapMaterial:xd,MeshNormalMaterial:vd,MeshPhongMaterial:fd,MeshPhysicalMaterial:md,MeshStandardMaterial:pd,MeshToonMaterial:gd,MinEquation:b,MirroredRepeatWrapping:ft,MixOperation:Z,MultiplyBlending:_,MultiplyOperation:Y,NearestFilter:gt,NearestMipMapLinearFilter:yt,NearestMipMapNearestFilter:_t,NearestMipmapLinearFilter:xt,NearestMipmapNearestFilter:vt,NeutralToneMapping:rt,NeverCompare:vn,NeverDepth:k,NeverStencilFunc:cn,NoBlending:m,NoColorSpace:Ze,NoToneMapping:K,NormalAnimationBlendMode:Be,NormalBlending:f,NotEqualCompare:Sn,NotEqualDepth:q,NotEqualStencilFunc:mn,NumberKeyframeTrack:Dd,Object3D:Lr,ObjectLoader:bp,ObjectSpaceNormalMap:Ye,OctahedronGeometry:td,OneFactor:E,OneMinusConstantAlphaFactor:z,OneMinusConstantColorFactor:F,OneMinusDstAlphaFactor:L,OneMinusDstColorFactor:D,OneMinusSrcAlphaFactor:I,OneMinusSrcColorFactor:R,OrthographicCamera:ba,PCFShadowMap:l,PCFSoftShadowMap:c,PMREMGenerator:Na,Path:cu,PerspectiveCamera:Js,Plane:ra,PlaneGeometry:ha,PlaneHelper:Zm,PointLight:dp,PointLightHelper:Pm,Points:Dh,PointsMaterial:Ch,PolarGridHelper:Fm,PolyhedronGeometry:fu,PositionalAudio:qp,PropertyBinding:nm,PropertyMixer:Zp,QuadraticBezierCurve:ru,QuadraticBezierCurve3:su,Quaternion:Ri,QuaternionKeyframeTrack:Od,QuaternionLinearInterpolant:Nd,RED_GREEN_RGTC2_Format:Ae,RED_RGTC1_Format:we,REVISION:t,RGBADepthPacking:We,RGBAFormat:kt,RGBAIntegerFormat:Jt,RGBA_ASTC_10x10_Format:xe,RGBA_ASTC_10x5_Format:ge,RGBA_ASTC_10x6_Format:ve,RGBA_ASTC_10x8_Format:_e,RGBA_ASTC_12x10_Format:ye,RGBA_ASTC_12x12_Format:Me,RGBA_ASTC_4x4_Format:le,RGBA_ASTC_5x4_Format:ce,RGBA_ASTC_5x5_Format:he,RGBA_ASTC_6x5_Format:ue,RGBA_ASTC_6x6_Format:de,RGBA_ASTC_8x5_Format:pe,RGBA_ASTC_8x6_Format:me,RGBA_ASTC_8x8_Format:fe,RGBA_BPTC_Format:Se,RGBA_ETC2_EAC_Format:oe,RGBA_PVRTC_2BPPV1_Format:re,RGBA_PVRTC_4BPPV1_Format:ie,RGBA_S3TC_DXT1_Format:$t,RGBA_S3TC_DXT3_Format:Qt,RGBA_S3TC_DXT5_Format:te,RGBDepthPacking:Xe,RGBFormat:zt,RGBIntegerFormat:Zt,RGB_BPTC_SIGNED_Format:be,RGB_BPTC_UNSIGNED_Format:Te,RGB_ETC1_Format:se,RGB_ETC2_Format:ae,RGB_PVRTC_2BPPV1_Format:ne,RGB_PVRTC_4BPPV1_Format:ee,RGB_S3TC_DXT1_Format:Kt,RGDepthPacking:je,RGFormat:qt,RGIntegerFormat:Yt,RawShaderMaterial:dd,Ray:rr,Raycaster:pm,RectAreaLight:gp,RedFormat:Xt,RedIntegerFormat:jt,ReinhardToneMapping:Q,RenderTarget:Si,RepeatWrapping:pt,ReplaceStencilOp:nn,ReverseSubtractEquation:S,RingGeometry:ed,SIGNED_RED_GREEN_RGTC2_Format:Re,SIGNED_RED_RGTC1_Format:Ee,SRGBColorSpace:Je,SRGBTransfer:Qe,Scene:rc,ShaderChunk:ua,ShaderLib:pa,ShaderMaterial:Xs,ShadowMaterial:ud,Shape:Su,ShapeGeometry:nd,ShapePath:ef,ShapeUtils:Yu,ShortType:Rt,Skeleton:Vc,SkeletonHelper:Cm,SkinnedMesh:Oc,Source:vi,Sphere:Ji,SphereGeometry:id,Spherical:gm,SphericalHarmonics3:vp,SplineCurve:au,SpotLight:op,SpotLightHelper:wm,Sprite:Sc,SpriteMaterial:lc,SrcAlphaFactor:C,SrcAlphaSaturateFactor:N,SrcColorFactor:A,StaticCopyUsage:Pn,StaticDrawUsage:wn,StaticReadUsage:Rn,StereoCamera:Dp,StreamCopyUsage:Un,StreamDrawUsage:An,StreamReadUsage:In,StringKeyframeTrack:Fd,SubtractEquation:M,SubtractiveBlending:v,TOUCH:n,TangentSpaceNormalMap:qe,TetrahedronGeometry:rd,Texture:yi,TextureLoader:Qd,TextureUtils:Hl,TorusGeometry:sd,TorusKnotGeometry:ad,Triangle:jr,TriangleFanDrawMode:He,TriangleStripDrawMode:Ve,TrianglesDrawMode:ke,TubeGeometry:od,UVMapping:ot,Uint16BufferAttribute:ms,Uint32BufferAttribute:gs,Uint8BufferAttribute:us,Uint8ClampedBufferAttribute:ds,Uniform:om,UniformsGroup:cm,UniformsLib:da,UniformsUtils:Ws,UnsignedByteType:Et,UnsignedInt248Type:Ot,UnsignedInt5999Type:Ft,UnsignedIntType:Pt,UnsignedShort4444Type:Dt,UnsignedShort5551Type:Nt,UnsignedShortType:Ct,VSMShadowMap:h,Vector2:Jn,Vector3:Ci,Vector4:Mi,VectorKeyframeTrack:Bd,VideoTexture:Oh,WebGL3DRenderTarget:Ai,WebGLArrayRenderTarget:wi,WebGLCoordinateSystem:On,WebGLCubeRenderTarget:ta,WebGLMultipleRenderTargets:rf,WebGLRenderTarget:bi,WebGLRenderer:ec,WebGLUtils:Wl,WebGPUCoordinateSystem:Fn,WireframeGeometry:ld,WrapAroundEnding:Fe,ZeroCurvatureEnding:Ne,ZeroFactor:w,ZeroSlopeEnding:Oe,ZeroStencilOp:tn,createCanvasElement:ii};
 })();
 
-// --- pulsar-demo/version.js ---
-const APP_VERSION = 'v187';
-const APP_BUILD_TIME = 1798564606795;
+// --- web-things-2/version.js ---
+const APP_VERSION = 'v201';
+const APP_BUILD_TIME = 1798572781772;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -1674,6 +1674,10 @@ class Redshift {
       hud.addEventListener(
         'touchstart',
         (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('select')) {
+            activeTouchBtn = null;
+            return;
+          }
           if (ev.touches.length === 1) {
             const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
             activeTouchBtn = btn && !btn.disabled ? btn : null;
@@ -1687,6 +1691,10 @@ class Redshift {
       hud.addEventListener(
         'touchend',
         (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('select')) {
+            activeTouchBtn = null;
+            return;
+          }
           ev.preventDefault();
           const btn = activeTouchBtn;
           activeTouchBtn = null;
@@ -6139,7 +6147,7 @@ function worldBuildPropGeo(type, opts = {}) {
   return fn(opts);
 }
 
-// --- pulsar-demo/scenes/screen.js ---
+// --- web-things-2/scenes/screen.js ---
 function buildScreen(ctx, { title, extraButtons = [] }) {
   const screen = document.createElement('div');
   screen.className = 'pd-screen';
@@ -6187,7 +6195,9 @@ function buildScreen(ctx, { title, extraButtons = [] }) {
   ctx.el.appendChild(screen);
 }
 
-// --- pulsar-demo/scenes/menu.js ---
+// --- web-things-2/scenes/menu.js ---
+let menuLastScrollTop = null;
+
 const MENU_PENT = (cx, cy, r, rot) => Array.from({ length: 5 }, (_, k) => {
   const a = ((rot + 72 * k) * Math.PI) / 180;
   return `${(cx + r * Math.cos(a)).toFixed(1)},${(cy + r * Math.sin(a)).toFixed(1)}`;
@@ -6288,7 +6298,7 @@ class MenuScene {
 
     const header = document.createElement('div');
     header.className = 'pd-header';
-    header.textContent = 'Pulsar Demo';
+    header.textContent = 'Web things 2';
 
     const scroll = document.createElement('div');
     scroll.className = 'pd-scroll';
@@ -6316,6 +6326,7 @@ class MenuScene {
       overlay.className = 'pd-tile-overlay';
       overlay.textContent = item.label;
       overlay.addEventListener('click', () => {
+        menuLastScrollTop = scroll.scrollTop;
         ctx.pulsar.goto(item.scene.name);
       });
 
@@ -6331,15 +6342,19 @@ class MenuScene {
     }
 
     this._destroyed = false;
+    this._scroll = scroll;
     scroll.appendChild(grid);
     page.append(header, scroll);
     ctx.el.appendChild(page);
 
-    scroll.scrollTop = scroll.scrollHeight;
+    const applyScroll = () => {
+      scroll.scrollTop = menuLastScrollTop !== null ? menuLastScrollTop : scroll.scrollHeight;
+    };
+    applyScroll();
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => {
         if (!this._destroyed) {
-          scroll.scrollTop = scroll.scrollHeight;
+          applyScroll();
         }
       });
     }
@@ -6376,6 +6391,10 @@ class MenuScene {
 
   destroy() {
     this._destroyed = true;
+    if (this._scroll) {
+      menuLastScrollTop = this._scroll.scrollTop;
+      this._scroll = null;
+    }
     for (const child of this.children) {
       try {
         child.destroy();
@@ -6385,83 +6404,7 @@ class MenuScene {
   }
 }
 
-// --- pulsar-demo/scenes/scene1.js ---
-class Scene1 {
-  constructor(ctx) {
-    buildScreen(ctx, {
-      title: 'Scene 1',
-      extraButtons: [
-        { label: 'Go to 1A', target: 'scene1a' },
-        { label: 'Go to 1B', target: 'scene1b' },
-      ],
-    });
-  }
-}
-
-// --- pulsar-demo/scenes/scene1a.js ---
-class Scene1A {
-  constructor(ctx) {
-    buildScreen(ctx, {
-      title: 'Scene 1A',
-    });
-  }
-}
-
-// --- pulsar-demo/scenes/scene1b.js ---
-class Scene1B {
-  constructor(ctx) {
-    buildScreen(ctx, {
-      title: 'Scene 1B',
-    });
-  }
-}
-
-// --- pulsar-demo/scenes/scene2.js ---
-class Scene2 {
-  constructor(ctx) {
-    const wrap = document.createElement('div');
-    wrap.className = 'pd-plain';
-
-    const title = document.createElement('div');
-    title.textContent = 'Scene 2';
-
-    const tagline = document.createElement('div');
-    tagline.className = 'pd-tagline';
-    tagline.textContent = 'Pulsar, HTML';
-
-    const backRow = document.createElement('div');
-    const backBtn = document.createElement('button');
-    backBtn.type = 'button';
-    backBtn.textContent = 'Back';
-    backBtn.addEventListener('click', () => {
-      ctx.pulsar.back();
-    });
-    backRow.appendChild(backBtn);
-
-    if (ctx.pulsar.previousName && ctx.pulsar.previousName !== ctx.pulsar.root) {
-      const menuBtn = document.createElement('button');
-      menuBtn.type = 'button';
-      menuBtn.textContent = 'Menu';
-      menuBtn.style.marginLeft = '8px';
-      menuBtn.addEventListener('click', () => {
-        ctx.pulsar.home();
-      });
-      backRow.appendChild(menuBtn);
-    }
-
-    this.readout = document.createElement('div');
-    this.readout.className = 'pd-readout';
-
-    wrap.append(title, tagline, backRow, this.readout);
-    ctx.el.appendChild(wrap);
-  }
-
-  draw(dt, time) {
-    this.readout.textContent = `dt: ${dt.toFixed(4)}  time: ${time.toFixed(3)}`;
-  }
-}
-
-// --- pulsar-demo/scenes/argyle.js ---
+// --- web-things-2/scenes/argyle.js ---
 class ArgyleScene {
   constructor(ctx) {
     this.ctx = ctx;
@@ -6480,6 +6423,7 @@ class ArgyleScene {
     const backRow = document.createElement('div');
     const backBtn = document.createElement('button');
     backBtn.type = 'button';
+    backBtn.className = 'pd-etch-btn';
     backBtn.textContent = 'Back';
     backBtn.addEventListener('click', () => {
       ctx.pulsar.back();
@@ -6489,6 +6433,7 @@ class ArgyleScene {
     if (ctx.pulsar.previousName && ctx.pulsar.previousName !== ctx.pulsar.root) {
       const menuBtn = document.createElement('button');
       menuBtn.type = 'button';
+      menuBtn.className = 'pd-etch-btn';
       menuBtn.textContent = 'Menu';
       menuBtn.style.marginLeft = '8px';
       menuBtn.addEventListener('click', () => {
@@ -6530,7 +6475,7 @@ class ArgyleScene {
   }
 }
 
-// --- pulsar-demo/scenes/brandy.js ---
+// --- web-things-2/scenes/brandy.js ---
 class BrandyScene {
   constructor(ctx) {
     this.ctx = ctx;
@@ -6549,6 +6494,7 @@ class BrandyScene {
 
       const backBtn = document.createElement('button');
       backBtn.type = 'button';
+      backBtn.className = 'pd-etch-btn';
       backBtn.textContent = 'Back';
       backBtn.addEventListener('click', () => {
         ctx.pulsar.back();
@@ -6558,6 +6504,7 @@ class BrandyScene {
       if (ctx.pulsar.previousName && ctx.pulsar.previousName !== ctx.pulsar.root) {
         const menuBtn = document.createElement('button');
         menuBtn.type = 'button';
+        menuBtn.className = 'pd-etch-btn';
         menuBtn.textContent = 'Menu';
         menuBtn.addEventListener('click', () => {
           ctx.pulsar.home();
@@ -6620,7 +6567,7 @@ class BrandyScene {
   }
 }
 
-// --- pulsar-demo/scenes/candy.js ---
+// --- web-things-2/scenes/candy.js ---
 const CRAYON_COLORS = [
   { fill: '#ef4444', ink: '#ffffff' }, // 0: red
   { fill: '#f97316', ink: '#ffffff' }, // 1: orange
@@ -6813,7 +6760,7 @@ class CandyScene {
   }
 }
 
-// --- pulsar-demo/scenes/dune.js ---
+// --- web-things-2/scenes/dune.js ---
 const MIN_NODES = 4;
 const MAX_NODES = 20;
 const DEFAULT_NODES = 8;
@@ -7881,7 +7828,7 @@ class DuneScene {
   }
 }
 
-// --- pulsar-demo/scenes/etch.js ---
+// --- web-things-2/scenes/etch.js ---
 class EtchScene {
   constructor(ctx) {
     this.ctx = ctx;
@@ -7944,7 +7891,7 @@ class EtchScene {
   }
 }
 
-// --- pulsar-demo/scenes/facet.js ---
+// --- web-things-2/scenes/facet.js ---
 const FACET_MIN_DEPTH = 0;
 const FACET_MAX_DEPTH = 40;
 const FACET_RADIUS = 0.75;
@@ -8832,7 +8779,7 @@ class FacetScene {
   }
 }
 
-// --- pulsar-demo/scenes/gable00.js ---
+// --- web-things-2/scenes/gable00.js ---
 // ============================================================================
 // Generation 00 Archive — Original 4 Playmobil-style minifigures (v85-v86)
 // ============================================================================
@@ -9530,7 +9477,7 @@ class GableGen00 {
   }
 }
 
-// --- pulsar-demo/scenes/gable01.js ---
+// --- web-things-2/scenes/gable01.js ---
 // ============================================================================
 // Generation 01 Archive — 20 Sculpted Shoes + 20 Carved-Mouth Heads & Busts
 // ============================================================================
@@ -11143,7 +11090,7 @@ class GableGen01 {
   }
 }
 
-// --- pulsar-demo/scenes/gable02.js ---
+// --- web-things-2/scenes/gable02.js ---
 // ============================================================================
 // Generation 02 — Toolkit-Driven Full-Body Minifigures + Cyan Wireframe Rig
 // ============================================================================
@@ -12289,7 +12236,7 @@ class GableGen02 {
   }
 }
 
-// --- pulsar-demo/scenes/gable03.js ---
+// --- web-things-2/scenes/gable03.js ---
 // ============================================================================
 // Generation 03 — Gable Showcase Scene (Powered by redshift/kit/minifig)
 // ============================================================================
@@ -12453,7 +12400,7 @@ class GableGen03 {
   }
 }
 
-// --- pulsar-demo/scenes/gable.js ---
+// --- web-things-2/scenes/gable.js ---
 // Soft radial-gradient oval contact shadow texture (reused across all figure/shoe roots).
 function gableCreateShadowBlobTexture() {
   const size = 128;
@@ -12572,7 +12519,7 @@ class GableScene {
   }
 }
 
-// --- pulsar-demo/scenes/haven.js ---
+// --- web-things-2/scenes/haven.js ---
 // ============================================================================
 // Haven — 16x16 World Prop Workshop Scene (Flora, Rocks, Trees, Buildings)
 // ============================================================================
@@ -12702,7 +12649,7 @@ class HavenScene {
   }
 }
 
-// --- pulsar-demo/scenes/ivyEarthData.js ---
+// --- web-things-2/scenes/ivyEarthData.js ---
 // ============================================================================
 // Ivy Earth Biome Data — Lossless RLE-Packed 512x256 Equirectangular Map
 // Source: detmarp/three_next five/data/map_color.png (8 discrete biomes)
@@ -12747,7 +12694,7 @@ function ivyGetEarthGrid() {
   return grid;
 }
 
-// --- pulsar-demo/scenes/ivy.js ---
+// --- web-things-2/scenes/ivy.js ---
 // ============================================================================
 // Ivy — Earth Goldberg Sphere Scene (Clean Base Copy of Facet, No Ground Grid)
 // ============================================================================
@@ -13490,7 +13437,7 @@ class IvyScene {
   }
 }
 
-// --- pulsar-demo/scenes/jump.js ---
+// --- web-things-2/scenes/jump.js ---
 // ============================================================================
 // Jump — Real-Scale (R=45) Level-39 Hex Earth + Curvy Walker + Follow/Free Cam
 // ============================================================================
@@ -14200,7 +14147,7 @@ class JumpScene {
   }
 }
 
-// --- pulsar-demo/scenes/kudzuSolver.js ---
+// --- web-things-2/scenes/kudzuSolver.js ---
 // ============================================================================
 // Kudzu Solver — Exact Facelet Moves + 2x2 Optimal Bi-BFS + 3x3 LBL Solver
 // ============================================================================
@@ -15087,7 +15034,7 @@ function kudzuSolveCube(n, state, firstFaceIdx = 3) {
   return null;
 }
 
-// --- pulsar-demo/scenes/kudzu.js ---
+// --- web-things-2/scenes/kudzu.js ---
 // ============================================================================
 // Kudzu — Multi-Size Rubik's Cube (2x2–5x5) + Direct Slice Drag/Flick + Explode
 // ============================================================================
@@ -16650,7 +16597,7 @@ class KudzuScene {
   }
 }
 
-// --- pulsar-demo/scenes/lichen.js ---
+// --- web-things-2/scenes/lichen.js ---
 // ============================================================================
 // Lichen — Real-Scale (R=45) Level-25 Hex Earth (no walker), free orbit camera
 // NOTE: Lichen is a workbench for solar system bodies (Earth, Sun, Moon, Saturn, ...).
@@ -17292,29 +17239,15 @@ class LichenScene {
   }
 }
 
-// --- pulsar-demo/scenes/mouse.js ---
+// --- web-things-2/scenes/mouseSphere.js ---
 // ============================================================================
-// Mouse — Real-Scale (R=45) Level-25 Hex Earth (no walker), free orbit camera
-// NOTE: Mouse starts as a copy of Lichen (Saturn workbench). for solar system bodies (Earth, Sun, Moon, Saturn, ...).
-// These bodies will be reused in other scenes and apps later, so keep each body
-// self-contained. See LICHEN.md.
+// mouseSphere — Reusable Class I Goldberg hex-sphere geometry builder
+// Detail level L (0, 1, 2, ...) is GP(L+1, 0) (pointy-top, pentagon edges facing).
+// Faces = 10 * (L+1)^2 + 2. Hexes between neighboring pentagons = L.
+// Returns { geometry, edgesGeo, faces } so callers can attach any material
+// and drop the result into any Three.js scene.
 // ============================================================================
-
-
-
-const MOUSE_EARTH_LEVEL = 25; // GP(26,0) = 6,762 faces (old Facet depth 50)
-const MOUSE_SUN_LEVEL = 20; // GP(21,0) = 4,412 faces
-const MOUSE_MOON_LEVEL = 11; // GP(12,0) = 1,442 faces
-const MOUSE_CLOUD_LEVEL = 10; // GP(11,0) = 1,212 faces (big soft cloud cells)
-const MOUSE_CLOUD_SCALE = 1.02; // shell radius relative to Earth
-const MOUSE_SUN_X = -20 * 45.0; // 20 Earth radii toward -x
-const MOUSE_EARTH_RADIUS = 45.0; // 1 unit = 1 meter (~1.6m hex width so scale=1.0 minifig fits cleanly!)
-
-// Fast globe-only Goldberg Earth builder returning mesh geometry, boundary edges, and face/edge/biome graph
-// Detail level L (0, 1, 2, ...) is Class I GP(L+1, 0) only (pointy-top, pentagon edges facing).
-// Lichen levels 0, 1, 2 correspond to the old Facet depths 0, 2, 4 (old depth = 2 * level).
-// Faces = 10 * (L+1)^2 + 2. Hexes between neighboring pentagons = L (odd L => equatorial band).
-function mouseBuildEarth(level, radius, options = {}) {
+function mouseBuildSphere(level, radius, options = {}) {
   const L = Math.max(0, Math.floor(level));
   const m = L + 1;
   const earthGrid = ivyGetEarthGrid();
@@ -17357,7 +17290,7 @@ function mouseBuildEarth(level, radius, options = {}) {
     return idx;
   };
 
-  let primalTris = [];
+  const primalTris = [];
   for (let f = 0; f < icoFaces.length; f++) {
     const [ia, ib, ic] = icoFaces[f];
     const A = icoVerts[ia], B = icoVerts[ib], C = icoVerts[ic];
@@ -17545,17 +17478,98 @@ function mouseBuildEarth(level, radius, options = {}) {
 
   return { geometry, edgesGeo, faces };
 }
+
+// --- web-things-2/scenes/mouse.js ---
+// ============================================================================
+// Mouse — Single-body planetary toolkit workbench
+// Uses mouseSphere.js for reusable Class I Goldberg hex-sphere geometry.
+// All body parameters live in the JSON-serializable MOUSE_BODIES object so
+// definitions can be saved/exported as JSON later.
+// ============================================================================
+
+
+
+const MOUSE_BODIES = {
+  earth: {
+    label: 'Earth',
+    level: 25,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 60,
+    edges: { color: '#334155', opacity: 0.55, scale: 1.0008 },
+    surface: { type: 'earthBiomes', roughness: 0.55, metalness: 0.0 },
+    secondary: {
+      type: 'clouds',
+      label: 'Clouds',
+      defaultOn: true,
+      level: 10,
+      scale: 1.02,
+      driftSpeed: [0.03, 0.0, 0.02],
+      opacity: 0.92,
+    },
+  },
+  moon: {
+    label: 'Moon',
+    level: 11,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 300,
+    edges: { color: '#4b5563', opacity: 0.25, scale: 1.0 },
+    surface: { type: 'craters', bump: 0.6, cut: 0.2, hexDiv: 0.64 },
+    secondary: null,
+  },
+  saturn: {
+    label: 'Saturn',
+    level: 16,
+    radius: 10.0,
+    cameraRadius: 48,
+    spinSeconds: 90,
+    edges: null,
+    surface: { type: 'bands', freq: 14.0, roughness: 0.75, metalness: 0.0 },
+    secondary: {
+      type: 'rings',
+      label: 'Rings',
+      defaultOn: true,
+      innerScale: 1.35,
+      outerScale: 2.3,
+      tiltOffset: 0.32,
+      color: '#d8c39b',
+      opacity: 0.78,
+      segments: 72,
+    },
+  },
+  sun: {
+    label: 'Sun',
+    level: 20,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 0,
+    edges: { color: '#7a1d05', opacity: 0.35, scale: 1.0 },
+    surface: { type: 'solarStorm', hexDiv: 0.64 },
+    secondary: null,
+  },
+};
+
+const MOUSE_SUN_LIGHT_POS = [30, 30, 30];
+const MOUSE_SUN_DIR = new THREE.Vector3(
+  MOUSE_SUN_LIGHT_POS[0],
+  MOUSE_SUN_LIGHT_POS[1],
+  MOUSE_SUN_LIGHT_POS[2]
+).normalize();
+const MOUSE_AMBIENT_OFF = { color: 0x1e293b, intensity: 0.25 }; // dark blue-gray
+const MOUSE_AMBIENT_ON = { color: 0x4c1d95, intensity: 0.75 }; // medium midnight purple
 class MouseScene {
   constructor(ctx) {
     this.ctx = ctx;
     this.rs = new Redshift(ctx, {
       background: '#1e1b4b',
-      cameraPos: [0, 22, 135],
+      cameraPos: [0, 20, 40],
       cameraTarget: [0, 0, 0],
-      near: 0.5,
-      far: 6000,
+      fovAxis: 'minor',
+      near: 0.2,
+      far: 2000,
       minRadius: 3.0,
-      maxRadius: 4000,
+      maxRadius: 200,
       defaultLighting: false,
       defaultGround: false,
       showResetButtons: false,
@@ -17565,376 +17579,604 @@ class MouseScene {
 
     if (this.rs.isEmbed) return;
 
-    this.ambientLight = new THREE.AmbientLight(0x3b0764, 0.35);
+    this.ambientLight = new THREE.AmbientLight(MOUSE_AMBIENT_OFF.color, MOUSE_AMBIENT_OFF.intensity);
     this.rs.scene.add(this.ambientLight);
-    this.sunLight = new THREE.DirectionalLight(0xfffbe6, 2.2);
-    this.sunLight.position.set(MOUSE_SUN_X, 0, 0);
+    this.sunLight = new THREE.DirectionalLight(0xffffff, 2.2);
+    this.sunLight.position.set(MOUSE_SUN_LIGHT_POS[0], MOUSE_SUN_LIGHT_POS[1], MOUSE_SUN_LIGHT_POS[2]);
     this.rs.scene.add(this.sunLight);
+    this.backfillLight = new THREE.DirectionalLight(0x64748b, 0.95);
+    this.backfillLight.position.set(-MOUSE_SUN_LIGHT_POS[0], -MOUSE_SUN_LIGHT_POS[1], -MOUSE_SUN_LIGHT_POS[2]);
+    this.backfillLight.visible = false;
+    this.rs.scene.add(this.backfillLight);
+    this._backfillOn = false;
 
-    const built = mouseBuildEarth(MOUSE_EARTH_LEVEL, MOUSE_EARTH_RADIUS);
-    this.earthGeo = built.geometry;
-    this.edgesGeo = built.edgesGeo;
-    this.faces = built.faces;
+    this._time = 0;
+    this._activeBody = null;
+    this._secondaryOn = true;
 
-    this.earthMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.55,
-      metalness: 0.0,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-    });
-    this.earthRoot = new THREE.Group();
-    this.rs.scene.add(this.earthRoot);
+    // Collapsible right-hand submenu sections (min view vs expanded max view)
+    this._buildSceneSection();
+    this._buildObjectSection();
+    this._buildSecondarySection();
 
-    this.earth = new THREE.Mesh(this.earthGeo, this.earthMat);
-    this.earthRoot.add(this.earth);
+    // Instant touch/pointer press feedback for iPad/iOS buttons
+    this._bindPressFeedback();
 
-    this.edgesMat = new THREE.LineBasicMaterial({ color: 0x334155, transparent: true, opacity: 0.55 });
-    this.edgesLines = new THREE.LineSegments(this.edgesGeo, this.edgesMat);
-    this.edgesLines.scale.setScalar(1.0008);
-    this.earth.add(this.edgesLines);
+    // Show Earth on startup
+    this._mountBody('earth');
+  }
 
-
-    // Cloud shell: low-level hex sphere. Per-hex coverage lives in vertex color (r);
-    // the fragment shader turns it into soft, drifting cloud blobs via 3D noise.
-    const cloudBuilt = mouseBuildEarth(MOUSE_CLOUD_LEVEL, MOUSE_EARTH_RADIUS * MOUSE_CLOUD_SCALE, {
-      colorFn: (x, y, z) => {
-        const v = 0.5 + 0.5 * Math.sin(3.1 * x + 1.3) * Math.sin(2.7 * y + 0.4) * Math.sin(3.5 * z + 2.1)
-          + 0.25 * Math.sin(7.3 * x + 5.0 * z);
-        const c = Math.max(0, Math.min(1, v));
-        return new THREE.Color(c, c, c);
-      },
-    });
-    this.cloudGeo = cloudBuilt.geometry;
-    this.cloudEdgesGeo = cloudBuilt.edgesGeo;
-    this.cloudMat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      uniforms: {
-        uTime: { value: 0 },
-        uSunDir: { value: new THREE.Vector3(-1, 0, 0) },
-      },
-      vertexShader: `
-        attribute vec3 color;
-        varying float vCover;
-        varying vec3 vDir;
-        varying vec3 vWorldN;
-        void main() {
-          vCover = color.r;
-          vDir = normalize(position);
-          vWorldN = normalize(mat3(modelMatrix) * position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform vec3 uSunDir;
-        varying float vCover;
-        varying vec3 vDir;
-        varying vec3 vWorldN;
-        float hash(vec3 p) {
-          p = fract(p * 0.3183099 + 0.1);
-          p *= 17.0;
-          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-        }
-        float vnoise(vec3 x) {
-          vec3 i = floor(x);
-          vec3 f = fract(x);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
-            mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
-            f.z);
-        }
-        void main() {
-          vec3 p = vDir * 4.0 + vec3(uTime * 0.03, 0.0, uTime * 0.02);
-          float n = vnoise(p) * 0.55 + vnoise(p * 2.1) * 0.3 + vnoise(p * 4.3) * 0.15;
-          float d = n + (vCover - 0.5) * 0.9;
-          float a = smoothstep(0.52, 0.72, d);
-          float lit = clamp(dot(normalize(vWorldN), normalize(uSunDir)) * 0.9 + 0.25, 0.12, 1.0);
-          gl_FragColor = vec4(vec3(lit), a * 0.92);
-        }
-      `,
-    });
-    this.clouds = new THREE.Mesh(this.cloudGeo, this.cloudMat);
-    this.earthRoot.add(this.clouds);
-
-    const cloudBtn = document.createElement('button');
-    cloudBtn.type = 'button';
-    cloudBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
-    cloudBtn.textContent = 'Clouds';
-    cloudBtn.addEventListener('click', () => {
-      this.clouds.visible = !this.clouds.visible;
-      cloudBtn.classList.toggle('is-on', this.clouds.visible);
-    });
-    this.rs.addControl(cloudBtn);
-    this._cloudBtn = cloudBtn;
-
-    // Sun: level-20 hex sphere, 10x Earth radius, 20 Earth radii toward -x (unlit yellow)
-    // Each hex stores its own center direction in vertex color so the shader can swirl per hex.
-    const sunBuilt = mouseBuildEarth(MOUSE_SUN_LEVEL, MOUSE_EARTH_RADIUS * 10, {
-      colorFn: (x, y, z) => new THREE.Color(x, y, z),
-    });
-    this.sunGeo = sunBuilt.geometry;
-    this.sunEdgesGeo = sunBuilt.edgesGeo;
-    this.sunMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uHexScale: { value: (MOUSE_SUN_LEVEL + 1) / 0.64 },
-      },
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-      vertexShader: `
-        attribute vec3 color;
-        varying vec3 vC;
-        varying vec3 vP;
-        void main() {
-          vC = color;
-          vP = position;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform float uHexScale;
-        varying vec3 vC;
-        varying vec3 vP;
-        float hash2(vec2 p) {
-          p = fract(p * vec2(123.34, 456.21));
-          p += dot(p, p + 45.32);
-          return fract(p.x * p.y);
-        }
-        float vnoise(vec2 x) {
-          vec2 i = floor(x);
-          vec2 f = fract(x);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
-        }
-        void main() {
-          vec3 c = normalize(vC);
-          vec3 up = abs(c.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
-          vec3 t1 = normalize(cross(up, c));
-          vec3 t2 = cross(c, t1);
-          vec3 p = normalize(vP);
-          vec2 l = vec2(dot(p, t1), dot(p, t2)) * uHexScale;
-          float r = length(l);
-          float seed = hash2(c.xy * 91.7 + c.z * 13.1);
-          float dir = seed > 0.5 ? 1.0 : -1.0;
-          float ang = dir * (2.6 * (1.2 - r) + uTime * (0.35 + 0.5 * seed));
-          float cs = cos(ang);
-          float sn = sin(ang);
-          vec2 q = vec2(cs * l.x - sn * l.y, sn * l.x + cs * l.y);
-          float n = vnoise(q * 2.4 + seed * 17.0 + uTime * 0.15) * 0.6
-                  + vnoise(q * 5.0 - seed * 9.0) * 0.4;
-          float heat = clamp(1.05 - r * 0.5 + (n - 0.5) * 0.9, 0.0, 1.0);
-          vec3 col = mix(vec3(0.8, 0.1, 0.02), vec3(1.0, 0.55, 0.08), smoothstep(0.15, 0.55, heat));
-          col = mix(col, vec3(1.0, 0.95, 0.7), smoothstep(0.55, 0.92, heat));
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    });
-    this.sunEdgesMat = new THREE.LineBasicMaterial({ color: 0x7a1d05, transparent: true, opacity: 0.35 });
-    this.sun = new THREE.Mesh(this.sunGeo, this.sunMat);
-    this.sun.add(new THREE.LineSegments(this.sunEdgesGeo, this.sunEdgesMat));
-    this.sun.position.set(MOUSE_SUN_X, 0, 0);
-    this.rs.scene.add(this.sun);
-
-    // Moon: level-15 hex sphere, 0.5x Earth radius, 4 Earth radii toward +x (gray)
-    const moonBuilt = mouseBuildEarth(MOUSE_MOON_LEVEL, MOUSE_EARTH_RADIUS * 0.5, {
-      colorFn: (x, y, z) => new THREE.Color(x, y, z), // hex center direction for the shader
-    });
-    this.moonGeo = moonBuilt.geometry;
-    this.moonEdgesGeo = moonBuilt.edgesGeo;
-    this.moonMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uHexScale: { value: (MOUSE_MOON_LEVEL + 1) / 0.64 },
-        uSunDir: { value: new THREE.Vector3(-1, 0, 0) },
-        uBump: { value: 0.6 },
-        uCut: { value: 0.2 },
-      },
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-      vertexShader: `
-        attribute vec3 color;
-        varying vec3 vC;
-        varying vec3 vP;
-        void main() {
-          vC = color;
-          vP = position;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uHexScale;
-        uniform vec3 uSunDir;
-        uniform float uBump;
-        uniform float uCut;
-        varying vec3 vC;
-        varying vec3 vP;
-        float hsh(vec3 c, float k) {
-          return fract(sin(dot(c, vec3(12.9898, 78.233, 37.719)) * (k + 1.0) + k * 17.17) * 43758.5453);
-        }
-        float hash2(vec2 p) {
-          p = fract(p * vec2(123.34, 456.21));
-          p += dot(p, p + 45.32);
-          return fract(p.x * p.y);
-        }
-        float vnoise(vec2 x) {
-          vec2 i = floor(x);
-          vec2 f = fract(x);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
-        }
-        // Bowl with a raised rim; t = distance / radius
-        float craterH(vec2 q, vec2 c, float R) {
-          float t = length(q - c) / R;
-          float bowl = t < 1.0 ? -(1.0 - t * t) * 0.15 : 0.0;
-          float rim = 0.10 * exp(-pow((t - 1.0) / 0.18, 2.0));
-          return bowl + rim;
-        }
-        // Per-hex terrain height: 0 / 1 / 2 craters chosen from the hex id
-        float hexHeight(vec2 q, vec3 c, out float floorMask) {
-          float h = 0.0;
-          floorMask = 0.0;
-          float count = hsh(c, 1.0);
-          int n = count < 0.28 ? 0 : (count < 0.80 ? 1 : 2);
-          if (n >= 1) {
-            vec2 c1 = (vec2(hsh(c, 2.0), hsh(c, 3.0)) - 0.5) * 0.7;
-            float R1 = 0.26 + 0.20 * hsh(c, 4.0);
-            h += craterH(q, c1, R1);
-            floorMask = max(floorMask, 1.0 - smoothstep(0.7 * R1, R1, length(q - c1)));
-          }
-          if (n >= 2) {
-            vec2 c2 = (vec2(hsh(c, 5.0), hsh(c, 6.0)) - 0.5) * 0.7;
-            float R2 = 0.14 + 0.12 * hsh(c, 7.0);
-            h += craterH(q, c2, R2);
-            floorMask = max(floorMask, 1.0 - smoothstep(0.7 * R2, R2, length(q - c2)));
-          }
-          return h;
-        }
-        void main() {
-          vec3 c = normalize(vC);
-          vec3 up = abs(c.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
-          vec3 t1 = normalize(cross(up, c));
-          vec3 t2 = cross(c, t1);
-          vec3 N = normalize(vP);
-          vec2 l = vec2(dot(N, t1), dot(N, t2)) * uHexScale;
-
-          float fm;
-          float e = 0.02;
-          float h0 = hexHeight(l, c, fm);
-          float dummy;
-          float hx = hexHeight(l + vec2(e, 0.0), c, dummy);
-          float hy = hexHeight(l + vec2(0.0, e), c, dummy);
-          vec2 grad = vec2(hx - h0, hy - h0) / e;
-          vec3 Nb = normalize(N - uBump * (grad.x * t1 + grad.y * t2));
-
-          float tone = 0.50 + 0.12 * (hsh(c, 9.0) - 0.5);
-          float mottle = vnoise(l * 3.0 + hsh(c, 10.0) * 31.0) * 0.5 + vnoise(l * 9.0) * 0.5;
-          float g = tone + (mottle - 0.5) * 0.14;
-          g *= 1.0 - 0.18 * fm;      // darker crater floors
-          g += 0.05 * smoothstep(0.0, 0.1, h0); // slightly brighter rims
-          vec3 albedo = vec3(g * 1.0, g * 0.98, g * 0.94);
-
-          // Hard terminator: below uCut illumination the surface is dark; above it,
-          // brightness jumps to a boosted level and keeps rising (over-bright sunny side).
-          float diff = dot(Nb, normalize(uSunDir));
-          float t = clamp((diff - uCut) / (1.0 - uCut), 0.0, 1.0);
-          float edge = smoothstep(uCut - 0.01, uCut + 0.01, diff);
-          float lit = 0.03 + edge * (0.85 + 0.65 * t);
-          gl_FragColor = vec4(albedo * lit * 1.5, 1.0);
-        }
-      `,
-    });
-    this.moonEdgesMat = new THREE.LineBasicMaterial({ color: 0x4b5563, transparent: true, opacity: 0.25 });
-    this.moon = new THREE.Mesh(this.moonGeo, this.moonMat);
-    this.moon.add(new THREE.LineSegments(this.moonEdgesGeo, this.moonEdgesMat));
-    this.moon.position.set(MOUSE_EARTH_RADIUS * 4, 0, 0);
-    this.rs.scene.add(this.moon);
-
-    // Camera views (left-to-right order: Sun, Earth, Moon)
-    this.views = [
-      { name: 'Sun', target: [MOUSE_SUN_X, 0, 0], radius: 1700 },
-      { name: 'Earth', target: [0, 0, 0], radius: 135 },
-      { name: 'Moon', target: [MOUSE_EARTH_RADIUS * 4, 0, 0], radius: 80 },
-    ];
-    this.viewIdx = 1;
-
-    const bar = document.createElement('div');
-    bar.className = 'pd-lichen-bar';
-    const mk = (text, onClick) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'pd-etch-btn pd-lichen-btn';
-      b.textContent = text;
-      b.addEventListener('click', onClick);
-      bar.appendChild(b);
-      return b;
+  _bindPressFeedback() {
+    const hud = this.rs.hudEl;
+    if (!hud) return;
+    const clear = () => {
+      for (const el of hud.querySelectorAll('.is-pressed')) el.classList.remove('is-pressed');
     };
-    this._prevBtn = mk('<', () => this._gotoView(this.viewIdx - 1));
-    this._nameBtn = mk('Earth', () => this._gotoView(this.viewIdx));
-    this._nextBtn = mk('>', () => this._gotoView(this.viewIdx + 1));
-    this._nameBtn.classList.add('pd-lichen-name');
-    (this.rs.hudEl || this.ctx.el).appendChild(bar);
-    this._bar = bar;
-    this._syncViewUi();
+    const onDown = (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('.pd-etch-btn') : null;
+      if (btn && !btn.disabled) btn.classList.add('is-pressed');
+    };
+    hud.addEventListener('touchstart', onDown, { passive: true });
+    hud.addEventListener('touchend', clear, { passive: true });
+    hud.addEventListener('touchcancel', clear, { passive: true });
+    hud.addEventListener('pointerdown', onDown, { passive: true });
+    hud.addEventListener('pointerup', clear, { passive: true });
+    hud.addEventListener('pointercancel', clear, { passive: true });
+    this._unbindPress = () => {
+      hud.removeEventListener('touchstart', onDown);
+      hud.removeEventListener('touchend', clear);
+      hud.removeEventListener('touchcancel', clear);
+      hud.removeEventListener('pointerdown', onDown);
+      hud.removeEventListener('pointerup', clear);
+      hud.removeEventListener('pointercancel', clear);
+    };
   }
 
-  _gotoView(i) {
-    if (i < 0 || i >= this.views.length) return;
-    this.viewIdx = i;
-    const v = this.views[i];
-    const rs = this.rs;
-    // Shortest angular path to default yaw (0)
-    const twoPi = Math.PI * 2;
-    rs.yaw = ((((rs.yaw + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
-    rs.desiredTarget.set(v.target[0], v.target[1], v.target[2]);
-    rs.desiredRadius = v.radius;
-    rs.desiredYaw = 0;
-    rs.desiredPitch = 0.16;
-    this._syncViewUi();
+  _createSection(title, { min = [], max = [], expanded = false } = {}) {
+    const wrap = document.createElement('div');
+    wrap.className = 'pd-mouse-section' + (expanded ? ' is-expanded' : '');
+
+    const hdr = document.createElement('button');
+    hdr.type = 'button';
+    hdr.className = 'pd-etch-btn pd-mouse-section-hdr';
+    let isExpanded = Boolean(expanded);
+    const syncHeader = () => {
+      hdr.textContent = `${isExpanded ? '−' : '+'} ${title}`;
+      wrap.classList.toggle('is-expanded', isExpanded);
+    };
+    hdr.addEventListener('click', () => {
+      isExpanded = !isExpanded;
+      syncHeader();
+    });
+    syncHeader();
+
+    const body = document.createElement('div');
+    body.className = 'pd-mouse-section-body';
+    for (const el of min) body.appendChild(el);
+
+    const maxWrap = document.createElement('div');
+    maxWrap.className = 'pd-mouse-section-max';
+    for (const el of max) maxWrap.appendChild(el);
+    body.appendChild(maxWrap);
+
+    wrap.append(hdr, body);
+    this.rs.addControl(wrap);
+    return { wrap, hdr, body, maxWrap, setExpanded: (v) => { isExpanded = Boolean(v); syncHeader(); } };
   }
 
-  _syncViewUi() {
-    this._prevBtn.disabled = this.viewIdx <= 0;
-    this._nextBtn.disabled = this.viewIdx >= this.views.length - 1;
-    this._nameBtn.textContent = this.views[this.viewIdx].name;
+  _buildSceneSection() {
+    const resetCamBtn = document.createElement('button');
+    resetCamBtn.type = 'button';
+    resetCamBtn.className = 'pd-etch-btn';
+    resetCamBtn.textContent = 'Reset Cam';
+    resetCamBtn.addEventListener('click', () => {
+      this.rs.resetCamera();
+    });
+
+    const backfillBtn = document.createElement('button');
+    backfillBtn.type = 'button';
+    backfillBtn.className = 'pd-etch-btn pd-etch-toggle';
+    backfillBtn.textContent = 'Backfill';
+    backfillBtn.addEventListener('click', () => {
+      this._backfillOn = !this._backfillOn;
+      backfillBtn.classList.toggle('is-on', this._backfillOn);
+      this.backfillLight.visible = this._backfillOn;
+      const amb = this._backfillOn ? MOUSE_AMBIENT_ON : MOUSE_AMBIENT_OFF;
+      this.ambientLight.color.setHex(amb.color);
+      this.ambientLight.intensity = amb.intensity;
+    });
+    this._backfillBtn = backfillBtn;
+
+    const camInfoEl = document.createElement('pre');
+    camInfoEl.className = 'pd-etch-info';
+    camInfoEl.style.fontSize = '11px';
+    camInfoEl.style.padding = '6px 8px';
+    this._camInfoEl = camInfoEl;
+    this._lastCamInfo = '';
+
+    this._sceneSection = this._createSection('Scene', {
+      min: [resetCamBtn],
+      max: [backfillBtn, camInfoEl],
+      expanded: false,
+    });
+  }
+
+  _buildObjectSection() {
+    const keys = Object.keys(MOUSE_BODIES).sort((a, b) =>
+      MOUSE_BODIES[a].label.localeCompare(MOUSE_BODIES[b].label)
+    );
+
+    const stepRow = document.createElement('div');
+    stepRow.className = 'pd-etch-stepper';
+
+    const stepObject = (delta) => {
+      const curKey = this._objectSelect ? this._objectSelect.value : keys[0];
+      const idx = Math.max(0, keys.indexOf(curKey));
+      const nextIdx = (idx + delta + keys.length) % keys.length;
+      this._mountBody(keys[nextIdx]);
+    };
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    prevBtn.textContent = '<';
+    prevBtn.addEventListener('click', () => stepObject(-1));
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    nextBtn.textContent = '>';
+    nextBtn.addEventListener('click', () => stepObject(1));
+
+    stepRow.append(prevBtn, nextBtn);
+
+    const select = document.createElement('select');
+    select.className = 'pd-mouse-select';
+    select.setAttribute('aria-label', 'Object');
+    for (const key of keys) {
+      const opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = MOUSE_BODIES[key].label;
+      select.appendChild(opt);
+    }
+    select.value = 'earth';
+    select.addEventListener('change', () => {
+      this._mountBody(select.value);
+    });
+    this._objectSelect = select;
+
+    this._objectSection = this._createSection('Object', {
+      min: [stepRow, select],
+      max: [],
+      expanded: false,
+    });
+  }
+
+  _buildSecondarySection() {
+    const labelEl = document.createElement('div');
+    labelEl.className = 'pd-mouse-sec-label';
+    this._secondaryLabelEl = labelEl;
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
+    toggleBtn.textContent = 'On';
+    toggleBtn.addEventListener('click', () => {
+      this._secondaryOn = !this._secondaryOn;
+      this._syncSecondaryUi();
+    });
+    this._secondaryToggleBtn = toggleBtn;
+
+    this._secondarySection = this._createSection('Secondary', {
+      min: [labelEl, toggleBtn],
+      max: [],
+      expanded: false,
+    });
+  }
+
+  _syncSecondaryUi() {
+    const sec = this._activeBody && this._activeBody.def ? this._activeBody.def.secondary : null;
+    if (!this._secondarySection) return;
+    if (!sec) {
+      this._secondarySection.wrap.style.display = 'none';
+      return;
+    }
+    this._secondarySection.wrap.style.display = '';
+    this._secondaryLabelEl.textContent = sec.label;
+    this._secondaryToggleBtn.textContent = this._secondaryOn ? 'On' : 'Off';
+    this._secondaryToggleBtn.classList.toggle('is-on', this._secondaryOn);
+    if (this._activeBody.secondaryMesh) {
+      this._activeBody.secondaryMesh.visible = this._secondaryOn;
+    }
+  }
+
+  _mountBody(name) {
+    const def = MOUSE_BODIES[name];
+    if (!def) return;
+
+    if (this._activeBody) {
+      this.rs.scene.remove(this._activeBody.root);
+      this._activeBody.dispose();
+      this._activeBody = null;
+    }
+
+    const body = this._buildBody(def);
+    if (!body) return;
+    body.def = def;
+
+    this._activeBody = body;
+    this._secondaryOn = def.secondary ? Boolean(def.secondary.defaultOn) : false;
+    this.rs.scene.add(body.root);
+    if (this._objectSelect) this._objectSelect.value = name;
+    this._syncSecondaryUi();
+
+    const r0 = Math.hypot(0, 20, 40);
+    this.rs.desiredTarget.set(0, 0, 0);
+    this.rs.desiredRadius = def.cameraRadius !== null ? def.cameraRadius : r0;
+  }
+
+  _buildBody(def) {
+    const root = new THREE.Group();
+    const disposables = [];
+    let secondaryMesh = null;
+    let cloudMat = null;
+    let sunMat = null;
+    let moonMat = null;
+    let spinTarget = root;
+
+    const s = def.surface;
+    const sphereOpts = {};
+    if (s.type === 'craters' || s.type === 'solarStorm') {
+      sphereOpts.colorFn = (x, y, z) => new THREE.Color(x, y, z);
+    } else if (s.type === 'bands') {
+      sphereOpts.colorFn = (_x, y) => {
+        const b = 0.5 + 0.5 * Math.sin(y * s.freq);
+        return new THREE.Color(0.84 + 0.08 * b, 0.72 + 0.09 * b, 0.50 + 0.08 * b);
+      };
+    }
+
+    const built = mouseBuildSphere(def.level, def.radius, sphereOpts);
+    disposables.push(built.geometry, built.edgesGeo);
+
+    let mainMat = null;
+    if (s.type === 'earthBiomes' || s.type === 'bands') {
+      mainMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: s.roughness,
+        metalness: s.metalness,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      });
+    } else if (s.type === 'solarStorm') {
+      sunMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uHexScale: { value: (def.level + 1) / s.hexDiv },
+        },
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+        vertexShader: `
+          attribute vec3 color;
+          varying vec3 vC;
+          varying vec3 vP;
+          void main() {
+            vC = color;
+            vP = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uHexScale;
+          varying vec3 vC;
+          varying vec3 vP;
+          float hash2(vec2 p) {
+            p = fract(p * vec2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return fract(p.x * p.y);
+          }
+          float vnoise(vec2 x) {
+            vec2 i = floor(x);
+            vec2 f = fract(x);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
+          }
+          void main() {
+            vec3 c = normalize(vC);
+            vec3 up = abs(c.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+            vec3 t1 = normalize(cross(up, c));
+            vec3 t2 = cross(c, t1);
+            vec3 p = normalize(vP);
+            vec2 l = vec2(dot(p, t1), dot(p, t2)) * uHexScale;
+            float r = length(l);
+            float seed = hash2(c.xy * 91.7 + c.z * 13.1);
+            float dir = seed > 0.5 ? 1.0 : -1.0;
+            float ang = dir * (2.6 * (1.2 - r) + uTime * (0.35 + 0.5 * seed));
+            float cs = cos(ang);
+            float sn = sin(ang);
+            vec2 q = vec2(cs * l.x - sn * l.y, sn * l.x + cs * l.y);
+            float n = vnoise(q * 2.4 + seed * 17.0 + uTime * 0.15) * 0.6
+                    + vnoise(q * 5.0 - seed * 9.0) * 0.4;
+            float heat = clamp(1.05 - r * 0.5 + (n - 0.5) * 0.9, 0.0, 1.0);
+            vec3 col = mix(vec3(0.8, 0.1, 0.02), vec3(1.0, 0.55, 0.08), smoothstep(0.15, 0.55, heat));
+            col = mix(col, vec3(1.0, 0.95, 0.7), smoothstep(0.55, 0.92, heat));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      });
+      mainMat = sunMat;
+    } else if (s.type === 'craters') {
+      moonMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uHexScale: { value: (def.level + 1) / s.hexDiv },
+          uSunDir: { value: MOUSE_SUN_DIR.clone() },
+          uBump: { value: s.bump },
+          uCut: { value: s.cut },
+        },
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+        vertexShader: `
+          attribute vec3 color;
+          varying vec3 vC;
+          varying vec3 vP;
+          void main() {
+            vC = color;
+            vP = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uHexScale;
+          uniform vec3 uSunDir;
+          uniform float uBump;
+          uniform float uCut;
+          varying vec3 vC;
+          varying vec3 vP;
+          float hsh(vec3 c, float k) {
+            return fract(sin(dot(c, vec3(12.9898, 78.233, 37.719)) * (k + 1.0) + k * 17.17) * 43758.5453);
+          }
+          float hash2(vec2 p) {
+            p = fract(p * vec2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return fract(p.x * p.y);
+          }
+          float vnoise(vec2 x) {
+            vec2 i = floor(x);
+            vec2 f = fract(x);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
+          }
+          float craterH(vec2 q, vec2 c, float R) {
+            float t = length(q - c) / R;
+            float bowl = t < 1.0 ? -(1.0 - t * t) * 0.15 : 0.0;
+            float rim = 0.10 * exp(-pow((t - 1.0) / 0.18, 2.0));
+            return bowl + rim;
+          }
+          float hexHeight(vec2 q, vec3 c, out float floorMask) {
+            float h = 0.0;
+            floorMask = 0.0;
+            float count = hsh(c, 1.0);
+            int n = count < 0.28 ? 0 : (count < 0.80 ? 1 : 2);
+            if (n >= 1) {
+              vec2 c1 = (vec2(hsh(c, 2.0), hsh(c, 3.0)) - 0.5) * 0.7;
+              float R1 = 0.26 + 0.20 * hsh(c, 4.0);
+              h += craterH(q, c1, R1);
+              floorMask = max(floorMask, 1.0 - smoothstep(0.7 * R1, R1, length(q - c1)));
+            }
+            if (n >= 2) {
+              vec2 c2 = (vec2(hsh(c, 5.0), hsh(c, 6.0)) - 0.5) * 0.7;
+              float R2 = 0.14 + 0.12 * hsh(c, 7.0);
+              h += craterH(q, c2, R2);
+              floorMask = max(floorMask, 1.0 - smoothstep(0.7 * R2, R2, length(q - c2)));
+            }
+            return h;
+          }
+          void main() {
+            vec3 c = normalize(vC);
+            vec3 up = abs(c.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+            vec3 t1 = normalize(cross(up, c));
+            vec3 t2 = cross(c, t1);
+            vec3 N = normalize(vP);
+            vec2 l = vec2(dot(N, t1), dot(N, t2)) * uHexScale;
+
+            float fm;
+            float e = 0.02;
+            float h0 = hexHeight(l, c, fm);
+            float dummy;
+            float hx = hexHeight(l + vec2(e, 0.0), c, dummy);
+            float hy = hexHeight(l + vec2(0.0, e), c, dummy);
+            vec2 grad = vec2(hx - h0, hy - h0) / e;
+            vec3 Nb = normalize(N - uBump * (grad.x * t1 + grad.y * t2));
+
+            float tone = 0.50 + 0.12 * (hsh(c, 9.0) - 0.5);
+            float mottle = vnoise(l * 3.0 + hsh(c, 10.0) * 31.0) * 0.5 + vnoise(l * 9.0) * 0.5;
+            float g = tone + (mottle - 0.5) * 0.14;
+            g *= 1.0 - 0.18 * fm;
+            g += 0.05 * smoothstep(0.0, 0.1, h0);
+            vec3 albedo = vec3(g * 1.0, g * 0.98, g * 0.94);
+
+            float diff = dot(Nb, normalize(uSunDir));
+            float t = clamp((diff - uCut) / (1.0 - uCut), 0.0, 1.0);
+            float edge = smoothstep(uCut - 0.01, uCut + 0.01, diff);
+            float lit = 0.03 + edge * (0.85 + 0.65 * t);
+            gl_FragColor = vec4(albedo * lit * 1.5, 1.0);
+          }
+        `,
+      });
+      mainMat = moonMat;
+    }
+
+    const mesh = new THREE.Mesh(built.geometry, mainMat);
+    root.add(mesh);
+    disposables.push(mainMat);
+
+    if (def.edges) {
+      const edgesMat = new THREE.LineBasicMaterial({
+        color: def.edges.color,
+        transparent: true,
+        opacity: def.edges.opacity,
+      });
+      const edgesLines = new THREE.LineSegments(built.edgesGeo, edgesMat);
+      if (def.edges.scale && def.edges.scale !== 1.0) {
+        edgesLines.scale.setScalar(def.edges.scale);
+      }
+      mesh.add(edgesLines);
+      disposables.push(edgesMat);
+    }
+
+    const sec = def.secondary;
+    if (sec && sec.type === 'clouds') {
+      const cloudBuilt = mouseBuildSphere(sec.level, def.radius * sec.scale, {
+        colorFn: (x, y, z) => {
+          const v = 0.5 + 0.5 * Math.sin(3.1 * x + 1.3) * Math.sin(2.7 * y + 0.4) * Math.sin(3.5 * z + 2.1)
+            + 0.25 * Math.sin(7.3 * x + 5.0 * z);
+          const c = Math.max(0, Math.min(1, v));
+          return new THREE.Color(c, c, c);
+        },
+      });
+      cloudMat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: {
+          uTime: { value: 0 },
+          uSunDir: { value: MOUSE_SUN_DIR.clone() },
+          uDrift: { value: new THREE.Vector3(sec.driftSpeed[0], sec.driftSpeed[1], sec.driftSpeed[2]) },
+          uOpacity: { value: sec.opacity },
+        },
+        vertexShader: `
+          attribute vec3 color;
+          varying float vCover;
+          varying vec3 vDir;
+          varying vec3 vWorldN;
+          void main() {
+            vCover = color.r;
+            vDir = normalize(position);
+            vWorldN = normalize(mat3(modelMatrix) * position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform vec3 uSunDir;
+          uniform vec3 uDrift;
+          uniform float uOpacity;
+          varying float vCover;
+          varying vec3 vDir;
+          varying vec3 vWorldN;
+          float hash(vec3 p) {
+            p = fract(p * 0.3183099 + 0.1);
+            p *= 17.0;
+            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+          }
+          float vnoise(vec3 x) {
+            vec3 i = floor(x);
+            vec3 f = fract(x);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+              mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
+              f.z);
+          }
+          void main() {
+            vec3 p = vDir * 4.0 + uDrift * uTime;
+            float n = vnoise(p) * 0.55 + vnoise(p * 2.1) * 0.3 + vnoise(p * 4.3) * 0.15;
+            float d = n + (vCover - 0.5) * 0.9;
+            float a = smoothstep(0.52, 0.72, d);
+            float lit = clamp(dot(normalize(vWorldN), normalize(uSunDir)) * 0.9 + 0.25, 0.12, 1.0);
+            gl_FragColor = vec4(vec3(lit), a * uOpacity);
+          }
+        `,
+      });
+      secondaryMesh = new THREE.Mesh(cloudBuilt.geometry, cloudMat);
+      root.add(secondaryMesh);
+      disposables.push(cloudBuilt.geometry, cloudBuilt.edgesGeo, cloudMat);
+    } else if (sec && sec.type === 'rings') {
+      spinTarget = mesh; // keep rings fixed while planet rotates
+      const ringGeo = new THREE.RingGeometry(
+        def.radius * sec.innerScale,
+        def.radius * sec.outerScale,
+        sec.segments
+      );
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: sec.color,
+        roughness: 0.85,
+        metalness: 0.0,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: sec.opacity,
+      });
+      secondaryMesh = new THREE.Mesh(ringGeo, ringMat);
+      secondaryMesh.rotation.x = Math.PI / 2 - sec.tiltOffset;
+      root.add(secondaryMesh);
+      disposables.push(ringGeo, ringMat);
+    }
+
+    return {
+      root,
+      secondaryMesh,
+      update: (delta, time) => {
+        if (cloudMat) cloudMat.uniforms.uTime.value = time;
+        if (sunMat) sunMat.uniforms.uTime.value = time;
+        if (def.spinSeconds > 0) {
+          spinTarget.rotation.y += delta * ((Math.PI * 2) / def.spinSeconds);
+        }
+        if (moonMat) {
+          const ry = root.rotation.y;
+          moonMat.uniforms.uSunDir.value.set(
+            MOUSE_SUN_DIR.x * Math.cos(ry) - MOUSE_SUN_DIR.z * Math.sin(ry),
+            MOUSE_SUN_DIR.y,
+            MOUSE_SUN_DIR.x * Math.sin(ry) + MOUSE_SUN_DIR.z * Math.cos(ry)
+          );
+        }
+      },
+      dispose: () => {
+        for (const d of disposables) d.dispose();
+      },
+    };
   }
 
   draw(dt) {
     this.rs.frame(dt, {
       onUpdate: (delta) => {
-        if (!this.clouds) return;
-        this._time = (this._time || 0) + delta;
-        this.cloudMat.uniforms.uTime.value = this._time;
-        this.sunMat.uniforms.uTime.value = this._time;
-        this.earthRoot.rotation.y += delta * ((Math.PI * 2) / 60);
-        this.moon.rotation.y += delta * ((Math.PI * 2) / 300);
-        const ry = this.moon.rotation.y;
-        this.moonMat.uniforms.uSunDir.value.set(-Math.cos(ry), 0, -Math.sin(ry));
+        if (!this._activeBody) return;
+        this._time += delta;
+        this._activeBody.update(delta, this._time);
+        if (this._camInfoEl && this._sceneSection && this._sceneSection.wrap.classList.contains('is-expanded')) {
+          const c = this.rs.camera.position;
+          const t = this.rs.lookAtTarget;
+          const f = (n) => (Math.abs(n) < 0.05 ? 0 : n).toFixed(1);
+          const text = `cam  ${f(c.x)}, ${f(c.y)}, ${f(c.z)}\nlook ${f(t.x)}, ${f(t.y)}, ${f(t.z)}`;
+          if (text !== this._lastCamInfo) {
+            this._lastCamInfo = text;
+            this._camInfoEl.textContent = text;
+          }
+        }
       },
     });
   }
 
   destroy() {
-    if (this._bar && this._bar.parentNode) this._bar.parentNode.removeChild(this._bar);
-    this._bar = null;
-    for (const k of ['cloudGeo', 'cloudMat', 'cloudEdgesGeo', 'sunGeo', 'sunMat', 'sunEdgesGeo', 'sunEdgesMat', 'moonGeo', 'moonMat', 'moonEdgesGeo', 'moonEdgesMat']) {
-      if (this[k]) { this[k].dispose(); this[k] = null; }
+    if (this._unbindPress) {
+      this._unbindPress();
+      this._unbindPress = null;
     }
-    if (this.edgesGeo) { this.edgesGeo.dispose(); this.edgesGeo = null; }
-    if (this.edgesMat) { this.edgesMat.dispose(); this.edgesMat = null; }
-    if (this.earthGeo) { this.earthGeo.dispose(); this.earthGeo = null; }
-    if (this.earthMat) { this.earthMat.dispose(); this.earthMat = null; }
-    if (this.rs) { this.rs.destroy(); this.rs = null; }
+    if (this._activeBody) {
+      this.rs.scene.remove(this._activeBody.root);
+      this._activeBody.dispose();
+      this._activeBody = null;
+    }
+    if (this.rs) {
+      this.rs.destroy();
+      this.rs = null;
+    }
   }
 }
 
-// --- pulsar-demo/scenes/settings.js ---
+// --- web-things-2/scenes/settings.js ---
 function inlineJson(value) {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
@@ -18058,7 +18300,7 @@ class SettingsScene {
   }
 }
 
-// --- pulsar-demo/app.js ---
+// --- web-things-2/app.js ---
 function createPulsarDemo(options = {}) {
   const pulsar = new Pulsar({
     root: 'menu',
@@ -18067,25 +18309,21 @@ function createPulsarDemo(options = {}) {
   });
 
   pulsar
-    .register('menu', MenuScene, { title: 'Pulsar Demo' })
-    .register('scene1', Scene1, { title: 'Scene 1 — Pulsar Demo', config: { label: 'Scene 1' } })
-    .register('scene2', Scene2, { title: 'Scene 2 — Pulsar Demo', config: { label: 'Scene 2' } })
-    .register('scene1a', Scene1A, { title: 'Scene 1A — Pulsar Demo', config: { label: 'Scene 1A' } })
-    .register('scene1b', Scene1B, { title: 'Scene 1B — Pulsar Demo', config: { label: 'Scene 1B' } })
-    .register('argyle', ArgyleScene, { title: 'Argyle — Pulsar Demo', config: { label: 'Argyle' } })
-    .register('brandy', BrandyScene, { title: 'Brandy — Pulsar Demo', config: { label: 'Brandy' } })
-    .register('candy', CandyScene, { title: 'Candy — Pulsar Demo', config: { label: 'Candy' } })
-    .register('dune', DuneScene, { title: 'Dune — Pulsar Demo', config: { label: 'Dune' } })
-    .register('etch', EtchScene, { title: 'Etch — Pulsar Demo', config: { label: 'Etch' } })
-    .register('facet', FacetScene, { title: 'Facet — Pulsar Demo', config: { label: 'Facet' } })
-    .register('gable', GableScene, { title: 'Gable — Pulsar Demo', config: { label: 'Gable' } })
-    .register('haven', HavenScene, { title: 'Haven — Pulsar Demo', config: { label: 'Haven' } })
-    .register('ivy', IvyScene, { title: 'Ivy — Pulsar Demo', config: { label: 'Ivy' } })
-    .register('jump', JumpScene, { title: 'Jump — Pulsar Demo', config: { label: 'Jump' } })
-    .register('kudzu', KudzuScene, { title: 'Kudzu — Pulsar Demo', config: { label: 'Kudzu' } })
-    .register('lichen', LichenScene, { title: 'Lichen — Pulsar Demo', config: { label: 'Lichen' } })
-    .register('mouse', MouseScene, { title: 'Mouse — Pulsar Demo', config: { label: 'Mouse' } })
-    .register('settings', SettingsScene, { title: 'Settings — Pulsar Demo', config: { label: 'Settings' } });
+    .register('menu', MenuScene, { title: 'Web things 2' })
+    .register('argyle', ArgyleScene, { title: 'Argyle — Web things 2', config: { label: 'Argyle' } })
+    .register('brandy', BrandyScene, { title: 'Brandy — Web things 2', config: { label: 'Brandy' } })
+    .register('candy', CandyScene, { title: 'Candy — Web things 2', config: { label: 'Candy' } })
+    .register('dune', DuneScene, { title: 'Dune — Web things 2', config: { label: 'Dune' } })
+    .register('etch', EtchScene, { title: 'Etch — Web things 2', config: { label: 'Etch' } })
+    .register('facet', FacetScene, { title: 'Facet — Web things 2', config: { label: 'Facet' } })
+    .register('gable', GableScene, { title: 'Gable — Web things 2', config: { label: 'Gable' } })
+    .register('haven', HavenScene, { title: 'Haven — Web things 2', config: { label: 'Haven' } })
+    .register('ivy', IvyScene, { title: 'Ivy — Web things 2', config: { label: 'Ivy' } })
+    .register('jump', JumpScene, { title: 'Jump — Web things 2', config: { label: 'Jump' } })
+    .register('kudzu', KudzuScene, { title: 'Kudzu — Web things 2', config: { label: 'Kudzu' } })
+    .register('lichen', LichenScene, { title: 'Lichen — Web things 2', config: { label: 'Lichen' } })
+    .register('mouse', MouseScene, { title: 'Mouse — Web things 2', config: { label: 'Mouse' } })
+    .register('settings', SettingsScene, { title: 'Settings — Web things 2', config: { label: 'Settings' } });
 
   return pulsar;
 }

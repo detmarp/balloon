@@ -415,6 +415,14 @@ html, body {
   background: #fde68a;
 }
 
+.pd-etch-btn:active:not(:disabled),
+.pd-etch-btn.is-pressed:not(:disabled),
+.pd-mouse-select:active:not(:disabled) {
+  background: #cbd5e1;
+  box-shadow: inset 0 2px 5px rgba(15, 23, 42, 0.35), 0 2px 6px rgba(15, 23, 42, 0.25);
+  transform: translateY(1px);
+}
+
 .pd-etch-info {
   margin: 0;
   padding: 8px 10px;
@@ -493,4 +501,63 @@ html, body {
 
 .pd-lichen-name {
   min-width: 120px;
+}
+
+.pd-mouse-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.32);
+}
+
+.pd-mouse-section-hdr {
+  min-width: 124px;
+  text-align: left;
+  font-size: 14px;
+  padding: 6px 12px;
+}
+
+.pd-mouse-section-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.pd-mouse-section-max {
+  display: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.pd-mouse-section.is-expanded .pd-mouse-section-max {
+  display: flex;
+}
+
+.pd-mouse-select {
+  min-width: 124px;
+  padding: 8px 12px;
+  border: 2px solid #111827;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #111827;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pd-mouse-sec-label {
+  color: #f1f5f9;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 2px 4px 0;
 }

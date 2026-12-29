@@ -18,6 +18,7 @@ export class BrandyScene {
 
       const backBtn = document.createElement('button');
       backBtn.type = 'button';
+      backBtn.className = 'pd-etch-btn';
       backBtn.textContent = 'Back';
       backBtn.addEventListener('click', () => {
         ctx.pulsar.back();
@@ -27,6 +28,7 @@ export class BrandyScene {
       if (ctx.pulsar.previousName && ctx.pulsar.previousName !== ctx.pulsar.root) {
         const menuBtn = document.createElement('button');
         menuBtn.type = 'button';
+        menuBtn.className = 'pd-etch-btn';
         menuBtn.textContent = 'Menu';
         menuBtn.addEventListener('click', () => {
           ctx.pulsar.home();
