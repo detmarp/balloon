@@ -11,7 +11,7 @@ import { HavenScene } from './scenes/haven.js';
 import { IvyScene } from './scenes/ivy.js';
 import { JumpScene } from './scenes/jump.js';
 import { LichenScene } from './scenes/lichen.js';
-import { MouseScene } from './scenes/mouse.js';
+import { MossScene } from './scenes/moss.js';
 import { KudzuScene } from './scenes/kudzu.js';
 import { SettingsScene } from './scenes/settings.js';
 
@@ -36,7 +36,7 @@ export function createPulsarDemo(options = {}) {
     .register('jump', JumpScene, { title: 'Jump — Web things 2', config: { label: 'Jump' } })
     .register('kudzu', KudzuScene, { title: 'Kudzu — Web things 2', config: { label: 'Kudzu' } })
     .register('lichen', LichenScene, { title: 'Lichen — Web things 2', config: { label: 'Lichen' } })
-    .register('mouse', MouseScene, { title: 'Mouse — Web things 2', config: { label: 'Mouse' } })
+    .register('moss', MossScene, { title: 'Moss — Web things 2', config: { label: 'Moss' } })
     .register('settings', SettingsScene, { title: 'Settings — Web things 2', config: { label: 'Settings' } });
 
   return pulsar;

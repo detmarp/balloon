@@ -13,8 +13,8 @@ return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationB
 })();
 
 // --- web-things-2/version.js ---
-const APP_VERSION = 'v216';
-const APP_BUILD_TIME = 1798580378605;
+const APP_VERSION = 'v225';
+const APP_BUILD_TIME = 1798584342837;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -1683,7 +1683,7 @@ class Redshift {
       hud.addEventListener(
         'touchstart',
         (ev) => {
-          if (ev.target && ev.target.closest && ev.target.closest('select')) {
+          if (ev.target && ev.target.closest && ev.target.closest('select, [data-hud-scroll]')) {
             activeTouchBtn = null;
             return;
           }
@@ -1700,7 +1700,7 @@ class Redshift {
       hud.addEventListener(
         'touchend',
         (ev) => {
-          if (ev.target && ev.target.closest && ev.target.closest('select')) {
+          if (ev.target && ev.target.closest && ev.target.closest('select, [data-hud-scroll]')) {
             activeTouchBtn = null;
             return;
           }
@@ -6357,7 +6357,7 @@ const MENU_ICONS = {
     <circle cx="85" cy="50" r="7.5" fill="#9ca3af"/>
     <circle cx="83" cy="48" r="1.8" fill="#6b7280"/>
     <circle cx="87.5" cy="52.5" r="1.4" fill="#6b7280"/></svg>`,
-  mouse: () => `<svg viewBox="0 0 100 100" class="pd-icon">
+  moss: () => `<svg viewBox="0 0 100 100" class="pd-icon">
     <g transform="rotate(-18 50 50)">
       <path d="M8 50 A42 12 0 0 1 92 50" fill="none" stroke="#d4b483" stroke-width="9" stroke-linecap="round"/>
       <path d="M13 50 A37 9.5 0 0 1 87 50" fill="none" stroke="#a68a64" stroke-width="2.5"/>
@@ -17326,15 +17326,15 @@ class LichenScene {
   }
 }
 
-// --- web-things-2/scenes/mouseSphere.js ---
+// --- web-things-2/scenes/mossSphere.js ---
 // ============================================================================
-// mouseSphere — Reusable Class I Goldberg hex-sphere geometry builder
+// mossSphere — Reusable Class I Goldberg hex-sphere geometry builder
 // Detail level L (0, 1, 2, ...) is GP(L+1, 0) (pointy-top, pentagon edges facing).
 // Faces = 10 * (L+1)^2 + 2. Hexes between neighboring pentagons = L.
 // Returns { geometry, edgesGeo, faces } so callers can attach any material
 // and drop the result into any Three.js scene.
 // ============================================================================
-function mouseBuildSphere(level, radius, options = {}) {
+function mossBuildSphere(level, radius, options = {}) {
   const L = Math.max(0, Math.floor(level));
   const m = L + 1;
   const earthGrid = ivyGetEarthGrid();
@@ -17423,6 +17423,7 @@ function mouseBuildSphere(level, radius, options = {}) {
   const posArr = new Float32Array(totalTris * 9);
   const normArr = new Float32Array(totalTris * 9);
   const colorArr = new Float32Array(totalTris * 9);
+  const centerArr = new Float32Array(totalTris * 9);
   const edgeArr = [];
   const edgeToFaces = new Map();
   const faces = new Array(verts.length);
@@ -17516,6 +17517,10 @@ function mouseBuildSphere(level, radius, options = {}) {
       colorArr[ptr]     = c.r; colorArr[ptr + 1] = c.g; colorArr[ptr + 2] = c.b;
       colorArr[ptr + 3] = c.r; colorArr[ptr + 4] = c.g; colorArr[ptr + 5] = c.b;
       colorArr[ptr + 6] = c.r; colorArr[ptr + 7] = c.g; colorArr[ptr + 8] = c.b;
+
+      centerArr[ptr]     = vx; centerArr[ptr + 1] = vy; centerArr[ptr + 2] = vz;
+      centerArr[ptr + 3] = vx; centerArr[ptr + 4] = vy; centerArr[ptr + 5] = vz;
+      centerArr[ptr + 6] = vx; centerArr[ptr + 7] = vy; centerArr[ptr + 8] = vz;
       ptr += 9;
 
       const mx = (a[0] + b[0]) * 0.5;
@@ -17559,6 +17564,7 @@ function mouseBuildSphere(level, radius, options = {}) {
   geometry.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(colorArr, 3));
+  geometry.setAttribute('faceCenter', new THREE.BufferAttribute(centerArr, 3));
 
   const edgesGeo = new THREE.BufferGeometry();
   edgesGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgeArr, 3));
@@ -17566,34 +17572,393 @@ function mouseBuildSphere(level, radius, options = {}) {
   return { geometry, edgesGeo, faces };
 }
 
-// --- web-things-2/scenes/mouse.js ---
+// --- web-things-2/scenes/mossShaders.js ---
 // ============================================================================
-// Mouse — Single-body planetary toolkit workbench
-// Uses mouseSphere.js for reusable Class I Goldberg hex-sphere geometry.
-// All body parameters live in the JSON-serializable MOUSE_BODIES object so
-// definitions can be saved/exported as JSON later.
+// mossShaders — Shared GLSL noise chunks and ShaderMaterial builders
+// for Moss planetary bodies (surface, clouds, rings).
 // ============================================================================
 
+const MOSS_GLSL_NOISE_2D = `
+  float hsh(vec3 c, float k) {
+    return fract(sin(dot(c, vec3(12.9898, 78.233, 37.719)) * (k + 1.0) + k * 17.17) * 43758.5453);
+  }
+  float hash2(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float vnoise2(vec2 x) {
+    vec2 i = floor(x);
+    vec2 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash2(i), hash2(i + vec2(1, 0)), f.x),
+      mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x),
+      f.y
+    );
+  }
+`;
 
+const MOSS_GLSL_NOISE_3D = `
+  float hash3(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+  float vnoise3(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+      mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y),
+      f.z
+    );
+  }
+`;
+function mossCreateSurfaceMaterial({
+  time = 0,
+  hexScale = 1,
+  sunDir,
+  solidColor = '#999999',
+  bandFreq = 14.0,
+  ringInner = 0,
+  ringOuter = 0,
+} = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: time },
+      uHexScale: { value: hexScale },
+      uSunDir: { value: sunDir ? sunDir.clone() : new THREE.Vector3(1, 1, 1).normalize() },
+      uAmbient: { value: new THREE.Color() },
+      uBackfill: { value: new THREE.Color() },
+      uBaseMode: { value: 0 },
+      uDetailMode: { value: 0 },
+      uLightMode: { value: 0 },
+      uSunset: { value: 0 },
+      uSolidColor: { value: new THREE.Color(solidColor) },
+      uBandFreq: { value: bandFreq },
+      uRingInner: { value: ringInner },
+      uRingOuter: { value: ringOuter },
+      uRingShadow: { value: 0 },
+    },
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+    vertexShader: `
+      attribute vec3 color;
+      attribute vec3 faceCenter;
+      varying vec3 vColor;
+      varying vec3 vC;
+      varying vec3 vLocalPos;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldN;
+      varying vec3 vModelX;
+      varying vec3 vModelY;
+      varying vec3 vModelZ;
+      void main() {
+        vColor = color;
+        vC = faceCenter;
+        vLocalPos = position;
+        vModelX = modelMatrix[0].xyz;
+        vModelY = modelMatrix[1].xyz;
+        vModelZ = modelMatrix[2].xyz;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldN = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uHexScale;
+      uniform vec3 uSunDir;
+      uniform vec3 uAmbient;
+      uniform vec3 uBackfill;
+      uniform int uBaseMode;
+      uniform int uDetailMode;
+      uniform int uLightMode;
+      uniform float uSunset;
+      uniform vec3 uSolidColor;
+      uniform float uBandFreq;
+      uniform float uRingInner;
+      uniform float uRingOuter;
+      uniform float uRingShadow;
 
-const MOUSE_BODIES = {
+      varying vec3 vColor;
+      varying vec3 vC;
+      varying vec3 vLocalPos;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldN;
+      varying vec3 vModelX;
+      varying vec3 vModelY;
+      varying vec3 vModelZ;
+
+      ${MOSS_GLSL_NOISE_2D}
+
+      float craterH(vec2 q, vec2 c, float R) {
+        float t = length(q - c) / R;
+        float bowl = t < 1.0 ? -(1.0 - t * t) * 0.15 : 0.0;
+        float rim = 0.10 * exp(-pow((t - 1.0) / 0.18, 2.0));
+        return bowl + rim;
+      }
+      float hexHeight(vec2 q, vec3 c, out float floorMask) {
+        float h = 0.0;
+        floorMask = 0.0;
+        float count = hsh(c, 1.0);
+        int n = count < 0.28 ? 0 : (count < 0.80 ? 1 : 2);
+        if (n >= 1) {
+          vec2 c1 = (vec2(hsh(c, 2.0), hsh(c, 3.0)) - 0.5) * 0.7;
+          float R1 = 0.26 + 0.20 * hsh(c, 4.0);
+          h += craterH(q, c1, R1);
+          floorMask = max(floorMask, 1.0 - smoothstep(0.7 * R1, R1, length(q - c1)));
+        }
+        if (n >= 2) {
+          vec2 c2 = (vec2(hsh(c, 5.0), hsh(c, 6.0)) - 0.5) * 0.7;
+          float R2 = 0.14 + 0.12 * hsh(c, 7.0);
+          h += craterH(q, c2, R2);
+          floorMask = max(floorMask, 1.0 - smoothstep(0.7 * R2, R2, length(q - c2)));
+        }
+        return h;
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldN);
+        vec3 L = normalize(uSunDir);
+        vec3 c = normalize(vC);
+        vec3 up = abs(c.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+        vec3 t1 = normalize(cross(up, c));
+        vec3 t2 = cross(c, t1);
+        vec3 pDir = normalize(vLocalPos);
+        vec2 l = vec2(dot(pDir, t1), dot(pDir, t2)) * uHexScale;
+
+        // 1. Base albedo
+        vec3 albedo = vColor;
+        if (uBaseMode == 1) {
+          float b = 0.5 + 0.5 * sin(pDir.y * uBandFreq);
+          vec3 cBand = vec3(0.84 + 0.08 * b, 0.72 + 0.09 * b, 0.50 + 0.08 * b);
+          albedo = cBand * cBand; // approx linear
+        } else if (uBaseMode == 2) {
+          albedo = uSolidColor;
+        }
+
+        // 2. Detail layer
+        vec3 Nb = N;
+        if (uDetailMode == 1) {
+          float tone = 1.0 + 0.24 * (hsh(c, 9.0) - 0.5);
+          float mottle = vnoise2(l * 3.0 + hsh(c, 10.0) * 31.0) * 0.5 + vnoise2(l * 9.0) * 0.5;
+          albedo *= tone + (mottle - 0.5) * 0.28;
+        } else if (uDetailMode == 2) {
+          float fm;
+          float e = 0.02;
+          float h0 = hexHeight(l, c, fm);
+          float dummy;
+          float hx = hexHeight(l + vec2(e, 0.0), c, dummy);
+          float hy = hexHeight(l + vec2(0.0, e), c, dummy);
+          vec2 grad = vec2(hx - h0, hy - h0) / e;
+          vec3 bumpLocal = normalize(pDir - 0.6 * (grad.x * t1 + grad.y * t2));
+          vec3 bumpWorld = normalize(vModelX * bumpLocal.x + vModelY * bumpLocal.y + vModelZ * bumpLocal.z);
+          Nb = normalize(mix(N, bumpWorld, 0.75));
+          float tone = 1.0 + 0.22 * (hsh(c, 9.0) - 0.5);
+          float mottle = vnoise2(l * 3.0 + hsh(c, 10.0) * 31.0) * 0.5 + vnoise2(l * 9.0) * 0.5;
+          albedo *= tone + (mottle - 0.5) * 0.26;
+          albedo *= 1.0 - 0.22 * fm;
+          albedo += vec3(0.04 * smoothstep(0.0, 0.1, h0));
+        } else if (uDetailMode == 3) {
+          float r = length(l);
+          float seed = hash2(c.xy * 91.7 + c.z * 13.1);
+          float dir = seed > 0.5 ? 1.0 : -1.0;
+          float ang = dir * (2.6 * (1.2 - r) + uTime * (0.35 + 0.5 * seed));
+          float cs = cos(ang);
+          float sn = sin(ang);
+          vec2 q = vec2(cs * l.x - sn * l.y, sn * l.x + cs * l.y);
+          float n = vnoise2(q * 2.4 + seed * 17.0 + uTime * 0.15) * 0.6
+                  + vnoise2(q * 5.0 - seed * 9.0) * 0.4;
+          float heat = clamp(1.05 - r * 0.5 + (n - 0.5) * 0.9, 0.0, 1.0);
+          vec3 col = mix(vec3(0.8, 0.1, 0.02), vec3(1.0, 0.55, 0.08), smoothstep(0.15, 0.55, heat));
+          col = mix(col, vec3(1.0, 0.95, 0.7), smoothstep(0.55, 0.92, heat));
+          albedo = col;
+        }
+
+        // Infinite-sun ring shadow onto planet
+        float sunMask = 1.0;
+        if (uRingShadow > 0.5 && abs(L.y) > 0.0001) {
+          float t = -vWorldPos.y / L.y;
+          if (t > 0.0) {
+            vec2 q = vWorldPos.xz + L.xz * t;
+            float dist = length(q);
+            sunMask = 1.0 - step(uRingInner, dist) * step(dist, uRingOuter);
+          }
+        }
+
+        // 3. Lighting model
+        vec3 lit = albedo;
+        if (uLightMode == 0) {
+          float ndotl = dot(Nb, L);
+          float diff = max(ndotl, 0.0);
+          float back = max(dot(Nb, -L), 0.0);
+          lit = albedo * (uAmbient + vec3(0.72) * diff * sunMask + uBackfill * back * 0.55);
+        } else if (uLightMode == 1) {
+          float ndotl = dot(Nb, L);
+          float uCut = 0.2;
+          float tt = clamp((ndotl - uCut) / (1.0 - uCut), 0.0, 1.0);
+          float edge = smoothstep(uCut - 0.01, uCut + 0.01, ndotl) * sunMask;
+          float lVal = 0.03 + edge * (0.85 + 0.65 * tt);
+          lit = albedo * (uAmbient * 0.5 + vec3(lVal));
+        }
+
+        // 4. Terminator sunset modifier (strictly zero on daylight side)
+        if (uSunset > 0.5 && uLightMode != 2) {
+          float ndotl = dot(N, L);
+          float band = smoothstep(-0.10, 0.01, ndotl) * (1.0 - smoothstep(0.01, 0.14, ndotl));
+          vec3 sunsetTint = vec3(1.0, 0.42, 0.12);
+          lit = mix(lit, lit * 0.78 + sunsetTint * 0.22, band * 0.45);
+        }
+
+        gl_FragColor = vec4(lit, 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+function mossCreateCloudMaterial({
+  time = 0,
+  sunDir,
+  driftSpeed = [0.03, 0.0, 0.02],
+  opacity = 0.92,
+  sunset = true,
+} = {}) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: time },
+      uSunDir: { value: sunDir ? sunDir.clone() : new THREE.Vector3(1, 1, 1).normalize() },
+      uDrift: { value: new THREE.Vector3(driftSpeed[0], driftSpeed[1], driftSpeed[2]) },
+      uOpacity: { value: opacity },
+      uSunset: { value: sunset ? 1.0 : 0.0 },
+    },
+    vertexShader: `
+      attribute vec3 color;
+      varying float vCover;
+      varying vec3 vDir;
+      varying vec3 vWorldN;
+      void main() {
+        vCover = color.r;
+        vDir = normalize(position);
+        vWorldN = normalize(mat3(modelMatrix) * position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      uniform vec3 uDrift;
+      uniform float uOpacity;
+      uniform float uSunset;
+      varying float vCover;
+      varying vec3 vDir;
+      varying vec3 vWorldN;
+      ${MOSS_GLSL_NOISE_3D}
+      void main() {
+        vec3 p = vDir * 4.0 + uDrift * uTime;
+        float n = vnoise3(p) * 0.55 + vnoise3(p * 2.1) * 0.3 + vnoise3(p * 4.3) * 0.15;
+        float d = n + (vCover - 0.5) * 0.9;
+        float a = smoothstep(0.52, 0.72, d);
+        float ndotl = dot(normalize(vWorldN), normalize(uSunDir));
+        float lit = clamp(ndotl * 0.9 + 0.25, 0.12, 1.0);
+        vec3 col = vec3(lit);
+        float band = smoothstep(-0.12, 0.01, ndotl) * (1.0 - smoothstep(0.01, 0.16, ndotl));
+        vec3 sunsetCol = vec3(1.0, 0.52, 0.18) * max(lit, 0.45);
+        col = mix(col, sunsetCol, band * 0.65 * uSunset);
+        gl_FragColor = vec4(col, a * uOpacity);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+function mossCreateRingMaterial({
+  color = '#d8c39b',
+  opacity = 0.78,
+  sunDir,
+  ambient,
+  backfill,
+  planetRadius = 10.0,
+  ringShadow = true,
+} = {}) {
+  return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    transparent: true,
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uOpacity: { value: opacity },
+      uSunDir: { value: sunDir ? sunDir.clone() : new THREE.Vector3(1, 1, 1).normalize() },
+      uAmbient: { value: ambient ? ambient.clone() : new THREE.Color() },
+      uBackfill: { value: backfill ? backfill.clone() : new THREE.Color() },
+      uPlanetRadius: { value: planetRadius },
+      uRingShadow: { value: ringShadow ? 1.0 : 0.0 },
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform vec3 uSunDir;
+      uniform vec3 uAmbient;
+      uniform vec3 uBackfill;
+      uniform float uPlanetRadius;
+      uniform float uRingShadow;
+      varying vec3 vWorldPos;
+      void main() {
+        vec3 L = normalize(uSunDir);
+        float sunMask = 1.0;
+        if (uRingShadow > 0.5) {
+          float proj = dot(vWorldPos, L);
+          if (proj < 0.0) {
+            float d = length(vWorldPos - L * proj);
+            sunMask = step(uPlanetRadius, d);
+          }
+        }
+        vec3 lit = uColor * (uAmbient + vec3(0.75) * sunMask + uBackfill * 0.55);
+        gl_FragColor = vec4(lit, uOpacity);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+// --- web-things-2/scenes/mossBody.js ---
+// ============================================================================
+// mossBody — Standalone planetary body presets and MossBody class
+// Reusable outside moss.js (e.g. Lichen, solar system explorer):
+//   const body = new MossBody(MOSS_BODIES.saturn, { sunDir });
+//   scene.add(body.root);
+// ============================================================================
+const MOSS_BODIES = {
   earth: {
     label: 'Earth',
     level: 25,
     radius: 10.0,
     cameraRadius: null,
     spinSeconds: 60,
-    edges: { color: '#334155', opacity: 0.55, scale: 1.0008 },
-    surface: { type: 'earthBiomes', roughness: 0.55, metalness: 0.0 },
-    secondary: {
-      type: 'clouds',
-      label: 'Clouds',
-      defaultOn: true,
-      level: 10,
-      scale: 1.02,
-      driftSpeed: [0.03, 0.0, 0.02],
-      opacity: 0.92,
-    },
+    base: 'biomes',
+    detail: 'none',
+    light: 'lit',
+    edges: true,
+    sunset: true,
+    solidColor: '#3b82f6',
+    bandFreq: 14.0,
+    edgeColor: '#334155',
+    edgeOpacity: 0.55,
+    edgeScale: 1.0008,
+    secondary: 'clouds',
   },
   moon: {
     label: 'Moon',
@@ -17601,9 +17966,17 @@ const MOUSE_BODIES = {
     radius: 10.0,
     cameraRadius: null,
     spinSeconds: 300,
-    edges: { color: '#4b5563', opacity: 0.25, scale: 1.0 },
-    surface: { type: 'craters', bump: 0.6, cut: 0.2, hexDiv: 0.64 },
-    secondary: null,
+    base: 'solid',
+    detail: 'craters',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#888680',
+    bandFreq: 14.0,
+    edgeColor: '#4b5563',
+    edgeOpacity: 0.25,
+    edgeScale: 1.0,
+    secondary: 'none',
   },
   saturn: {
     label: 'Saturn',
@@ -17611,19 +17984,17 @@ const MOUSE_BODIES = {
     radius: 10.0,
     cameraRadius: 48,
     spinSeconds: 90,
-    edges: null,
-    surface: { type: 'bands', freq: 14.0, roughness: 0.75, metalness: 0.0 },
-    secondary: {
-      type: 'rings',
-      label: 'Rings',
-      defaultOn: true,
-      innerScale: 1.35,
-      outerScale: 2.3,
-      tiltOffset: 0,
-      color: '#d8c39b',
-      opacity: 0.78,
-      segments: 72,
-    },
+    base: 'bands',
+    detail: 'none',
+    light: 'lit',
+    edges: false,
+    sunset: false,
+    solidColor: '#d8be8a',
+    bandFreq: 14.0,
+    edgeColor: '#6b5b3e',
+    edgeOpacity: 0.28,
+    edgeScale: 1.0,
+    secondary: 'rings',
   },
   sun: {
     label: 'Sun',
@@ -17631,21 +18002,795 @@ const MOUSE_BODIES = {
     radius: 10.0,
     cameraRadius: null,
     spinSeconds: 0,
-    edges: { color: '#7a1d05', opacity: 0.35, scale: 1.0 },
-    surface: { type: 'solarStorm', hexDiv: 0.64 },
-    secondary: null,
+    base: 'solid',
+    detail: 'swirl',
+    light: 'emissive',
+    edges: true,
+    sunset: false,
+    solidColor: '#ffaa22',
+    bandFreq: 14.0,
+    edgeColor: '#7a1d05',
+    edgeOpacity: 0.35,
+    edgeScale: 1.0,
+    secondary: 'none',
   },
 };
+const MOSS_CLOUD_DEF = {
+  level: 10,
+  scale: 1.02,
+  driftSpeed: [0.03, 0.0, 0.02],
+  spinSeconds: 180,
+  opacity: 0.92,
+  followsSpin: true,
+};
+const MOSS_RING_DEF = {
+  innerScale: 1.35,
+  outerScale: 2.3,
+  tiltOffset: 0,
+  color: '#d8c39b',
+  opacity: 0.78,
+  segments: 72,
+  followsSpin: false,
+};
 
-const MOUSE_SUN_LIGHT_POS = [30, 30, 30];
-const MOUSE_SUN_DIR = new THREE.Vector3(
-  MOUSE_SUN_LIGHT_POS[0],
-  MOUSE_SUN_LIGHT_POS[1],
-  MOUSE_SUN_LIGHT_POS[2]
+const MOSS_BASE_ID = { biomes: 0, bands: 1, solid: 2 };
+const MOSS_DETAIL_ID = { none: 0, mottle: 1, craters: 2, swirl: 3 };
+const MOSS_LIGHT_ID = { lit: 0, hardCut: 1, emissive: 2 };
+class MossBody {
+  constructor(def, options = {}) {
+    this.def = def;
+    this.level = options.level !== undefined
+      ? Math.max(0, Math.min(49, Math.floor(options.level)))
+      : def.level;
+    this._time = options.time || 0;
+    this._sunDir = options.sunDir
+      ? options.sunDir.clone().normalize()
+      : new THREE.Vector3(1, 1, 1).normalize();
+    this._ambient = options.ambient ? options.ambient.clone() : new THREE.Color(0x1e293b).multiplyScalar(0.25);
+    this._backfill = options.backfill ? options.backfill.clone() : new THREE.Color(0x000000);
+
+    this.state = {
+      base: options.base !== undefined ? options.base : def.base,
+      detail: options.detail !== undefined ? options.detail : def.detail,
+      detailOn: options.detailOn !== undefined ? Boolean(options.detailOn) : (def.detail !== 'none'),
+      light: options.light !== undefined ? options.light : def.light,
+      secondary: options.secondary !== undefined ? options.secondary : def.secondary,
+      secondaryOn: options.secondaryOn !== undefined ? Boolean(options.secondaryOn) : (def.secondary !== 'none'),
+      edgesOn: options.edgesOn !== undefined ? Boolean(options.edgesOn) : Boolean(def.edges),
+      sunsetOn: options.sunsetOn !== undefined ? Boolean(options.sunsetOn) : Boolean(def.sunset),
+      cloudSunsetOn: options.cloudSunsetOn !== undefined ? Boolean(options.cloudSunsetOn) : true,
+      ringShadowOn: options.ringShadowOn !== undefined ? Boolean(options.ringShadowOn) : true,
+      rotateOn: options.rotateOn !== undefined ? Boolean(options.rotateOn) : (def.spinSeconds > 0),
+    };
+
+    this.root = new THREE.Group();
+    this._disposables = [];
+    this._secDisposables = [];
+    this.secondaryMesh = null;
+    this.cloudMat = null;
+    this.ringMat = null;
+    this._secFollowsSpin = true;
+
+    const built = mossBuildSphere(this.level, def.radius);
+    this.faces = built.faces;
+    this._disposables.push(built.geometry, built.edgesGeo);
+
+    this.mainMat = mossCreateSurfaceMaterial({
+      time: this._time,
+      hexScale: (this.level + 1) / 0.64,
+      sunDir: this._sunDir,
+      solidColor: def.solidColor,
+      bandFreq: def.bandFreq,
+      ringInner: def.radius * MOSS_RING_DEF.innerScale,
+      ringOuter: def.radius * MOSS_RING_DEF.outerScale,
+    });
+    this.mesh = new THREE.Mesh(built.geometry, this.mainMat);
+    this.root.add(this.mesh);
+    this._disposables.push(this.mainMat);
+
+    const edgesMat = new THREE.LineBasicMaterial({
+      color: def.edgeColor || '#334155',
+      transparent: true,
+      opacity: def.edgeOpacity !== undefined ? def.edgeOpacity : 0.4,
+    });
+    this.edgesLines = new THREE.LineSegments(built.edgesGeo, edgesMat);
+    if (def.edgeScale && def.edgeScale !== 1.0) {
+      this.edgesLines.scale.setScalar(def.edgeScale);
+    }
+    this.mesh.add(this.edgesLines);
+    this._disposables.push(edgesMat);
+
+    this._attachSecondary(this.state.secondary);
+    this._applyState();
+  }
+
+  _clearSecondary() {
+    if (this.secondaryMesh) {
+      this.root.remove(this.secondaryMesh);
+      this.secondaryMesh = null;
+    }
+    for (const d of this._secDisposables) d.dispose();
+    this._secDisposables = [];
+    this.cloudMat = null;
+    this.ringMat = null;
+    this._secFollowsSpin = true;
+  }
+
+  _attachSecondary(secType) {
+    const def = this.def;
+    if (secType === 'clouds') {
+      const c = MOSS_CLOUD_DEF;
+      const cloudBuilt = mossBuildSphere(c.level, def.radius * c.scale, {
+        colorFn: (x, y, z) => {
+          const v = 0.5 + 0.5 * Math.sin(3.1 * x + 1.3) * Math.sin(2.7 * y + 0.4) * Math.sin(3.5 * z + 2.1)
+            + 0.25 * Math.sin(7.3 * x + 5.0 * z);
+          const g = Math.max(0, Math.min(1, v));
+          return new THREE.Color(g, g, g);
+        },
+      });
+      this.cloudMat = mossCreateCloudMaterial({
+        time: this._time,
+        sunDir: this._sunDir,
+        driftSpeed: c.driftSpeed,
+        opacity: c.opacity,
+        sunset: this.state.cloudSunsetOn,
+      });
+      this.secondaryMesh = new THREE.Mesh(cloudBuilt.geometry, this.cloudMat);
+      this._secFollowsSpin = Boolean(c.followsSpin);
+      this.root.add(this.secondaryMesh);
+      this._secDisposables.push(cloudBuilt.geometry, cloudBuilt.edgesGeo, this.cloudMat);
+    } else if (secType === 'rings') {
+      const r = MOSS_RING_DEF;
+      const ringGeo = new THREE.RingGeometry(def.radius * r.innerScale, def.radius * r.outerScale, r.segments);
+      this.ringMat = mossCreateRingMaterial({
+        color: r.color,
+        opacity: r.opacity,
+        sunDir: this._sunDir,
+        ambient: this._ambient,
+        backfill: this._backfill,
+        planetRadius: def.radius,
+        ringShadow: this.state.ringShadowOn,
+      });
+      this.secondaryMesh = new THREE.Mesh(ringGeo, this.ringMat);
+      this.secondaryMesh.rotation.x = Math.PI / 2 - r.tiltOffset;
+      this._secFollowsSpin = Boolean(r.followsSpin);
+      this.root.add(this.secondaryMesh);
+      this._secDisposables.push(ringGeo, this.ringMat);
+    } else if (secType === 'sunfx') {
+      // Placeholder group for future flares / back glare
+      this.secondaryMesh = new THREE.Group();
+      this._secFollowsSpin = true;
+      this.root.add(this.secondaryMesh);
+    }
+  }
+
+  _applyState() {
+    const st = this.state;
+    const u = this.mainMat.uniforms;
+    u.uBaseMode.value = MOSS_BASE_ID[st.base] ?? 0;
+    u.uDetailMode.value = st.detailOn ? (MOSS_DETAIL_ID[st.detail] ?? 0) : 0;
+    u.uLightMode.value = MOSS_LIGHT_ID[st.light] ?? 0;
+    u.uSunset.value = st.sunsetOn ? 1.0 : 0.0;
+    u.uSunDir.value.copy(this._sunDir);
+    u.uAmbient.value.copy(this._ambient);
+    u.uBackfill.value.copy(this._backfill);
+    u.uRingShadow.value = (st.secondary === 'rings' && st.secondaryOn && st.ringShadowOn) ? 1.0 : 0.0;
+    u.uSolidColor.value.set(this.def.solidColor || '#999999');
+    u.uBandFreq.value = this.def.bandFreq || 14.0;
+
+    if (this.edgesLines) this.edgesLines.visible = Boolean(st.edgesOn);
+    if (this.secondaryMesh) this.secondaryMesh.visible = Boolean(st.secondaryOn);
+    if (this.cloudMat) {
+      this.cloudMat.uniforms.uSunDir.value.copy(this._sunDir);
+      this.cloudMat.uniforms.uSunset.value = st.cloudSunsetOn ? 1.0 : 0.0;
+    }
+    if (this.ringMat) {
+      this.ringMat.uniforms.uSunDir.value.copy(this._sunDir);
+      this.ringMat.uniforms.uAmbient.value.copy(this._ambient);
+      this.ringMat.uniforms.uBackfill.value.copy(this._backfill);
+      this.ringMat.uniforms.uRingShadow.value = st.ringShadowOn ? 1.0 : 0.0;
+    }
+  }
+
+  setState(patch = {}) {
+    const prevSec = this.state.secondary;
+    Object.assign(this.state, patch);
+    if (patch.secondary !== undefined && patch.secondary !== prevSec) {
+      this._clearSecondary();
+      this._attachSecondary(this.state.secondary);
+    }
+    this._applyState();
+  }
+
+  setLighting({ sunDir, ambient, backfill } = {}) {
+    if (sunDir) this._sunDir.copy(sunDir).normalize();
+    if (ambient) this._ambient.copy(ambient);
+    if (backfill) this._backfill.copy(backfill);
+    this._applyState();
+  }
+
+  update(dt, time) {
+    this._time = time;
+    this.mainMat.uniforms.uTime.value = time;
+    if (this.cloudMat) {
+      this.cloudMat.uniforms.uTime.value = time;
+      if (this.secondaryMesh && this.state.secondaryOn && MOSS_CLOUD_DEF.spinSeconds > 0) {
+        this.secondaryMesh.rotation.y += dt * ((Math.PI * 2) / MOSS_CLOUD_DEF.spinSeconds);
+      }
+    }
+    if (this.state.rotateOn) {
+      const period = this.def.spinSeconds > 0 ? this.def.spinSeconds : 60;
+      const target = this._secFollowsSpin ? this.root : this.mesh;
+      target.rotation.y += dt * ((Math.PI * 2) / period);
+    }
+  }
+
+  dispose() {
+    this._clearSecondary();
+    for (const d of this._disposables) d.dispose();
+    this._disposables = [];
+  }
+}
+
+// --- web-things-2/scenes/mossMenu.js ---
+// ============================================================================
+// MossMenu — Right-hand accordion control panel for the Moss workbench
+// Pure DOM UI module driven by sync(state) and onChange(patch) / onAction().
+// ============================================================================
+
+const MOSS_BASE_OPTS = [
+  ['biomes', 'Biomes'],
+  ['bands', 'Bands'],
+  ['solid', 'Solid'],
+];
+const MOSS_DETAIL_OPTS = [
+  ['none', 'None'],
+  ['mottle', 'Mottle'],
+  ['craters', 'Craters'],
+  ['swirl', 'Swirl'],
+];
+const MOSS_LIGHT_OPTS = [
+  ['lit', 'Lit'],
+  ['hardCut', 'Hard Cut'],
+  ['emissive', 'Emissive'],
+];
+const MOSS_SEC_OPTS = [
+  ['none', 'None'],
+  ['clouds', 'Clouds'],
+  ['rings', 'Rings'],
+  ['sunfx', 'Sun FX'],
+];
+
+const MOSS_LABEL_MAP = (opts) => Object.fromEntries(opts);
+const MOSS_BASE_LABELS = MOSS_LABEL_MAP(MOSS_BASE_OPTS);
+const MOSS_DETAIL_LABELS = MOSS_LABEL_MAP(MOSS_DETAIL_OPTS);
+const MOSS_LIGHT_LABELS = MOSS_LABEL_MAP(MOSS_LIGHT_OPTS);
+const MOSS_SEC_LABELS = MOSS_LABEL_MAP(MOSS_SEC_OPTS);
+class MossMenu {
+  constructor(rs, { bodies, onChange, onAction }) {
+    this.rs = rs;
+    this._bodies = bodies || {};
+    this._onChange = onChange || (() => {});
+    this._onAction = onAction || (() => {});
+    this._state = {};
+    this._sections = [];
+    this._menusVisible = true;
+    this._lastCamInfo = '';
+    this._unbindPress = null;
+
+    this._scrollWrap = document.createElement('div');
+    this._scrollWrap.className = 'pd-moss-scroll';
+    this._scrollWrap.setAttribute('data-hud-scroll', '');
+    this.rs.addControl(this._scrollWrap);
+
+    this._buildSceneSection();
+    this._buildObjectSection();
+    this._buildBaseSection();
+    this._buildDetailSection();
+    this._buildLightSection();
+    this._buildSecondarySection();
+    this._buildTopMenuControls();
+    this._bindPressFeedback();
+  }
+
+  _buildTopMenuControls() {
+    if (!this.rs || !this.rs.hudEl) return;
+    const hud = this.rs.hudEl;
+    const nav = hud.querySelector('.pd-etch-nav');
+    if (!nav) return;
+
+    const backBtn = nav.querySelector('.pd-etch-back');
+    if (backBtn) backBtn.classList.add('pd-moss-back-left');
+
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.className = 'pd-etch-btn pd-etch-step-btn pd-etch-toggle pd-moss-menu-btn is-on';
+    menuBtn.textContent = '☰';
+    menuBtn.setAttribute('aria-label', 'Toggle menus');
+    menuBtn.addEventListener('click', () => {
+      this._menusVisible = !this._menusVisible;
+      hud.classList.toggle('pd-moss-menus-hidden', !this._menusVisible);
+      menuBtn.classList.toggle('is-on', this._menusVisible);
+    });
+    nav.appendChild(menuBtn);
+    this._menuToggleBtn = menuBtn;
+  }
+
+  _bindPressFeedback() {
+    const hud = this.rs && this.rs.hudEl;
+    if (!hud) return;
+    const clear = () => {
+      for (const el of hud.querySelectorAll('.is-pressed')) el.classList.remove('is-pressed');
+    };
+    const onDown = (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest('.pd-etch-btn') : null;
+      if (btn && !btn.disabled) btn.classList.add('is-pressed');
+    };
+    hud.addEventListener('touchstart', onDown, { passive: true });
+    hud.addEventListener('touchend', clear, { passive: true });
+    hud.addEventListener('touchcancel', clear, { passive: true });
+    hud.addEventListener('pointerdown', onDown, { passive: true });
+    hud.addEventListener('pointerup', clear, { passive: true });
+    hud.addEventListener('pointercancel', clear, { passive: true });
+    this._unbindPress = () => {
+      hud.removeEventListener('touchstart', onDown);
+      hud.removeEventListener('touchend', clear);
+      hud.removeEventListener('touchcancel', clear);
+      hud.removeEventListener('pointerdown', onDown);
+      hud.removeEventListener('pointerup', clear);
+      hud.removeEventListener('pointercancel', clear);
+    };
+  }
+
+  _makePicker(label, options, onSelect) {
+    const wrap = document.createElement('div');
+    wrap.className = 'pd-etch-btn';
+    wrap.style.position = 'relative';
+    wrap.style.overflow = 'hidden';
+    wrap.style.padding = '7px 12px';
+    wrap.style.fontSize = '14px';
+    wrap.style.minWidth = '112px';
+    wrap.style.textAlign = 'center';
+    wrap.textContent = `${label} ↕`;
+
+    const select = document.createElement('select');
+    select.className = 'pd-moss-select';
+    select.setAttribute('aria-label', label);
+    select.style.position = 'absolute';
+    select.style.inset = '0';
+    select.style.width = '100%';
+    select.style.height = '100%';
+    select.style.minWidth = '0';
+    select.style.opacity = '0';
+    select.style.cursor = 'pointer';
+    for (const [value, text] of options) {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = text;
+      select.appendChild(opt);
+    }
+    select.addEventListener('change', () => onSelect(select.value));
+    wrap.appendChild(select);
+    return { wrap, select };
+  }
+
+  _makeNote(text) {
+    const el = document.createElement('pre');
+    el.className = 'pd-etch-info';
+    el.style.fontSize = '11px';
+    el.style.padding = '6px 8px';
+    el.textContent = text;
+    return el;
+  }
+
+  _createSection(title, { min = [], max = [], expanded = false } = {}) {
+    const wrap = document.createElement('div');
+    wrap.className = 'pd-moss-section' + (expanded ? ' is-expanded' : '');
+
+    const hdr = document.createElement('button');
+    hdr.type = 'button';
+    hdr.className = 'pd-etch-btn pd-moss-section-hdr';
+    let isExpanded = Boolean(expanded);
+    let curTitle = title;
+    const syncHeader = () => {
+      hdr.textContent = `${isExpanded ? '−' : '+'} ${curTitle}`;
+      wrap.classList.toggle('is-expanded', isExpanded);
+    };
+    const section = {
+      wrap,
+      hdr,
+      body: null,
+      maxWrap: null,
+      setExpanded: (v) => { isExpanded = Boolean(v); syncHeader(); },
+      setTitle: (t) => { curTitle = t; syncHeader(); },
+    };
+    hdr.addEventListener('click', () => {
+      const next = !isExpanded;
+      if (next && this._sections) {
+        for (const other of this._sections) {
+          if (other !== section) other.setExpanded(false);
+        }
+      }
+      isExpanded = next;
+      syncHeader();
+    });
+    syncHeader();
+
+    const body = document.createElement('div');
+    body.className = 'pd-moss-section-body';
+    for (const el of min) body.appendChild(el);
+
+    const maxWrap = document.createElement('div');
+    maxWrap.className = 'pd-moss-section-max';
+    for (const el of max) maxWrap.appendChild(el);
+    body.appendChild(maxWrap);
+
+    section.body = body;
+    section.maxWrap = maxWrap;
+
+    wrap.append(hdr, body);
+    this._scrollWrap.appendChild(wrap);
+    if (this._sections) this._sections.push(section);
+    return section;
+  }
+
+  _buildSceneSection() {
+    const resetCamBtn = document.createElement('button');
+    resetCamBtn.type = 'button';
+    resetCamBtn.className = 'pd-etch-btn';
+    resetCamBtn.textContent = 'Reset Cam';
+    resetCamBtn.addEventListener('click', () => this._onAction('resetCamera'));
+
+    const pickerBtn = document.createElement('button');
+    pickerBtn.type = 'button';
+    pickerBtn.className = 'pd-etch-btn pd-etch-toggle';
+    pickerBtn.textContent = 'Picker';
+    pickerBtn.addEventListener('click', () => this._onAction('togglePicker'));
+    this._pickerBtn = pickerBtn;
+
+    const backfillBtn = document.createElement('button');
+    backfillBtn.type = 'button';
+    backfillBtn.className = 'pd-etch-btn pd-etch-toggle';
+    backfillBtn.textContent = 'Backfill';
+    backfillBtn.addEventListener('click', () => {
+      this._onChange({ backfillOn: !this._state.backfillOn });
+    });
+    this._backfillBtn = backfillBtn;
+
+    const camInfoEl = this._makeNote('');
+    this._camInfoEl = camInfoEl;
+
+    this._sceneSection = this._createSection('Scene', {
+      min: [resetCamBtn],
+      max: [pickerBtn, backfillBtn, camInfoEl],
+      expanded: false,
+    });
+  }
+
+  _buildObjectSection() {
+    const bodies = this._bodies;
+    const keys = Object.keys(bodies).sort((a, b) =>
+      bodies[a].label.localeCompare(bodies[b].label)
+    );
+
+    const stepRow = document.createElement('div');
+    stepRow.className = 'pd-etch-stepper';
+
+    const stepObject = (delta) => {
+      if (!keys.length) return;
+      const idx = Math.max(0, keys.indexOf(this._state.bodyName));
+      const nextIdx = (idx + delta + keys.length) % keys.length;
+      this._onAction('selectBody', keys[nextIdx]);
+    };
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    prevBtn.textContent = '<';
+    prevBtn.addEventListener('click', () => stepObject(-1));
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    nextBtn.textContent = '>';
+    nextBtn.addEventListener('click', () => stepObject(1));
+
+    const bodyPicker = this._makePicker('Body', keys.map((k) => [k, bodies[k].label]), (v) => {
+      this._onAction('selectBody', v);
+    });
+    this._objectSelect = bodyPicker.select;
+    stepRow.append(prevBtn, bodyPicker.wrap, nextBtn);
+
+    const gpRow = document.createElement('div');
+    gpRow.className = 'pd-etch-stepper';
+    const gpPrevBtn = document.createElement('button');
+    gpPrevBtn.type = 'button';
+    gpPrevBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    gpPrevBtn.textContent = '<';
+    gpPrevBtn.addEventListener('click', () => {
+      this._onAction('setLevel', (this._state.level || 0) - 1);
+    });
+
+    const gpValBtn = document.createElement('button');
+    gpValBtn.type = 'button';
+    gpValBtn.className = 'pd-etch-btn';
+    gpValBtn.style.padding = '8px 10px';
+    gpValBtn.style.fontSize = '14px';
+    gpValBtn.addEventListener('click', () => this._onAction('resetLevel'));
+
+    const gpNextBtn = document.createElement('button');
+    gpNextBtn.type = 'button';
+    gpNextBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    gpNextBtn.textContent = '>';
+    gpNextBtn.addEventListener('click', () => {
+      this._onAction('setLevel', (this._state.level || 0) + 1);
+    });
+
+    gpRow.append(gpPrevBtn, gpValBtn, gpNextBtn);
+    this._gpPrevBtn = gpPrevBtn;
+    this._gpValBtn = gpValBtn;
+    this._gpNextBtn = gpNextBtn;
+
+    const faceInfoEl = this._makeNote('');
+    this._faceInfoEl = faceInfoEl;
+
+    const rotateBtn = document.createElement('button');
+    rotateBtn.type = 'button';
+    rotateBtn.className = 'pd-etch-btn pd-etch-toggle';
+    rotateBtn.addEventListener('click', () => {
+      this._onChange({ rotateOn: !this._state.rotateOn });
+    });
+    this._rotateBtn = rotateBtn;
+
+    const basePicker = this._makePicker('Base', MOSS_BASE_OPTS, (v) => {
+      this._onChange({ base: v });
+    });
+    this._baseSelect = basePicker.select;
+
+    const detailPicker = this._makePicker('Detail', MOSS_DETAIL_OPTS, (v) => {
+      this._onChange({ detail: v, detailOn: v !== 'none' });
+    });
+    this._detailSelect = detailPicker.select;
+
+    const lightPicker = this._makePicker('Light', MOSS_LIGHT_OPTS, (v) => {
+      this._onChange({ light: v });
+    });
+    this._lightSelect = lightPicker.select;
+
+    const secPicker = this._makePicker('Secondary', MOSS_SEC_OPTS, (v) => {
+      this._onChange({ secondary: v, secondaryOn: v !== 'none' });
+    });
+    this._secSelect = secPicker.select;
+
+    const modRow = document.createElement('div');
+    modRow.className = 'pd-etch-stepper';
+
+    const edgesBtn = document.createElement('button');
+    edgesBtn.type = 'button';
+    edgesBtn.className = 'pd-etch-btn pd-etch-toggle';
+    edgesBtn.style.fontSize = '13px';
+    edgesBtn.style.padding = '7px 10px';
+    edgesBtn.textContent = 'Edges';
+    edgesBtn.addEventListener('click', () => {
+      this._onChange({ edgesOn: !this._state.edgesOn });
+    });
+    this._edgesBtn = edgesBtn;
+
+    const sunsetBtn = document.createElement('button');
+    sunsetBtn.type = 'button';
+    sunsetBtn.className = 'pd-etch-btn pd-etch-toggle';
+    sunsetBtn.style.fontSize = '13px';
+    sunsetBtn.style.padding = '7px 10px';
+    sunsetBtn.textContent = 'Sunset';
+    sunsetBtn.addEventListener('click', () => {
+      this._onChange({ sunsetOn: !this._state.sunsetOn });
+    });
+    this._sunsetBtn = sunsetBtn;
+    modRow.append(edgesBtn, sunsetBtn);
+
+    this._objectSection = this._createSection('Object', {
+      min: [stepRow],
+      max: [
+        gpRow,
+        faceInfoEl,
+        rotateBtn,
+        basePicker.wrap,
+        detailPicker.wrap,
+        lightPicker.wrap,
+        secPicker.wrap,
+        modRow,
+      ],
+      expanded: false,
+    });
+  }
+
+  _buildBaseSection() {
+    this._baseNoteEl = this._makeNote('Base params later');
+    this._baseSection = this._createSection('Biomes', {
+      min: [],
+      max: [this._baseNoteEl],
+      expanded: false,
+    });
+  }
+
+  _buildDetailSection() {
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
+    toggleBtn.textContent = 'On';
+    toggleBtn.addEventListener('click', () => {
+      this._onChange({ detailOn: !this._state.detailOn });
+    });
+    this._detailToggleBtn = toggleBtn;
+    this._detailNoteEl = this._makeNote('Detail params later');
+    this._detailSection = this._createSection('Detail', {
+      min: [toggleBtn],
+      max: [this._detailNoteEl],
+      expanded: false,
+    });
+  }
+
+  _buildLightSection() {
+    this._lightNoteEl = this._makeNote('Light params later');
+    this._lightSection = this._createSection('Lit', {
+      min: [],
+      max: [this._lightNoteEl],
+      expanded: false,
+    });
+  }
+
+  _buildSecondarySection() {
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
+    toggleBtn.textContent = 'On';
+    toggleBtn.addEventListener('click', () => {
+      this._onChange({ secondaryOn: !this._state.secondaryOn });
+    });
+    this._secondaryToggleBtn = toggleBtn;
+
+    const cloudSunsetBtn = document.createElement('button');
+    cloudSunsetBtn.type = 'button';
+    cloudSunsetBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
+    cloudSunsetBtn.addEventListener('click', () => {
+      this._onChange({ cloudSunsetOn: !this._state.cloudSunsetOn });
+    });
+    this._cloudSunsetBtn = cloudSunsetBtn;
+
+    const ringShadowBtn = document.createElement('button');
+    ringShadowBtn.type = 'button';
+    ringShadowBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
+    ringShadowBtn.addEventListener('click', () => {
+      this._onChange({ ringShadowOn: !this._state.ringShadowOn });
+    });
+    this._ringShadowBtn = ringShadowBtn;
+
+    this._sunfxNoteEl = this._makeNote('Flares / glare later');
+
+    this._secondarySection = this._createSection('Clouds', {
+      min: [toggleBtn],
+      max: [cloudSunsetBtn, ringShadowBtn, this._sunfxNoteEl],
+      expanded: false,
+    });
+  }
+
+  sync(state) {
+    this._state = { ...this._state, ...state };
+    const s = this._state;
+    const def = this._bodies[s.bodyName];
+
+    if (this._pickerBtn) this._pickerBtn.classList.toggle('is-on', s.camMode === 'picker');
+    if (this._backfillBtn) this._backfillBtn.classList.toggle('is-on', Boolean(s.backfillOn));
+
+    if (this._objectSection && def) this._objectSection.setTitle(def.label);
+    if (this._objectSelect && s.bodyName !== undefined) this._objectSelect.value = s.bodyName;
+    if (this._baseSelect && s.base !== undefined) this._baseSelect.value = s.base;
+    if (this._detailSelect && s.detail !== undefined) this._detailSelect.value = s.detail;
+    if (this._lightSelect && s.light !== undefined) this._lightSelect.value = s.light;
+    if (this._secSelect && s.secondary !== undefined) this._secSelect.value = s.secondary;
+
+    if (this._rotateBtn) {
+      this._rotateBtn.textContent = s.rotateOn ? 'Rotate: On' : 'Rotate: Off';
+      this._rotateBtn.classList.toggle('is-on', Boolean(s.rotateOn));
+    }
+    if (this._edgesBtn) this._edgesBtn.classList.toggle('is-on', Boolean(s.edgesOn));
+    if (this._sunsetBtn) this._sunsetBtn.classList.toggle('is-on', Boolean(s.sunsetOn));
+
+    if (this._gpValBtn) {
+      const lvl = s.level || 0;
+      const m = lvl + 1;
+      const total = 10 * m * m + 2;
+      this._gpValBtn.textContent = `GP(${m},0)`;
+      if (this._gpPrevBtn) this._gpPrevBtn.disabled = lvl <= 0;
+      if (this._gpNextBtn) this._gpNextBtn.disabled = lvl >= 49;
+      if (this._faceInfoEl) {
+        this._faceInfoEl.textContent = `faces  ${total}\nhex    ${total - 12}\npent   12`;
+      }
+    }
+
+    if (this._baseSection) {
+      const baseLabel = MOSS_BASE_LABELS[s.base] || 'Base';
+      this._baseSection.setTitle(baseLabel);
+      this._baseNoteEl.textContent = `${baseLabel} params later`;
+    }
+    if (this._detailSection) {
+      if (s.detail === 'none') {
+        this._detailSection.setExpanded(false);
+        this._detailSection.wrap.style.display = 'none';
+      } else {
+        const detailLabel = MOSS_DETAIL_LABELS[s.detail] || 'Detail';
+        this._detailSection.wrap.style.display = '';
+        this._detailSection.setTitle(detailLabel);
+        this._detailToggleBtn.textContent = s.detailOn ? 'On' : 'Off';
+        this._detailToggleBtn.classList.toggle('is-on', Boolean(s.detailOn));
+        this._detailNoteEl.textContent = `${detailLabel} params later`;
+      }
+    }
+    if (this._lightSection) {
+      const lightLabel = MOSS_LIGHT_LABELS[s.light] || 'Light';
+      this._lightSection.setTitle(lightLabel);
+      this._lightNoteEl.textContent = `${lightLabel} params later`;
+    }
+    if (this._secondarySection) {
+      if (s.secondary === 'none') {
+        this._secondarySection.setExpanded(false);
+        this._secondarySection.wrap.style.display = 'none';
+      } else {
+        this._secondarySection.wrap.style.display = '';
+        this._secondarySection.setTitle(MOSS_SEC_LABELS[s.secondary] || 'Secondary');
+        this._secondaryToggleBtn.textContent = s.secondaryOn ? 'On' : 'Off';
+        this._secondaryToggleBtn.classList.toggle('is-on', Boolean(s.secondaryOn));
+        this._cloudSunsetBtn.style.display = s.secondary === 'clouds' ? '' : 'none';
+        this._cloudSunsetBtn.textContent = s.cloudSunsetOn ? 'Sunset: On' : 'Sunset: Off';
+        this._cloudSunsetBtn.classList.toggle('is-on', Boolean(s.cloudSunsetOn));
+        this._ringShadowBtn.style.display = s.secondary === 'rings' ? '' : 'none';
+        this._ringShadowBtn.textContent = s.ringShadowOn ? 'Shadow: On' : 'Shadow: Off';
+        this._ringShadowBtn.classList.toggle('is-on', Boolean(s.ringShadowOn));
+        this._sunfxNoteEl.style.display = s.secondary === 'sunfx' ? '' : 'none';
+      }
+    }
+  }
+
+  setCameraInfo(c, t) {
+    if (!this._camInfoEl || !this._sceneSection || !this._sceneSection.wrap.classList.contains('is-expanded')) {
+      return;
+    }
+    const f = (n) => (Math.abs(n) < 0.05 ? 0 : n).toFixed(1);
+    const text = `cam  ${f(c.x)}, ${f(c.y)}, ${f(c.z)}\nlook ${f(t.x)}, ${f(t.y)}, ${f(t.z)}`;
+    if (text !== this._lastCamInfo) {
+      this._lastCamInfo = text;
+      this._camInfoEl.textContent = text;
+    }
+  }
+
+  destroy() {
+    if (this._unbindPress) {
+      this._unbindPress();
+      this._unbindPress = null;
+    }
+    this._sections = [];
+  }
+}
+
+// --- web-things-2/scenes/moss.js ---
+// ============================================================================
+// Moss — Single-body planetary toolkit workbench
+// Uses MossBody (mossBody.js) for celestial bodies and MossMenu (mossMenu.js)
+// for the right-hand accordion control panel.
+// ============================================================================
+
+
+
+
+const MOSS_SUN_LIGHT_POS = [30, 30, 30];
+const MOSS_SUN_DIR = new THREE.Vector3(
+  MOSS_SUN_LIGHT_POS[0],
+  MOSS_SUN_LIGHT_POS[1],
+  MOSS_SUN_LIGHT_POS[2]
 ).normalize();
-const MOUSE_AMBIENT_OFF = { color: 0x1e293b, intensity: 0.25 }; // dark blue-gray
-const MOUSE_AMBIENT_ON = { color: 0x4c1d95, intensity: 0.75 }; // medium midnight purple
-class MouseScene {
+const MOSS_AMBIENT_OFF = { color: 0x1e293b, intensity: 0.25 }; // dark blue-gray
+const MOSS_AMBIENT_ON = { color: 0x4c1d95, intensity: 0.75 }; // medium midnight purple
+class MossScene {
   constructor(ctx) {
     this.ctx = ctx;
     this.rs = new Redshift(ctx, {
@@ -17666,20 +18811,19 @@ class MouseScene {
 
     if (this.rs.isEmbed) return;
 
-    this.ambientLight = new THREE.AmbientLight(MOUSE_AMBIENT_OFF.color, MOUSE_AMBIENT_OFF.intensity);
+    this.ambientLight = new THREE.AmbientLight(MOSS_AMBIENT_OFF.color, MOSS_AMBIENT_OFF.intensity);
     this.rs.scene.add(this.ambientLight);
     this.sunLight = new THREE.DirectionalLight(0xffffff, 2.2);
-    this.sunLight.position.set(MOUSE_SUN_LIGHT_POS[0], MOUSE_SUN_LIGHT_POS[1], MOUSE_SUN_LIGHT_POS[2]);
+    this.sunLight.position.set(MOSS_SUN_LIGHT_POS[0], MOSS_SUN_LIGHT_POS[1], MOSS_SUN_LIGHT_POS[2]);
     this.rs.scene.add(this.sunLight);
     this.backfillLight = new THREE.DirectionalLight(0x64748b, 0.95);
-    this.backfillLight.position.set(-MOUSE_SUN_LIGHT_POS[0], -MOUSE_SUN_LIGHT_POS[1], -MOUSE_SUN_LIGHT_POS[2]);
+    this.backfillLight.position.set(-MOSS_SUN_LIGHT_POS[0], -MOSS_SUN_LIGHT_POS[1], -MOSS_SUN_LIGHT_POS[2]);
     this.backfillLight.visible = false;
     this.rs.scene.add(this.backfillLight);
     this._backfillOn = false;
 
     this._time = 0;
     this._activeBody = null;
-    this._secondaryOn = true;
     this._camMode = 'free'; // 'free' | 'picker' | 'standing'
     this._selectedHexDir = new THREE.Vector3(0, 1, 0);
     this._raycaster = new THREE.Raycaster();
@@ -17697,50 +18841,91 @@ class MouseScene {
     this._pickLastY = 0;
     this._pickActive = false;
 
-    // Collapsible right-hand submenu sections (min view vs expanded max view)
-    this._sections = [];
-    this._menusVisible = true;
-    this._buildSceneSection();
-    this._buildObjectSection();
-    this._buildSecondarySection();
-    this._buildTopMenuControls();
+    // Live body parameters (populated from MOSS_BODIES on body switch)
+    this._currentBodyName = 'earth';
+    this._currentLevel = MOSS_BODIES.earth.level;
+    this._base = 'biomes';
+    this._detail = 'none';
+    this._detailOn = true;
+    this._light = 'lit';
+    this._secondary = 'clouds';
+    this._secondaryOn = true;
+    this._rotateOn = true;
+    this._edgesOn = true;
+    this._sunsetOn = true;
+    this._cloudSunsetOn = true;
+    this._ringShadowOn = true;
 
-    // Instant touch/pointer press feedback for iPad/iOS buttons
-    this._bindPressFeedback();
+    this._menu = new MossMenu(this.rs, {
+      bodies: MOSS_BODIES,
+      onChange: (patch) => this._handleMenuChange(patch),
+      onAction: (action, value) => this._handleMenuAction(action, value),
+    });
 
-    // Show Earth on startup
     this._mountBody('earth');
   }
 
-  _buildTopMenuControls() {
-    if (!this.rs || !this.rs.hudEl) return;
-    const hud = this.rs.hudEl;
-    const nav = hud.querySelector('.pd-etch-nav');
-    if (!nav) return;
-
-    const backBtn = nav.querySelector('.pd-etch-back');
-    if (backBtn) {
-      backBtn.classList.add('pd-mouse-back-left');
+  _handleMenuChange(patch) {
+    if ('backfillOn' in patch) {
+      this._backfillOn = Boolean(patch.backfillOn);
+      this.backfillLight.visible = this._backfillOn;
+      const amb = this._backfillOn ? MOSS_AMBIENT_ON : MOSS_AMBIENT_OFF;
+      this.ambientLight.color.setHex(amb.color);
+      this.ambientLight.intensity = amb.intensity;
     }
+    if ('rotateOn' in patch) this._rotateOn = Boolean(patch.rotateOn);
+    if ('base' in patch) this._base = patch.base;
+    if ('detail' in patch) this._detail = patch.detail;
+    if ('detailOn' in patch) this._detailOn = Boolean(patch.detailOn);
+    if ('light' in patch) this._light = patch.light;
+    if ('secondary' in patch) this._secondary = patch.secondary;
+    if ('secondaryOn' in patch) this._secondaryOn = Boolean(patch.secondaryOn);
+    if ('edgesOn' in patch) this._edgesOn = Boolean(patch.edgesOn);
+    if ('sunsetOn' in patch) this._sunsetOn = Boolean(patch.sunsetOn);
+    if ('cloudSunsetOn' in patch) this._cloudSunsetOn = Boolean(patch.cloudSunsetOn);
+    if ('ringShadowOn' in patch) this._ringShadowOn = Boolean(patch.ringShadowOn);
+    this._syncAllUi();
+  }
 
-    const menuBtn = document.createElement('button');
-    menuBtn.type = 'button';
-    menuBtn.className = 'pd-etch-btn pd-etch-step-btn pd-etch-toggle is-on';
-    menuBtn.textContent = '☰';
-    menuBtn.setAttribute('aria-label', 'Toggle menus');
-    menuBtn.addEventListener('click', () => {
-      this._menusVisible = !this._menusVisible;
-      hud.classList.toggle('pd-mouse-menus-hidden', !this._menusVisible);
-      menuBtn.classList.toggle('is-on', this._menusVisible);
-    });
-    nav.appendChild(menuBtn);
-    this._menuToggleBtn = menuBtn;
+  _handleMenuAction(action, value) {
+    if (action === 'resetCamera') {
+      this._setCameraMode('free');
+      this.rs.resetCamera();
+    } else if (action === 'togglePicker') {
+      this._setCameraMode(this._camMode === 'picker' ? 'free' : 'picker');
+    } else if (action === 'selectBody') {
+      this._mountBody(value);
+    } else if (action === 'setLevel') {
+      this._setLevel(value);
+    } else if (action === 'resetLevel') {
+      const def = MOSS_BODIES[this._currentBodyName];
+      if (def) this._setLevel(def.level);
+    }
+  }
+
+  _getMenuState() {
+    return {
+      bodyName: this._currentBodyName,
+      level: this._currentLevel,
+      camMode: this._camMode,
+      backfillOn: this._backfillOn,
+      base: this._base,
+      detail: this._detail,
+      detailOn: this._detailOn,
+      light: this._light,
+      secondary: this._secondary,
+      secondaryOn: this._secondaryOn,
+      rotateOn: this._rotateOn,
+      edgesOn: this._edgesOn,
+      sunsetOn: this._sunsetOn,
+      cloudSunsetOn: this._cloudSunsetOn,
+      ringShadowOn: this._ringShadowOn,
+    };
   }
 
   _uniformHexDiameter(level, radius) {
     const m = Math.max(0, Math.floor(level)) + 1;
     const faceCount = 10 * m * m + 2;
-    // Equal-area regular hexagon diameter = 2 * circumradius
     return 2 * radius * Math.sqrt((4 * Math.PI) / (faceCount * (3 * Math.sqrt(3) * 0.5)));
   }
 
@@ -17823,7 +19008,6 @@ class MouseScene {
     body.root.updateMatrixWorld(true);
     body.mesh.getWorldQuaternion(this._standWorldQuat);
 
-    // Rotate the current POV look direction by the planet's frame rotation delta
     this._standInvPrevQuat.copy(this._standPrevWorldQuat).invert();
     this._standDeltaQuat.multiplyQuaternions(this._standWorldQuat, this._standInvPrevQuat);
     this.rs.povLookDir.applyQuaternion(this._standDeltaQuat).normalize();
@@ -17853,137 +19037,10 @@ class MouseScene {
     this._enterStandingOnFace(body, face, false);
   }
 
-  _bindPressFeedback() {
-    const hud = this.rs.hudEl;
-    if (!hud) return;
-    const clear = () => {
-      for (const el of hud.querySelectorAll('.is-pressed')) el.classList.remove('is-pressed');
-    };
-    const onDown = (e) => {
-      const btn = e.target && e.target.closest ? e.target.closest('.pd-etch-btn') : null;
-      if (btn && !btn.disabled) btn.classList.add('is-pressed');
-    };
-    hud.addEventListener('touchstart', onDown, { passive: true });
-    hud.addEventListener('touchend', clear, { passive: true });
-    hud.addEventListener('touchcancel', clear, { passive: true });
-    hud.addEventListener('pointerdown', onDown, { passive: true });
-    hud.addEventListener('pointerup', clear, { passive: true });
-    hud.addEventListener('pointercancel', clear, { passive: true });
-    this._unbindPress = () => {
-      hud.removeEventListener('touchstart', onDown);
-      hud.removeEventListener('touchend', clear);
-      hud.removeEventListener('touchcancel', clear);
-      hud.removeEventListener('pointerdown', onDown);
-      hud.removeEventListener('pointerup', clear);
-      hud.removeEventListener('pointercancel', clear);
-    };
-  }
-
-  _createSection(title, { min = [], max = [], expanded = false } = {}) {
-    const wrap = document.createElement('div');
-    wrap.className = 'pd-mouse-section' + (expanded ? ' is-expanded' : '');
-
-    const hdr = document.createElement('button');
-    hdr.type = 'button';
-    hdr.className = 'pd-etch-btn pd-mouse-section-hdr';
-    let isExpanded = Boolean(expanded);
-    let curTitle = title;
-    const syncHeader = () => {
-      hdr.textContent = `${isExpanded ? '−' : '+'} ${curTitle}`;
-      wrap.classList.toggle('is-expanded', isExpanded);
-    };
-    const section = {
-      wrap,
-      hdr,
-      body: null,
-      maxWrap: null,
-      setExpanded: (v) => { isExpanded = Boolean(v); syncHeader(); },
-      setTitle: (t) => { curTitle = t; syncHeader(); },
-    };
-    hdr.addEventListener('click', () => {
-      const next = !isExpanded;
-      if (next && this._sections) {
-        for (const other of this._sections) {
-          if (other !== section) other.setExpanded(false);
-        }
-      }
-      isExpanded = next;
-      syncHeader();
-    });
-    syncHeader();
-
-    const body = document.createElement('div');
-    body.className = 'pd-mouse-section-body';
-    for (const el of min) body.appendChild(el);
-
-    const maxWrap = document.createElement('div');
-    maxWrap.className = 'pd-mouse-section-max';
-    for (const el of max) maxWrap.appendChild(el);
-    body.appendChild(maxWrap);
-
-    section.body = body;
-    section.maxWrap = maxWrap;
-
-    wrap.append(hdr, body);
-    this.rs.addControl(wrap);
-    if (this._sections) this._sections.push(section);
-    return section;
-  }
-
-  _buildSceneSection() {
-    const resetCamBtn = document.createElement('button');
-    resetCamBtn.type = 'button';
-    resetCamBtn.className = 'pd-etch-btn';
-    resetCamBtn.textContent = 'Reset Cam';
-    resetCamBtn.addEventListener('click', () => {
-      this._setCameraMode('free');
-      this.rs.resetCamera();
-    });
-
-    const pickerBtn = document.createElement('button');
-    pickerBtn.type = 'button';
-    pickerBtn.className = 'pd-etch-btn pd-etch-toggle';
-    pickerBtn.textContent = 'Picker';
-    pickerBtn.addEventListener('click', () => {
-      this._setCameraMode(this._camMode === 'picker' ? 'free' : 'picker');
-    });
-    this._pickerBtn = pickerBtn;
-
-    const backfillBtn = document.createElement('button');
-    backfillBtn.type = 'button';
-    backfillBtn.className = 'pd-etch-btn pd-etch-toggle';
-    backfillBtn.textContent = 'Backfill';
-    backfillBtn.addEventListener('click', () => {
-      this._backfillOn = !this._backfillOn;
-      backfillBtn.classList.toggle('is-on', this._backfillOn);
-      this.backfillLight.visible = this._backfillOn;
-      const amb = this._backfillOn ? MOUSE_AMBIENT_ON : MOUSE_AMBIENT_OFF;
-      this.ambientLight.color.setHex(amb.color);
-      this.ambientLight.intensity = amb.intensity;
-      this._syncEffectUi();
-    });
-    this._backfillBtn = backfillBtn;
-
-    const camInfoEl = document.createElement('pre');
-    camInfoEl.className = 'pd-etch-info';
-    camInfoEl.style.fontSize = '11px';
-    camInfoEl.style.padding = '6px 8px';
-    this._camInfoEl = camInfoEl;
-    this._lastCamInfo = '';
-
-    this._sceneSection = this._createSection('Scene', {
-      min: [resetCamBtn],
-      max: [pickerBtn, backfillBtn, camInfoEl],
-      expanded: false,
-    });
-  }
-
   _setCameraMode(mode) {
     this._camMode = mode;
     this._pickActive = false;
-    if (this._pickerBtn) {
-      this._pickerBtn.classList.toggle('is-on', mode === 'picker');
-    }
+    if (this._menu) this._menu.sync({ camMode: mode });
     if (!this.rs) return;
     if (mode === 'standing') {
       this.rs.setCameraMode('pov');
@@ -17996,184 +19053,9 @@ class MouseScene {
     }
   }
 
-  _buildObjectSection() {
-    const keys = Object.keys(MOUSE_BODIES).sort((a, b) =>
-      MOUSE_BODIES[a].label.localeCompare(MOUSE_BODIES[b].label)
-    );
-
-    const stepRow = document.createElement('div');
-    stepRow.className = 'pd-etch-stepper';
-
-    const stepObject = (delta) => {
-      const curKey = this._objectSelect ? this._objectSelect.value : keys[0];
-      const idx = Math.max(0, keys.indexOf(curKey));
-      const nextIdx = (idx + delta + keys.length) % keys.length;
-      this._mountBody(keys[nextIdx]);
-    };
-
-    const prevBtn = document.createElement('button');
-    prevBtn.type = 'button';
-    prevBtn.className = 'pd-etch-btn pd-etch-step-btn';
-    prevBtn.textContent = '<';
-    prevBtn.addEventListener('click', () => stepObject(-1));
-
-    const nextBtn = document.createElement('button');
-    nextBtn.type = 'button';
-    nextBtn.className = 'pd-etch-btn pd-etch-step-btn';
-    nextBtn.textContent = '>';
-    nextBtn.addEventListener('click', () => stepObject(1));
-
-    const pickWrap = document.createElement('div');
-    pickWrap.className = 'pd-etch-btn';
-    pickWrap.style.position = 'relative';
-    pickWrap.style.overflow = 'hidden';
-    pickWrap.style.padding = '8px 14px';
-    pickWrap.textContent = 'Body ↕';
-
-    const select = document.createElement('select');
-    select.className = 'pd-mouse-select';
-    select.setAttribute('aria-label', 'Pick object');
-    select.style.position = 'absolute';
-    select.style.inset = '0';
-    select.style.width = '100%';
-    select.style.height = '100%';
-    select.style.minWidth = '0';
-    select.style.opacity = '0';
-    select.style.cursor = 'pointer';
-    for (const key of keys) {
-      const opt = document.createElement('option');
-      opt.value = key;
-      opt.textContent = MOUSE_BODIES[key].label;
-      select.appendChild(opt);
-    }
-    select.value = 'earth';
-    select.addEventListener('change', () => {
-      this._mountBody(select.value);
-    });
-    this._objectSelect = select;
-    pickWrap.appendChild(select);
-
-    stepRow.append(prevBtn, pickWrap, nextBtn);
-
-    const gpRow = document.createElement('div');
-    gpRow.className = 'pd-etch-stepper';
-
-    const gpPrevBtn = document.createElement('button');
-    gpPrevBtn.type = 'button';
-    gpPrevBtn.className = 'pd-etch-btn pd-etch-step-btn';
-    gpPrevBtn.textContent = '<';
-    gpPrevBtn.addEventListener('click', () => this._setLevel(this._currentLevel - 1));
-
-    const gpValBtn = document.createElement('button');
-    gpValBtn.type = 'button';
-    gpValBtn.className = 'pd-etch-btn';
-    gpValBtn.style.padding = '8px 10px';
-    gpValBtn.style.fontSize = '14px';
-    gpValBtn.textContent = 'GP(1,0)';
-    gpValBtn.addEventListener('click', () => {
-      const def = MOUSE_BODIES[this._currentBodyName];
-      if (def) this._setLevel(def.level);
-    });
-
-    const gpNextBtn = document.createElement('button');
-    gpNextBtn.type = 'button';
-    gpNextBtn.className = 'pd-etch-btn pd-etch-step-btn';
-    gpNextBtn.textContent = '>';
-    gpNextBtn.addEventListener('click', () => this._setLevel(this._currentLevel + 1));
-
-    gpRow.append(gpPrevBtn, gpValBtn, gpNextBtn);
-    this._gpPrevBtn = gpPrevBtn;
-    this._gpValBtn = gpValBtn;
-    this._gpNextBtn = gpNextBtn;
-
-    const faceInfoEl = document.createElement('pre');
-    faceInfoEl.className = 'pd-etch-info';
-    faceInfoEl.style.fontSize = '11px';
-    faceInfoEl.style.padding = '6px 8px';
-    this._faceInfoEl = faceInfoEl;
-
-    const rotateBtn = document.createElement('button');
-    rotateBtn.type = 'button';
-    rotateBtn.className = 'pd-etch-btn pd-etch-toggle';
-    rotateBtn.textContent = 'Rotate: On';
-    rotateBtn.addEventListener('click', () => {
-      this._rotateOn = !this._rotateOn;
-      this._syncRotateUi();
-    });
-    this._rotateBtn = rotateBtn;
-
-    const earthSunsetBtn = document.createElement('button');
-    earthSunsetBtn.type = 'button';
-    earthSunsetBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
-    earthSunsetBtn.textContent = 'Sunset: On';
-    earthSunsetBtn.addEventListener('click', () => {
-      this._earthSunsetOn = !this._earthSunsetOn;
-      this._syncEffectUi();
-    });
-    this._earthSunsetBtn = earthSunsetBtn;
-
-    this._objectSection = this._createSection('Object', {
-      min: [stepRow],
-      max: [gpRow, faceInfoEl, rotateBtn, earthSunsetBtn],
-      expanded: false,
-    });
-  }
-
-  _syncRotateUi() {
-    if (!this._rotateBtn) return;
-    this._rotateBtn.textContent = this._rotateOn ? 'Rotate: On' : 'Rotate: Off';
-    this._rotateBtn.classList.toggle('is-on', Boolean(this._rotateOn));
-  }
-
-  _syncEffectUi() {
-    if (this._earthSunsetOn === undefined) this._earthSunsetOn = true;
-    if (this._cloudSunsetOn === undefined) this._cloudSunsetOn = true;
-    if (this._ringShadowOn === undefined) this._ringShadowOn = true;
-
-    const isEarth = this._currentBodyName === 'earth';
-    if (this._earthSunsetBtn) {
-      this._earthSunsetBtn.style.display = isEarth ? '' : 'none';
-      this._earthSunsetBtn.textContent = this._earthSunsetOn ? 'Sunset: On' : 'Sunset: Off';
-      this._earthSunsetBtn.classList.toggle('is-on', Boolean(this._earthSunsetOn));
-    }
-
-    const sec = this._activeBody && this._activeBody.def ? this._activeBody.def.secondary : null;
-    if (this._secondaryEffectBtn) {
-      if (sec && sec.type === 'clouds') {
-        this._secondaryEffectBtn.style.display = '';
-        this._secondaryEffectBtn.textContent = this._cloudSunsetOn ? 'Sunset: On' : 'Sunset: Off';
-        this._secondaryEffectBtn.classList.toggle('is-on', Boolean(this._cloudSunsetOn));
-      } else if (sec && sec.type === 'rings') {
-        this._secondaryEffectBtn.style.display = '';
-        this._secondaryEffectBtn.textContent = this._ringShadowOn ? 'Shadow: On' : 'Shadow: Off';
-        this._secondaryEffectBtn.classList.toggle('is-on', Boolean(this._ringShadowOn));
-      } else {
-        this._secondaryEffectBtn.style.display = 'none';
-      }
-    }
-
-    if (this._activeBody && this._activeBody.setEffects) {
-      this._activeBody.setEffects({
-        earthSunset: this._earthSunsetOn,
-        cloudSunset: this._cloudSunsetOn,
-        ringShadow: this._ringShadowOn,
-        backfillOn: this._backfillOn,
-      });
-    }
-  }
-
-  _syncLevelUi() {
-    if (!this._gpValBtn) return;
-    const lvl = this._currentLevel || 0;
-    const m = lvl + 1;
-    const total = 10 * m * m + 2;
-    const hex = total - 12;
-    this._gpValBtn.textContent = `GP(${m},0)`;
-    if (this._gpPrevBtn) this._gpPrevBtn.disabled = lvl <= 0;
-    if (this._gpNextBtn) this._gpNextBtn.disabled = lvl >= 49;
-    if (this._faceInfoEl) {
-      this._faceInfoEl.textContent = `faces  ${total}\nhex    ${hex}\npent   12`;
-    }
+  _syncAllUi() {
+    if (this._menu) this._menu.sync(this._getMenuState());
+    if (this._activeBody) this._applyUniforms(this._activeBody);
   }
 
   _setLevel(level) {
@@ -18183,67 +19065,33 @@ class MouseScene {
     this._mountBody(this._currentBodyName, clamped, true);
   }
 
-  _buildSecondarySection() {
-    const labelEl = document.createElement('div');
-    labelEl.className = 'pd-mouse-sec-label';
-    this._secondaryLabelEl = labelEl;
-
-    const toggleBtn = document.createElement('button');
-    toggleBtn.type = 'button';
-    toggleBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
-    toggleBtn.textContent = 'On';
-    toggleBtn.addEventListener('click', () => {
-      this._secondaryOn = !this._secondaryOn;
-      this._syncSecondaryUi();
-    });
-    this._secondaryToggleBtn = toggleBtn;
-
-    const effectBtn = document.createElement('button');
-    effectBtn.type = 'button';
-    effectBtn.className = 'pd-etch-btn pd-etch-toggle is-on';
-    effectBtn.textContent = 'Sunset: On';
-    effectBtn.addEventListener('click', () => {
-      const sec = this._activeBody && this._activeBody.def ? this._activeBody.def.secondary : null;
-      if (sec && sec.type === 'clouds') {
-        this._cloudSunsetOn = !this._cloudSunsetOn;
-      } else if (sec && sec.type === 'rings') {
-        this._ringShadowOn = !this._ringShadowOn;
-      }
-      this._syncEffectUi();
-    });
-    this._secondaryEffectBtn = effectBtn;
-
-    this._secondarySection = this._createSection('Secondary', {
-      min: [labelEl, toggleBtn, effectBtn],
-      max: [],
-      expanded: false,
+  _applyUniforms(body) {
+    if (!body) return;
+    const amb = this._backfillOn ? MOSS_AMBIENT_ON : MOSS_AMBIENT_OFF;
+    const aCol = new THREE.Color(amb.color).multiplyScalar(amb.intensity);
+    const bCol = new THREE.Color(0x64748b).multiplyScalar(this._backfillOn ? 0.95 : 0.0);
+    body.setLighting({ sunDir: MOSS_SUN_DIR, ambient: aCol, backfill: bCol });
+    body.setState({
+      base: this._base,
+      detail: this._detail,
+      detailOn: this._detailOn,
+      light: this._light,
+      secondary: this._secondary,
+      secondaryOn: this._secondaryOn,
+      edgesOn: this._edgesOn,
+      sunsetOn: this._sunsetOn,
+      cloudSunsetOn: this._cloudSunsetOn,
+      ringShadowOn: this._ringShadowOn,
+      rotateOn: this._rotateOn,
     });
   }
 
-  _syncSecondaryUi() {
-    const sec = this._activeBody && this._activeBody.def ? this._activeBody.def.secondary : null;
-    if (!this._secondarySection) return;
-    if (!sec) {
-      this._secondarySection.wrap.style.display = 'none';
-      return;
-    }
-    this._secondarySection.wrap.style.display = '';
-    this._secondaryLabelEl.textContent = sec.label;
-    this._secondaryToggleBtn.textContent = this._secondaryOn ? 'On' : 'Off';
-    this._secondaryToggleBtn.classList.toggle('is-on', this._secondaryOn);
-    if (this._activeBody.secondaryMesh) {
-      this._activeBody.secondaryMesh.visible = this._secondaryOn;
-    }
-    this._syncEffectUi();
-  }
-
-  _mountBody(name, levelOverride = null, keepCamera = false) {
-    const def = MOUSE_BODIES[name];
+  _mountBody(name, levelOverride = null, keepState = false) {
+    const def = MOSS_BODIES[name];
     if (!def) return;
 
-    const prevRotY = keepCamera && this._activeBody ? this._activeBody.root.rotation.y : 0;
-    const prevSecondaryOn = keepCamera ? this._secondaryOn : null;
-    const prevRotateOn = keepCamera ? this._rotateOn : null;
+    const prevRotY = keepState && this._activeBody ? this._activeBody.root.rotation.y : 0;
+    const prevMeshRotY = keepState && this._activeBody ? this._activeBody.mesh.rotation.y : 0;
 
     if (this._activeBody) {
       this.rs.scene.remove(this._activeBody.root);
@@ -18251,33 +19099,54 @@ class MouseScene {
       this._activeBody = null;
     }
 
+    if (!keepState) {
+      this._base = def.base;
+      this._detail = def.detail;
+      this._detailOn = def.detail !== 'none';
+      this._light = def.light;
+      this._secondary = def.secondary;
+      this._secondaryOn = def.secondary !== 'none';
+      this._edgesOn = Boolean(def.edges);
+      this._sunsetOn = Boolean(def.sunset);
+      this._rotateOn = def.spinSeconds > 0;
+    }
+
     const effectiveLevel = levelOverride !== null
       ? Math.max(0, Math.min(49, Math.floor(levelOverride)))
       : def.level;
-    const buildDef = { ...def, level: effectiveLevel };
-    const body = this._buildBody(buildDef);
-    if (!body) return;
-    body.def = def;
+
+    const amb = this._backfillOn ? MOSS_AMBIENT_ON : MOSS_AMBIENT_OFF;
+    const body = new MossBody(def, {
+      level: effectiveLevel,
+      time: this._time,
+      sunDir: MOSS_SUN_DIR,
+      ambient: new THREE.Color(amb.color).multiplyScalar(amb.intensity),
+      backfill: new THREE.Color(0x64748b).multiplyScalar(this._backfillOn ? 0.95 : 0.0),
+      base: this._base,
+      detail: this._detail,
+      detailOn: this._detailOn,
+      light: this._light,
+      secondary: this._secondary,
+      secondaryOn: this._secondaryOn,
+      edgesOn: this._edgesOn,
+      sunsetOn: this._sunsetOn,
+      cloudSunsetOn: this._cloudSunsetOn,
+      ringShadowOn: this._ringShadowOn,
+      rotateOn: this._rotateOn,
+    });
     body.root.rotation.y = prevRotY;
+    body.mesh.rotation.y = prevMeshRotY;
 
     this._currentBodyName = name;
     this._currentLevel = effectiveLevel;
     this._activeBody = body;
-    this._secondaryOn = prevSecondaryOn !== null
-      ? prevSecondaryOn
-      : (def.secondary ? Boolean(def.secondary.defaultOn) : false);
-    this._rotateOn = prevRotateOn !== null ? prevRotateOn : def.spinSeconds > 0;
     this.rs.scene.add(body.root);
-    if (this._objectSelect) this._objectSelect.value = name;
-    if (this._objectSection) this._objectSection.setTitle(def.label);
-    this._syncLevelUi();
-    this._syncRotateUi();
-    this._syncSecondaryUi();
+    this._syncAllUi();
 
-    if (keepCamera && this._camMode === 'standing') {
+    if (keepState && this._camMode === 'standing') {
       const face = this._findNearestFace(body.faces, this._selectedHexDir);
       if (face) this._enterStandingOnFace(body, face, true);
-    } else if (!keepCamera) {
+    } else if (!keepState) {
       this._setCameraMode('free');
       const r0 = Math.hypot(0, 20, 40);
       this.rs.desiredTarget.set(0, 0, 0);
@@ -18285,534 +19154,28 @@ class MouseScene {
     }
   }
 
-  _buildBody(def) {
-    const root = new THREE.Group();
-    const disposables = [];
-    let secondaryMesh = null;
-    let cloudMat = null;
-    let sunMat = null;
-    let moonMat = null;
-    let spinTarget = root;
-
-    const s = def.surface;
-    const sphereOpts = {};
-    if (s.type === 'craters' || s.type === 'solarStorm') {
-      sphereOpts.colorFn = (x, y, z) => new THREE.Color(x, y, z);
-    } else if (s.type === 'bands') {
-      sphereOpts.colorFn = (_x, y) => {
-        const b = 0.5 + 0.5 * Math.sin(y * s.freq);
-        return new THREE.Color(0.84 + 0.08 * b, 0.72 + 0.09 * b, 0.50 + 0.08 * b);
-      };
-    }
-
-    const built = mouseBuildSphere(def.level, def.radius, sphereOpts);
-    disposables.push(built.geometry, built.edgesGeo);
-
-    let mainMat = null;
-    let earthMat = null;
-    let saturnMat = null;
-    let ringMat = null;
-    const ambInit = this._backfillOn ? MOUSE_AMBIENT_ON : MOUSE_AMBIENT_OFF;
-    const ambCol = new THREE.Color(ambInit.color).multiplyScalar(ambInit.intensity);
-    const backCol = new THREE.Color(0x64748b).multiplyScalar(this._backfillOn ? 0.95 : 0.0);
-
-    if (s.type === 'earthBiomes') {
-      earthMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uSunDir: { value: MOUSE_SUN_DIR.clone() },
-          uAmbient: { value: ambCol.clone() },
-          uBackfill: { value: backCol.clone() },
-          uSunset: { value: this._earthSunsetOn === false ? 0.0 : 1.0 },
-        },
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-        vertexShader: `
-          attribute vec3 color;
-          varying vec3 vColor;
-          varying vec3 vWorldN;
-          void main() {
-            vColor = color;
-            vWorldN = normalize(mat3(modelMatrix) * normal);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 uSunDir;
-          uniform vec3 uAmbient;
-          uniform vec3 uBackfill;
-          uniform float uSunset;
-          varying vec3 vColor;
-          varying vec3 vWorldN;
-          void main() {
-            vec3 N = normalize(vWorldN);
-            vec3 L = normalize(uSunDir);
-            float ndotl = dot(N, L);
-            float diff = max(ndotl, 0.0);
-            float back = max(dot(N, -L), 0.0);
-            vec3 lit = vColor * (uAmbient + vec3(1.0) * diff * 0.72 + uBackfill * back * 0.55);
-            // Sunset only in a narrow band straddling the terminator; zero on the daylight side
-            float band = smoothstep(-0.10, 0.01, ndotl) * (1.0 - smoothstep(0.01, 0.14, ndotl));
-            vec3 sunsetTint = vec3(1.0, 0.42, 0.12);
-            lit = mix(lit, lit * 0.78 + sunsetTint * 0.22, band * 0.45 * uSunset);
-            gl_FragColor = vec4(lit, 1.0);
-            #include <colorspace_fragment>
-          }
-        `,
-      });
-      mainMat = earthMat;
-    } else if (s.type === 'bands') {
-      const rSec = def.secondary || { innerScale: 1.35, outerScale: 2.3 };
-      saturnMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uSunDir: { value: MOUSE_SUN_DIR.clone() },
-          uAmbient: { value: ambCol.clone() },
-          uBackfill: { value: backCol.clone() },
-          uRingInner: { value: def.radius * rSec.innerScale },
-          uRingOuter: { value: def.radius * rSec.outerScale },
-          uRingShadow: { value: this._ringShadowOn === false ? 0.0 : 1.0 },
-        },
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-        vertexShader: `
-          attribute vec3 color;
-          varying vec3 vColor;
-          varying vec3 vWorldPos;
-          varying vec3 vWorldN;
-          void main() {
-            vColor = color;
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldPos = wp.xyz;
-            vWorldN = normalize(mat3(modelMatrix) * normal);
-            gl_Position = projectionMatrix * viewMatrix * wp;
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 uSunDir;
-          uniform vec3 uAmbient;
-          uniform vec3 uBackfill;
-          uniform float uRingInner;
-          uniform float uRingOuter;
-          uniform float uRingShadow;
-          varying vec3 vColor;
-          varying vec3 vWorldPos;
-          varying vec3 vWorldN;
-          void main() {
-            vec3 N = normalize(vWorldN);
-            vec3 L = normalize(uSunDir);
-            float diff = max(dot(N, L), 0.0);
-            float back = max(dot(N, -L), 0.0);
-
-            float sunMask = 1.0;
-            if (uRingShadow > 0.5 && abs(L.y) > 0.0001) {
-              float t = -vWorldPos.y / L.y;
-              if (t > 0.0) {
-                vec2 q = vWorldPos.xz + L.xz * t;
-                float r = length(q);
-                float inside = step(uRingInner, r) * step(r, uRingOuter);
-                sunMask = 1.0 - inside;
-              }
-            }
-
-            vec3 lit = vColor * (uAmbient + vec3(1.0) * diff * 0.72 * sunMask + uBackfill * back * 0.55);
-            gl_FragColor = vec4(lit, 1.0);
-            #include <colorspace_fragment>
-          }
-        `,
-      });
-      mainMat = saturnMat;
-    } else if (s.type === 'solarStorm') {
-      sunMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uTime: { value: 0 },
-          uHexScale: { value: (def.level + 1) / s.hexDiv },
-        },
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-        vertexShader: `
-          attribute vec3 color;
-          varying vec3 vC;
-          varying vec3 vP;
-          void main() {
-            vC = color;
-            vP = position;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform float uTime;
-          uniform float uHexScale;
-          varying vec3 vC;
-          varying vec3 vP;
-          float hash2(vec2 p) {
-            p = fract(p * vec2(123.34, 456.21));
-            p += dot(p, p + 45.32);
-            return fract(p.x * p.y);
-          }
-          float vnoise(vec2 x) {
-            vec2 i = floor(x);
-            vec2 f = fract(x);
-            f = f * f * (3.0 - 2.0 * f);
-            return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
-          }
-          void main() {
-            vec3 c = normalize(vC);
-            vec3 up = abs(c.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
-            vec3 t1 = normalize(cross(up, c));
-            vec3 t2 = cross(c, t1);
-            vec3 p = normalize(vP);
-            vec2 l = vec2(dot(p, t1), dot(p, t2)) * uHexScale;
-            float r = length(l);
-            float seed = hash2(c.xy * 91.7 + c.z * 13.1);
-            float dir = seed > 0.5 ? 1.0 : -1.0;
-            float ang = dir * (2.6 * (1.2 - r) + uTime * (0.35 + 0.5 * seed));
-            float cs = cos(ang);
-            float sn = sin(ang);
-            vec2 q = vec2(cs * l.x - sn * l.y, sn * l.x + cs * l.y);
-            float n = vnoise(q * 2.4 + seed * 17.0 + uTime * 0.15) * 0.6
-                    + vnoise(q * 5.0 - seed * 9.0) * 0.4;
-            float heat = clamp(1.05 - r * 0.5 + (n - 0.5) * 0.9, 0.0, 1.0);
-            vec3 col = mix(vec3(0.8, 0.1, 0.02), vec3(1.0, 0.55, 0.08), smoothstep(0.15, 0.55, heat));
-            col = mix(col, vec3(1.0, 0.95, 0.7), smoothstep(0.55, 0.92, heat));
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `,
-      });
-      mainMat = sunMat;
-    } else if (s.type === 'craters') {
-      moonMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uHexScale: { value: (def.level + 1) / s.hexDiv },
-          uSunDir: { value: MOUSE_SUN_DIR.clone() },
-          uBump: { value: s.bump },
-          uCut: { value: s.cut },
-        },
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-        vertexShader: `
-          attribute vec3 color;
-          varying vec3 vC;
-          varying vec3 vP;
-          void main() {
-            vC = color;
-            vP = position;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform float uHexScale;
-          uniform vec3 uSunDir;
-          uniform float uBump;
-          uniform float uCut;
-          varying vec3 vC;
-          varying vec3 vP;
-          float hsh(vec3 c, float k) {
-            return fract(sin(dot(c, vec3(12.9898, 78.233, 37.719)) * (k + 1.0) + k * 17.17) * 43758.5453);
-          }
-          float hash2(vec2 p) {
-            p = fract(p * vec2(123.34, 456.21));
-            p += dot(p, p + 45.32);
-            return fract(p.x * p.y);
-          }
-          float vnoise(vec2 x) {
-            vec2 i = floor(x);
-            vec2 f = fract(x);
-            f = f * f * (3.0 - 2.0 * f);
-            return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
-          }
-          float craterH(vec2 q, vec2 c, float R) {
-            float t = length(q - c) / R;
-            float bowl = t < 1.0 ? -(1.0 - t * t) * 0.15 : 0.0;
-            float rim = 0.10 * exp(-pow((t - 1.0) / 0.18, 2.0));
-            return bowl + rim;
-          }
-          float hexHeight(vec2 q, vec3 c, out float floorMask) {
-            float h = 0.0;
-            floorMask = 0.0;
-            float count = hsh(c, 1.0);
-            int n = count < 0.28 ? 0 : (count < 0.80 ? 1 : 2);
-            if (n >= 1) {
-              vec2 c1 = (vec2(hsh(c, 2.0), hsh(c, 3.0)) - 0.5) * 0.7;
-              float R1 = 0.26 + 0.20 * hsh(c, 4.0);
-              h += craterH(q, c1, R1);
-              floorMask = max(floorMask, 1.0 - smoothstep(0.7 * R1, R1, length(q - c1)));
-            }
-            if (n >= 2) {
-              vec2 c2 = (vec2(hsh(c, 5.0), hsh(c, 6.0)) - 0.5) * 0.7;
-              float R2 = 0.14 + 0.12 * hsh(c, 7.0);
-              h += craterH(q, c2, R2);
-              floorMask = max(floorMask, 1.0 - smoothstep(0.7 * R2, R2, length(q - c2)));
-            }
-            return h;
-          }
-          void main() {
-            vec3 c = normalize(vC);
-            vec3 up = abs(c.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
-            vec3 t1 = normalize(cross(up, c));
-            vec3 t2 = cross(c, t1);
-            vec3 N = normalize(vP);
-            vec2 l = vec2(dot(N, t1), dot(N, t2)) * uHexScale;
-
-            float fm;
-            float e = 0.02;
-            float h0 = hexHeight(l, c, fm);
-            float dummy;
-            float hx = hexHeight(l + vec2(e, 0.0), c, dummy);
-            float hy = hexHeight(l + vec2(0.0, e), c, dummy);
-            vec2 grad = vec2(hx - h0, hy - h0) / e;
-            vec3 Nb = normalize(N - uBump * (grad.x * t1 + grad.y * t2));
-
-            float tone = 0.50 + 0.12 * (hsh(c, 9.0) - 0.5);
-            float mottle = vnoise(l * 3.0 + hsh(c, 10.0) * 31.0) * 0.5 + vnoise(l * 9.0) * 0.5;
-            float g = tone + (mottle - 0.5) * 0.14;
-            g *= 1.0 - 0.18 * fm;
-            g += 0.05 * smoothstep(0.0, 0.1, h0);
-            vec3 albedo = vec3(g * 1.0, g * 0.98, g * 0.94);
-
-            float diff = dot(Nb, normalize(uSunDir));
-            float t = clamp((diff - uCut) / (1.0 - uCut), 0.0, 1.0);
-            float edge = smoothstep(uCut - 0.01, uCut + 0.01, diff);
-            float lit = 0.03 + edge * (0.85 + 0.65 * t);
-            gl_FragColor = vec4(albedo * lit * 1.5, 1.0);
-          }
-        `,
-      });
-      mainMat = moonMat;
-    }
-
-    const mesh = new THREE.Mesh(built.geometry, mainMat);
-    root.add(mesh);
-    disposables.push(mainMat);
-
-    if (def.edges) {
-      const edgesMat = new THREE.LineBasicMaterial({
-        color: def.edges.color,
-        transparent: true,
-        opacity: def.edges.opacity,
-      });
-      const edgesLines = new THREE.LineSegments(built.edgesGeo, edgesMat);
-      if (def.edges.scale && def.edges.scale !== 1.0) {
-        edgesLines.scale.setScalar(def.edges.scale);
-      }
-      mesh.add(edgesLines);
-      disposables.push(edgesMat);
-    }
-
-    const sec = def.secondary;
-    if (sec && sec.type === 'clouds') {
-      const cloudBuilt = mouseBuildSphere(sec.level, def.radius * sec.scale, {
-        colorFn: (x, y, z) => {
-          const v = 0.5 + 0.5 * Math.sin(3.1 * x + 1.3) * Math.sin(2.7 * y + 0.4) * Math.sin(3.5 * z + 2.1)
-            + 0.25 * Math.sin(7.3 * x + 5.0 * z);
-          const c = Math.max(0, Math.min(1, v));
-          return new THREE.Color(c, c, c);
-        },
-      });
-      cloudMat = new THREE.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        uniforms: {
-          uTime: { value: 0 },
-          uSunDir: { value: MOUSE_SUN_DIR.clone() },
-          uDrift: { value: new THREE.Vector3(sec.driftSpeed[0], sec.driftSpeed[1], sec.driftSpeed[2]) },
-          uOpacity: { value: sec.opacity },
-          uSunset: { value: this._cloudSunsetOn === false ? 0.0 : 1.0 },
-        },
-        vertexShader: `
-          attribute vec3 color;
-          varying float vCover;
-          varying vec3 vDir;
-          varying vec3 vWorldN;
-          void main() {
-            vCover = color.r;
-            vDir = normalize(position);
-            vWorldN = normalize(mat3(modelMatrix) * position);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform float uTime;
-          uniform vec3 uSunDir;
-          uniform vec3 uDrift;
-          uniform float uOpacity;
-          uniform float uSunset;
-          varying float vCover;
-          varying vec3 vDir;
-          varying vec3 vWorldN;
-          float hash(vec3 p) {
-            p = fract(p * 0.3183099 + 0.1);
-            p *= 17.0;
-            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-          }
-          float vnoise(vec3 x) {
-            vec3 i = floor(x);
-            vec3 f = fract(x);
-            f = f * f * (3.0 - 2.0 * f);
-            return mix(
-              mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
-              mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
-              f.z);
-          }
-          void main() {
-            vec3 p = vDir * 4.0 + uDrift * uTime;
-            float n = vnoise(p) * 0.55 + vnoise(p * 2.1) * 0.3 + vnoise(p * 4.3) * 0.15;
-            float d = n + (vCover - 0.5) * 0.9;
-            float a = smoothstep(0.52, 0.72, d);
-            float ndotl = dot(normalize(vWorldN), normalize(uSunDir));
-            float lit = clamp(ndotl * 0.9 + 0.25, 0.12, 1.0);
-            vec3 col = vec3(lit);
-            float band = smoothstep(-0.12, 0.01, ndotl) * (1.0 - smoothstep(0.01, 0.16, ndotl));
-            vec3 sunsetCol = vec3(1.0, 0.52, 0.18) * max(lit, 0.45);
-            col = mix(col, sunsetCol, band * 0.65 * uSunset);
-            gl_FragColor = vec4(col, a * uOpacity);
-          }
-        `,
-      });
-      secondaryMesh = new THREE.Mesh(cloudBuilt.geometry, cloudMat);
-      root.add(secondaryMesh);
-      disposables.push(cloudBuilt.geometry, cloudBuilt.edgesGeo, cloudMat);
-    } else if (sec && sec.type === 'rings') {
-      spinTarget = mesh; // keep rings fixed while planet rotates
-      const ringGeo = new THREE.RingGeometry(
-        def.radius * sec.innerScale,
-        def.radius * sec.outerScale,
-        sec.segments
-      );
-      ringMat = new THREE.ShaderMaterial({
-        side: THREE.DoubleSide,
-        transparent: true,
-        uniforms: {
-          uColor: { value: new THREE.Color(sec.color) },
-          uOpacity: { value: sec.opacity },
-          uSunDir: { value: MOUSE_SUN_DIR.clone() },
-          uAmbient: { value: ambCol.clone() },
-          uBackfill: { value: backCol.clone() },
-          uPlanetRadius: { value: def.radius },
-          uRingShadow: { value: this._ringShadowOn === false ? 0.0 : 1.0 },
-        },
-        vertexShader: `
-          varying vec3 vWorldPos;
-          void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldPos = wp.xyz;
-            gl_Position = projectionMatrix * viewMatrix * wp;
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 uColor;
-          uniform float uOpacity;
-          uniform vec3 uSunDir;
-          uniform vec3 uAmbient;
-          uniform vec3 uBackfill;
-          uniform float uPlanetRadius;
-          uniform float uRingShadow;
-          varying vec3 vWorldPos;
-          void main() {
-            vec3 L = normalize(uSunDir);
-            float sunMask = 1.0;
-            if (uRingShadow > 0.5) {
-              // Parallel-ray shadow cylinder from infinitely distant sun
-              float proj = dot(vWorldPos, L);
-              if (proj < 0.0) {
-                float d = length(vWorldPos - L * proj);
-                sunMask = step(uPlanetRadius, d);
-              }
-            }
-            vec3 lit = uColor * (uAmbient + vec3(0.75) * sunMask + uBackfill * 0.55);
-            gl_FragColor = vec4(lit, uOpacity);
-            #include <colorspace_fragment>
-          }
-        `,
-      });
-      secondaryMesh = new THREE.Mesh(ringGeo, ringMat);
-      secondaryMesh.rotation.x = Math.PI / 2 - sec.tiltOffset;
-      root.add(secondaryMesh);
-      disposables.push(ringGeo, ringMat);
-    }
-
-    return {
-      root,
-      mesh,
-      faces: built.faces,
-      secondaryMesh,
-      setEffects: ({ earthSunset, cloudSunset, ringShadow, backfillOn }) => {
-        const amb = backfillOn ? MOUSE_AMBIENT_ON : MOUSE_AMBIENT_OFF;
-        const aCol = new THREE.Color(amb.color).multiplyScalar(amb.intensity);
-        const bCol = new THREE.Color(0x64748b).multiplyScalar(backfillOn ? 0.95 : 0.0);
-        if (earthMat) {
-          earthMat.uniforms.uSunset.value = earthSunset ? 1.0 : 0.0;
-          earthMat.uniforms.uAmbient.value.copy(aCol);
-          earthMat.uniforms.uBackfill.value.copy(bCol);
-        }
-        if (cloudMat) {
-          cloudMat.uniforms.uSunset.value = cloudSunset ? 1.0 : 0.0;
-        }
-        if (saturnMat) {
-          saturnMat.uniforms.uRingShadow.value = ringShadow ? 1.0 : 0.0;
-          saturnMat.uniforms.uAmbient.value.copy(aCol);
-          saturnMat.uniforms.uBackfill.value.copy(bCol);
-        }
-        if (ringMat) {
-          ringMat.uniforms.uRingShadow.value = ringShadow ? 1.0 : 0.0;
-          ringMat.uniforms.uAmbient.value.copy(aCol);
-          ringMat.uniforms.uBackfill.value.copy(bCol);
-        }
-      },
-      update: (delta, time, rotateOn) => {
-        if (cloudMat) cloudMat.uniforms.uTime.value = time;
-        if (sunMat) sunMat.uniforms.uTime.value = time;
-        if (rotateOn) {
-          const period = def.spinSeconds > 0 ? def.spinSeconds : 60;
-          spinTarget.rotation.y += delta * ((Math.PI * 2) / period);
-        }
-        if (moonMat) {
-          const ry = root.rotation.y;
-          moonMat.uniforms.uSunDir.value.set(
-            MOUSE_SUN_DIR.x * Math.cos(ry) - MOUSE_SUN_DIR.z * Math.sin(ry),
-            MOUSE_SUN_DIR.y,
-            MOUSE_SUN_DIR.x * Math.sin(ry) + MOUSE_SUN_DIR.z * Math.cos(ry)
-          );
-        }
-      },
-      dispose: () => {
-        for (const d of disposables) d.dispose();
-      },
-    };
-  }
-
   draw(dt) {
     this.rs.frame(dt, {
       onUpdate: (delta, touch) => {
         if (!this._activeBody) return;
         this._time += delta;
-        this._activeBody.update(delta, this._time, this._rotateOn);
+        this._activeBody.update(delta, this._time);
         if (this._camMode === 'picker') {
           this._updatePickerTouch(touch);
         } else if (this._camMode === 'standing') {
           this._updateStandingCamera(this._activeBody);
         }
-        if (this._camInfoEl && this._sceneSection && this._sceneSection.wrap.classList.contains('is-expanded')) {
-          const c = this.rs.camera.position;
-          const t = this.rs.lookAtTarget;
-          const f = (n) => (Math.abs(n) < 0.05 ? 0 : n).toFixed(1);
-          const text = `cam  ${f(c.x)}, ${f(c.y)}, ${f(c.z)}\nlook ${f(t.x)}, ${f(t.y)}, ${f(t.z)}`;
-          if (text !== this._lastCamInfo) {
-            this._lastCamInfo = text;
-            this._camInfoEl.textContent = text;
-          }
+        if (this._menu) {
+          this._menu.setCameraInfo(this.rs.camera.position, this.rs.lookAtTarget);
         }
       },
     });
   }
 
   destroy() {
-    if (this._unbindPress) {
-      this._unbindPress();
-      this._unbindPress = null;
+    if (this._menu) {
+      this._menu.destroy();
+      this._menu = null;
     }
     if (this._activeBody) {
       this.rs.scene.remove(this._activeBody.root);
@@ -18972,7 +19335,7 @@ function createPulsarDemo(options = {}) {
     .register('jump', JumpScene, { title: 'Jump — Web things 2', config: { label: 'Jump' } })
     .register('kudzu', KudzuScene, { title: 'Kudzu — Web things 2', config: { label: 'Kudzu' } })
     .register('lichen', LichenScene, { title: 'Lichen — Web things 2', config: { label: 'Lichen' } })
-    .register('mouse', MouseScene, { title: 'Mouse — Web things 2', config: { label: 'Mouse' } })
+    .register('moss', MossScene, { title: 'Moss — Web things 2', config: { label: 'Moss' } })
     .register('settings', SettingsScene, { title: 'Settings — Web things 2', config: { label: 'Settings' } });
 
   return pulsar;

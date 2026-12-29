@@ -218,7 +218,7 @@ export class Redshift {
       hud.addEventListener(
         'touchstart',
         (ev) => {
-          if (ev.target && ev.target.closest && ev.target.closest('select')) {
+          if (ev.target && ev.target.closest && ev.target.closest('select, [data-hud-scroll]')) {
             activeTouchBtn = null;
             return;
           }
@@ -235,7 +235,7 @@ export class Redshift {
       hud.addEventListener(
         'touchend',
         (ev) => {
-          if (ev.target && ev.target.closest && ev.target.closest('select')) {
+          if (ev.target && ev.target.closest && ev.target.closest('select, [data-hud-scroll]')) {
             activeTouchBtn = null;
             return;
           }

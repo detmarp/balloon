@@ -417,7 +417,7 @@ html, body {
 
 .pd-etch-btn:active:not(:disabled),
 .pd-etch-btn.is-pressed:not(:disabled),
-.pd-mouse-select:active:not(:disabled) {
+.pd-moss-select:active:not(:disabled) {
   background: #cbd5e1;
   box-shadow: inset 0 2px 5px rgba(15, 23, 42, 0.35), 0 2px 6px rgba(15, 23, 42, 0.25);
   transform: translateY(1px);
@@ -503,58 +503,108 @@ html, body {
   min-width: 120px;
 }
 
-.pd-mouse-section {
+.pd-moss-section {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
-  padding: 6px;
+  padding: 0 6px 6px;
+}
+
+.pd-moss-section::before {
+  content: '';
+  position: absolute;
+  top: 18px;
+  left: 0;
+  right: 0;
+  bottom: 0;
   border: 1px solid rgba(255, 255, 255, 0.32);
   border-radius: 12px;
   background: rgba(15, 23, 42, 0.32);
+  pointer-events: none;
+  z-index: 0;
 }
 
-.pd-mouse-section-hdr {
+.pd-moss-section-hdr {
+  position: relative;
+  z-index: 1;
   min-width: 124px;
   text-align: left;
   font-size: 14px;
   padding: 6px 12px;
 }
 
-.pd-mouse-section-body {
+.pd-moss-section-body {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
 }
 
-.pd-mouse-section-max {
+.pd-moss-section-max {
   display: none;
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
 }
 
-.pd-mouse-section.is-expanded {
+.pd-moss-section.is-expanded::before {
   border-color: rgba(255, 255, 255, 0.92);
 }
 
-.pd-mouse-section.is-expanded .pd-mouse-section-max {
+.pd-moss-section.is-expanded .pd-moss-section-max {
   display: flex;
 }
 
-.pd-etch-hud.pd-mouse-menus-hidden .pd-mouse-section {
+.pd-moss-menu-btn {
+  position: relative;
+  z-index: 2;
+  margin-right: 8px;
+}
+
+.pd-moss-scroll {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: -31px;
+  max-height: calc(100dvh - 45px);
+  padding: 30px 8px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.44);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+.pd-moss-scroll * {
+  touch-action: pan-y;
+}
+
+.pd-etch-hud.pd-moss-menus-hidden .pd-moss-scroll,
+.pd-etch-hud.pd-moss-menus-hidden .pd-moss-section {
   display: none !important;
 }
 
-.pd-etch-hud .pd-mouse-back-left {
+.pd-etch-hud .pd-moss-back-left {
   position: fixed;
   top: 12px;
   left: 12px;
   z-index: 3;
 }
 
-.pd-mouse-select {
+.pd-moss-select {
   min-width: 124px;
   padding: 8px 12px;
   border: 2px solid #111827;
@@ -570,7 +620,7 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
-.pd-mouse-sec-label {
+.pd-moss-sec-label {
   color: #f1f5f9;
   font-size: 13px;
   font-weight: 600;

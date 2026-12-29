@@ -74,7 +74,7 @@ const MENU_ICONS = {
     <circle cx="85" cy="50" r="7.5" fill="#9ca3af"/>
     <circle cx="83" cy="48" r="1.8" fill="#6b7280"/>
     <circle cx="87.5" cy="52.5" r="1.4" fill="#6b7280"/></svg>`,
-  mouse: () => `<svg viewBox="0 0 100 100" class="pd-icon">
+  moss: () => `<svg viewBox="0 0 100 100" class="pd-icon">
     <g transform="rotate(-18 50 50)">
       <path d="M8 50 A42 12 0 0 1 92 50" fill="none" stroke="#d4b483" stroke-width="9" stroke-linecap="round"/>
       <path d="M13 50 A37 9.5 0 0 1 87 50" fill="none" stroke="#a68a64" stroke-width="2.5"/>

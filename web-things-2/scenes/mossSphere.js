@@ -1,5 +1,5 @@
 // ============================================================================
-// mouseSphere — Reusable Class I Goldberg hex-sphere geometry builder
+// mossSphere — Reusable Class I Goldberg hex-sphere geometry builder
 // Detail level L (0, 1, 2, ...) is GP(L+1, 0) (pointy-top, pentagon edges facing).
 // Faces = 10 * (L+1)^2 + 2. Hexes between neighboring pentagons = L.
 // Returns { geometry, edgesGeo, faces } so callers can attach any material
@@ -8,7 +8,7 @@
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { IVY_EARTH_W, IVY_EARTH_H, IVY_EARTH_BIOMES, ivyGetEarthGrid } from './ivyEarthData.js';
 
-export function mouseBuildSphere(level, radius, options = {}) {
+export function mossBuildSphere(level, radius, options = {}) {
   const L = Math.max(0, Math.floor(level));
   const m = L + 1;
   const earthGrid = ivyGetEarthGrid();
@@ -97,6 +97,7 @@ export function mouseBuildSphere(level, radius, options = {}) {
   const posArr = new Float32Array(totalTris * 9);
   const normArr = new Float32Array(totalTris * 9);
   const colorArr = new Float32Array(totalTris * 9);
+  const centerArr = new Float32Array(totalTris * 9);
   const edgeArr = [];
   const edgeToFaces = new Map();
   const faces = new Array(verts.length);
@@ -190,6 +191,10 @@ export function mouseBuildSphere(level, radius, options = {}) {
       colorArr[ptr]     = c.r; colorArr[ptr + 1] = c.g; colorArr[ptr + 2] = c.b;
       colorArr[ptr + 3] = c.r; colorArr[ptr + 4] = c.g; colorArr[ptr + 5] = c.b;
       colorArr[ptr + 6] = c.r; colorArr[ptr + 7] = c.g; colorArr[ptr + 8] = c.b;
+
+      centerArr[ptr]     = vx; centerArr[ptr + 1] = vy; centerArr[ptr + 2] = vz;
+      centerArr[ptr + 3] = vx; centerArr[ptr + 4] = vy; centerArr[ptr + 5] = vz;
+      centerArr[ptr + 6] = vx; centerArr[ptr + 7] = vy; centerArr[ptr + 8] = vz;
       ptr += 9;
 
       const mx = (a[0] + b[0]) * 0.5;
@@ -233,6 +238,7 @@ export function mouseBuildSphere(level, radius, options = {}) {
   geometry.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(colorArr, 3));
+  geometry.setAttribute('faceCenter', new THREE.BufferAttribute(centerArr, 3));
 
   const edgesGeo = new THREE.BufferGeometry();
   edgesGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgeArr, 3));
