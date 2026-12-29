@@ -460,3 +460,37 @@ html, body {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+.pd-tile-stage.pd-tile-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 28px;
+  background: #eef2f7;
+}
+
+.pd-icon {
+  width: 72%;
+  height: 72%;
+}
+
+.pd-lichen-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  pointer-events: none;
+}
+
+.pd-lichen-btn {
+  min-width: 56px;
+  font-size: 20px;
+}
+
+.pd-lichen-name {
+  min-width: 120px;
+}
