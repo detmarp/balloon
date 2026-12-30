@@ -1,0 +1,781 @@
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  touch-action: manipulation;
+  background: #ffffff;
+  color: #111827;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+/* Menu scene (root) */
+.pd-page {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: calc(100% - 16px);
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 12px 14px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.pd-header {
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 12px 16px;
+  border: 2px solid #d1d5db;
+  border-radius: 12px;
+  background: #f9fafb;
+  text-align: center;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.pd-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: block;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 2px 2px 24px;
+}
+
+.pd-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+@media (min-width: 560px) {
+  .pd-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+
+.pd-tile {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: 0;
+  padding-bottom: 100%;
+  border: 2px solid #d1d5db;
+  border-radius: 16px;
+  background: #f9fafb;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.pd-tile:hover {
+  border-color: #2563eb;
+}
+
+.pd-tile:active {
+  transform: scale(0.97);
+}
+
+.pd-tile-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.pd-tile-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  padding: 10px 10px 12px;
+  border: 0;
+  background: linear-gradient(
+    to top,
+    rgba(17, 24, 39, 0.42) 0%,
+    rgba(17, 24, 39, 0.12) 34%,
+    rgba(17, 24, 39, 0) 60%
+  );
+  color: #ffffff;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  text-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.85),
+    0 0 3px rgba(0, 0, 0, 0.9);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: pan-y;
+}
+
+/* Fit real scene instances neatly inside square preview tiles */
+.pd-tile-stage .pd-screen {
+  min-height: 0;
+  height: 100%;
+  padding: 10px 8px 34px;
+  gap: 8px;
+}
+
+.pd-tile-stage .pd-screen-title {
+  font-size: 15px;
+}
+
+.pd-tile-stage .pd-actions {
+  gap: 5px;
+}
+
+.pd-tile-stage .pd-btn {
+  min-width: 0;
+  padding: 4px 8px;
+  border-width: 1px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.pd-tile-stage .pd-plain {
+  padding: 8px 8px 34px;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.pd-tile-stage .pd-plain button {
+  font-size: 11px;
+}
+
+.pd-tile-stage .pd-readout {
+  font-size: 10px;
+  line-height: 1.25;
+  word-break: break-word;
+}
+
+/* Full-screen scenes (Scene 1, Scene 1A, Scene 1B) */
+.pd-screen {
+  min-height: 100%;
+  width: 100%;
+  padding: 24px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: #ffffff;
+  text-align: center;
+}
+
+.pd-screen-title {
+  margin: 0;
+  font-size: clamp(26px, 6vw, 40px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.pd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.pd-btn {
+  min-width: 112px;
+  padding: 12px 20px;
+  border: 2px solid #d1d5db;
+  border-radius: 10px;
+  background: #f9fafb;
+  color: #111827;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.pd-btn:hover {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.pd-btn:active {
+  background: #dbeafe;
+}
+
+/* Simple upper-left layout (Scene 2) */
+.pd-plain {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pd-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.pd-argyle {
+  width: 100%;
+  min-height: 100%;
+  background: #fdbcb4;
+}
+
+.pd-tile-stage .pd-argyle {
+  min-height: 0;
+  height: 100%;
+}
+
+.pd-canvas-hud {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+}
+
+.pd-canvas-hud button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pd-tagline {
+  font-size: 14px;
+  color: #374151;
+}
+
+.pd-tile-stage .pd-tagline {
+  font-size: 10px;
+}
+
+/* Settings utility scene */
+.pd-settings {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.pd-tabs {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  border-bottom: 1px solid #d1d5db;
+  padding-bottom: 6px;
+}
+
+.pd-tab {
+  padding: 4px 10px;
+  border: 1px solid #9ca3af;
+  border-radius: 6px;
+  background: #f3f4f6;
+  color: #111827;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.pd-tab.is-active {
+  background: #111827;
+  border-color: #111827;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.pd-settings-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+}
+
+.pd-blob {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #f9fafb;
+  color: #111827;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pd-tile-stage .pd-settings {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: auto;
+}
+
+.pd-tile-stage .pd-tabs {
+  padding-bottom: 3px;
+}
+
+.pd-tile-stage .pd-tab {
+  padding: 2px 6px;
+  font-size: 10px;
+}
+
+.pd-tile-stage .pd-blob {
+  padding: 4px 6px;
+  font-size: 9px;
+  overflow: hidden;
+}
+
+/* Etch 3D scene right-side HUD */
+.pd-etch-hud {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.pd-etch-hud * {
+  touch-action: manipulation;
+}
+
+.pd-etch-hud button {
+  pointer-events: auto;
+}
+
+.pd-etch-nav {
+  display: flex;
+  gap: 8px;
+}
+
+.pd-etch-btn {
+  padding: 8px 16px;
+  border: 2px solid #111827;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #111827;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pd-etch-toggle.is-on {
+  background: #fde68a;
+}
+
+.pd-etch-btn:active:not(:disabled),
+.pd-etch-btn.is-pressed:not(:disabled),
+.pd-moss-select:active:not(:disabled) {
+  background: #cbd5e1;
+  box-shadow: inset 0 2px 5px rgba(15, 23, 42, 0.35), 0 2px 6px rgba(15, 23, 42, 0.25);
+  transform: translateY(1px);
+}
+
+.pd-etch-info {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  background: rgba(17, 24, 39, 0.72);
+  color: #f9fafb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  pointer-events: none;
+}
+
+.pd-etch-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pd-etch-step-btn {
+  min-width: 42px;
+  padding: 8px 12px;
+  text-align: center;
+}
+
+.pd-etch-btn:disabled,
+.pd-etch-step-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pd-etch-step-val {
+  min-width: 34px;
+  padding: 8px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  background: rgba(17, 24, 39, 0.78);
+  color: #f9fafb;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.pd-tile-stage.pd-tile-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 28px;
+  background: #eef2f7;
+}
+
+.pd-icon {
+  width: 72%;
+  height: 72%;
+}
+
+.pd-lichen-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  pointer-events: none;
+}
+
+.pd-lichen-btn {
+  min-width: 56px;
+  font-size: 20px;
+}
+
+.pd-lichen-name {
+  min-width: 120px;
+}
+
+.pd-moss-section {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 0 6px 6px;
+}
+
+.pd-moss-section::before {
+  content: '';
+  position: absolute;
+  top: 18px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.32);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.pd-moss-section-hdr {
+  position: relative;
+  z-index: 1;
+  min-width: 124px;
+  text-align: left;
+  font-size: 14px;
+  padding: 6px 12px;
+}
+
+.pd-moss-section-body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.pd-moss-section-max {
+  display: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.pd-moss-section.is-expanded::before {
+  border-color: rgba(255, 255, 255, 0.92);
+}
+
+.pd-moss-section.is-expanded .pd-moss-section-max {
+  display: flex;
+}
+
+.pd-moss-menu-btn {
+  position: relative;
+  z-index: 2;
+  margin-right: 8px;
+}
+
+.pd-moss-scroll {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: -31px;
+  max-height: calc(100dvh - 45px);
+  padding: 30px 8px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.44);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+.pd-moss-scroll * {
+  touch-action: pan-y;
+}
+
+.pd-moss-compact-bar {
+  display: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.pd-moss-compact-reset {
+  padding: 8px 12px;
+  font-size: 14px;
+  margin-left: 2em;
+}
+
+.pd-etch-hud.pd-moss-menus-hidden .pd-moss-compact-bar {
+  display: flex;
+}
+
+.pd-etch-hud.pd-moss-menus-hidden .pd-moss-menu-btn {
+  margin-right: 0;
+}
+
+.pd-etch-hud.pd-moss-menus-hidden .pd-moss-scroll,
+.pd-etch-hud.pd-moss-menus-hidden .pd-moss-section {
+  display: none !important;
+}
+
+.pd-etch-hud .pd-moss-back-left {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+}
+
+.pd-moss-select {
+  min-width: 124px;
+  padding: 8px 12px;
+  border: 2px solid #111827;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #111827;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pd-moss-sec-label {
+  color: #f1f5f9;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 2px 4px 0;
+}
+
+.pd-moss-lod-bar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 14px;
+  z-index: 3;
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.62);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+.pd-moss-lod-bar.is-visible {
+  display: flex;
+}
+
+.pd-moss-lod-auto {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.pd-moss-lod-track {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pd-moss-lod-bars {
+  position: relative;
+  height: 15px;
+  margin: 0 14px;
+  pointer-events: none;
+}
+
+.pd-moss-lod-seg {
+  position: absolute;
+  height: 2px;
+  border-radius: 2px;
+  transform: translateY(-50%);
+}
+
+.pd-moss-lod-dot {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.pd-moss-lod-seg.is-l0,
+.pd-moss-lod-dot.is-l0 {
+  background: #fde68a;
+}
+
+.pd-moss-lod-seg.is-l1,
+.pd-moss-lod-dot.is-l1 {
+  background: #93c5fd;
+}
+
+.pd-moss-lod-seg.is-l2,
+.pd-moss-lod-dot.is-l2 {
+  background: #86efac;
+}
+
+.pd-moss-lod-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 38px;
+  margin: -4px 0 -8px;
+  padding: 0;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: pan-x;
+  cursor: pointer;
+}
+
+.pd-moss-lod-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.pd-moss-lod-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -11px;
+  border-radius: 50%;
+  background: #fde68a;
+  border: 2px solid #0f172a;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.pd-moss-lod-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.pd-moss-lod-slider::-moz-range-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #fde68a;
+  border: 2px solid #0f172a;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.pd-moss-lod-val {
+  flex: 0 0 auto;
+  min-width: 82px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+
