@@ -195,7 +195,180 @@ export class LoveLetterGame {
       yield* this._cmdDeal();
       return;
     }
+    if (cmd.type === 'draw') {
+      yield* this._cmdDraw();
+      return;
+    }
+    if (cmd.type === 'play') {
+      yield* this._cmdPlay(cmd);
+      return;
+    }
+    if (cmd.type === 'next_round') {
+      yield* this._cmdNextRound();
+      return;
+    }
     throw new Error(`Unknown command: ${cmd.type}`);
+  }
+
+  *_moveCard(cardIndex, toOwner, visibility) {
+    const prev = this.deck.getCard(cardIndex);
+    const from = prev ? prev.owner : null;
+    this.deck.setCardState(cardIndex, { owner: toOwner, visibility });
+    yield {
+      type: 'move',
+      cardIndex,
+      from,
+      to: toOwner,
+      visibility,
+    };
+  }
+
+  getEligibleTargets(playerIndex) {
+    const targets = [];
+    for (let i = 0; i < this.core.players.length; i++) {
+      if (i === playerIndex) continue;
+      const p = this.core.players[i];
+      if (!p.eliminated && !p.protected) {
+        targets.push(i);
+      }
+    }
+    return targets;
+  }
+
+  _activePlayerIndexes() {
+    const active = [];
+    for (let i = 0; i < this.core.players.length; i++) {
+      if (!this.core.players[i].eliminated) active.push(i);
+    }
+    return active;
+  }
+
+  *_cmdPlay(cmd) {
+    if (this.core.phase !== 'playing') {
+      return;
+    }
+    const playerIndex = this.core.turnIndex;
+    const owner = `player${playerIndex}`;
+    const card = this.deck.getCard(cmd.cardIndex);
+    if (!card || card.owner !== owner) {
+      return;
+    }
+
+    const discardOwner = `discard${playerIndex}`;
+    yield* this._moveCard(cmd.cardIndex, discardOwner, 'faceup');
+    yield {
+      type: 'play_card',
+      cardIndex: cmd.cardIndex,
+      playerIndex,
+    };
+
+    // Guard effect: target an eligible opponent and guess a non-Guard rank (2-8)
+    if (card.suit === 'guard') {
+      const eligible = this.getEligibleTargets(playerIndex);
+      if (eligible.length > 0 && eligible.includes(cmd.targetIndex)) {
+        const guessRank = Number(cmd.guessRank);
+        if (Number.isInteger(guessRank) && guessRank >= 2 && guessRank <= 8) {
+          const targetHeld = this.deck.cardsByOwner(`player${cmd.targetIndex}`);
+          const match = targetHeld.find((c) => c.rank === guessRank);
+          if (match) {
+            yield* this._moveCard(match.index, `discard${cmd.targetIndex}`, 'faceup');
+            this.core.players[cmd.targetIndex].eliminated = true;
+            yield {
+              type: 'knocked_out',
+              playerIndex: cmd.targetIndex,
+            };
+          } else {
+            yield {
+              type: 'no',
+              targetIndex: cmd.targetIndex,
+              guessRank,
+            };
+          }
+        }
+      }
+    }
+
+    const active = this._activePlayerIndexes();
+
+    // End of round when deck is exhausted OR only 1 active player remains
+    if (this.deck.order.length === 0 || active.length <= 1) {
+      this.core.phase = 'round_over';
+      yield {
+        type: 'round_over',
+        round: this.core.round,
+      };
+
+      const count = this.setup.players;
+      for (let p = 0; p < count; p++) {
+        const held = this.deck.cardsByOwner(`player${p}`);
+        for (const h of held) {
+          this.deck.setCardState(h.index, { visibility: 'faceup' });
+          yield {
+            type: 'reveal_card',
+            cardIndex: h.index,
+            playerIndex: p,
+            visibility: 'faceup',
+          };
+        }
+      }
+
+      // Winner: last standing player, else highest total discarded card values among active players
+      let winnerIndex = active[0] ?? 0;
+      if (active.length > 1) {
+        let bestScore = -1;
+        for (const p of active) {
+          const discards = this.deck.cardsByOwner(`discard${p}`);
+          const score = discards.reduce((sum, c) => sum + c.rank, 0);
+          if (score > bestScore) {
+            bestScore = score;
+            winnerIndex = p;
+          }
+        }
+      }
+
+      const winner = this.core.players[winnerIndex];
+      const winnerDiscards = this.deck.cardsByOwner(`discard${winnerIndex}`);
+      const winnerScore = winnerDiscards.reduce((sum, c) => sum + c.rank, 0);
+      winner.tokens += 1;
+      this.core.turnIndex = winnerIndex;
+      yield {
+        type: 'award_token',
+        playerIndex: winnerIndex,
+        tokens: winner.tokens,
+        score: winnerScore,
+      };
+      return;
+    }
+
+    const count = this.setup.players;
+    let nextPlayer = (playerIndex + 1) % count;
+    while (this.core.players[nextPlayer].eliminated) {
+      nextPlayer = (nextPlayer + 1) % count;
+    }
+    this.core.turnIndex = nextPlayer;
+    yield {
+      type: 'turn_start',
+      playerIndex: nextPlayer,
+    };
+  }
+
+  *_cmdDraw() {
+    if (this.core.phase !== 'playing') {
+      return;
+    }
+    const order = this.deck.order;
+    if (order.length === 0) {
+      return;
+    }
+    const playerIndex = this.core.turnIndex;
+    const cardIndex = order.pop();
+    const owner = `player${playerIndex}`;
+    yield* this._moveCard(cardIndex, owner, 'private');
+    yield {
+      type: 'draw_card',
+      cardIndex,
+      playerIndex,
+    };
   }
 
   *_cmdDeal() {
@@ -230,18 +403,44 @@ export class LoveLetterGame {
       const playerIndex = (this.core.turnIndex + k) % count;
       const cardIndex = order.pop();
       const owner = `player${playerIndex}`;
-      this.deck.setCardState(cardIndex, { owner, visibility: 'private' });
+      yield* this._moveCard(cardIndex, owner, 'private');
       yield {
         type: 'deal_card',
         cardIndex,
         playerIndex,
-        owner,
-        visibility: 'private',
       };
     }
 
     this.core.round += 1;
     this.core.phase = 'playing';
+    yield {
+      type: 'turn_start',
+      playerIndex: this.core.turnIndex,
+    };
+  }
+
+  *_cmdNextRound() {
+    if (this.core.phase !== 'round_over') {
+      return;
+    }
+
+    for (const p of this.core.players) {
+      p.eliminated = false;
+      p.protected = false;
+    }
+
+    // Gather every card outside the deck back into deck (facedown)
+    for (const slot of this.deck.cards) {
+      if (slot.owner !== 'deck') {
+        yield* this._moveCard(slot.index, 'deck', 'facedown');
+        if (!this.deck.order.includes(slot.index)) {
+          this.deck.order.push(slot.index);
+        }
+      }
+    }
+
+    this.core.phase = 'ready';
+    yield* this._cmdDeal();
   }
 
   toSaveBlob() {

@@ -1,5 +1,14 @@
 * {
   box-sizing: border-box;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-drag: none;
+}
+
+button, label, input {
+  touch-action: manipulation;
 }
 
 /* Love Letter choice selector vocabulary */

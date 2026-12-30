@@ -23,6 +23,9 @@ export function createLoveLetterApp(options = {}) {
 }
 
 if (typeof document !== 'undefined' && !window.__PULSAR_NO_AUTOSTART__) {
+  document.addEventListener('selectstart', (e) => e.preventDefault());
+  document.addEventListener('dragstart', (e) => e.preventDefault());
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
   try {
     const pulsar = createLoveLetterApp();
     pulsar.start();

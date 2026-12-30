@@ -1,7 +1,7 @@
 const STAGE_W = 800;
 const STAGE_H = Math.round((STAGE_W * 4) / 3); // 1067 (3:4 portrait)
 
-export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label = '' } = {}) {
+export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label = '', onDraw = null } = {}) {
   const wrap = document.createElement('div');
   wrap.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden;background:#0f172a;touch-action:none;';
 
@@ -26,6 +26,7 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
   let dirty = true;
   let destroyed = false;
   let rafId = null;
+  let drawCallback = onDraw;
   const resizeListeners = [];
 
   const toLogical = (clientX, clientY) => {
@@ -68,9 +69,9 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
     return true;
   };
 
-  const draw = () => {
+  const draw = (now) => {
     const g = canvas.getContext('2d');
-    if (!g) return;
+    if (!g) return false;
 
     g.setTransform(lastDpr, 0, 0, lastDpr, 0, 0);
     g.fillStyle = '#0f172a';
@@ -93,6 +94,11 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(label, STAGE_W / 2, STAGE_H - 96);
+    }
+
+    let keepDrawing = false;
+    if (typeof drawCallback === 'function') {
+      keepDrawing = Boolean(drawCallback(g, now, { stageW: STAGE_W, stageH: STAGE_H }));
     }
 
     if (touch) {
@@ -128,16 +134,18 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
     }
 
     g.restore();
+    return keepDrawing;
   };
 
-  const frame = () => {
+  const frame = (now) => {
     if (destroyed) return;
     if (syncLayout()) {
       dirty = true;
     }
     if (dirty) {
       dirty = false;
-      draw();
+      const keep = draw(now);
+      if (keep) dirty = true;
     }
     rafId = window.requestAnimationFrame(frame);
   };
@@ -170,8 +178,11 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
   window.addEventListener('pointercancel', onPointerUp);
 
   syncLayout();
-  draw();
-  dirty = false;
+  if (draw(performance.now())) {
+    dirty = true;
+  } else {
+    dirty = false;
+  }
   rafId = window.requestAnimationFrame(frame);
 
   return {
@@ -179,6 +190,13 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
     canvas,
     overlay,
     getRect: () => ({ boxX, boxY, boxW, boxH, scale }),
+    requestDraw: () => {
+      dirty = true;
+    },
+    setDrawCallback: (fn) => {
+      drawCallback = fn;
+      dirty = true;
+    },
     onResize: (fn) => {
       resizeListeners.push(fn);
       fn({ boxX, boxY, boxW, boxH, scale });
