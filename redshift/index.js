@@ -7,6 +7,7 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { formatTimeAgo } from '../pulsar/index.js';
 import { Quasar } from '../quasar/index.js';
+import { LOD_MODE, REDSHIFT_DEFAULT_LOD, lodUpdateObjectDefault } from './lod.js';
 export { redshiftBuildLoftGeo, redshiftMergeColoredGeos, redshiftMat4 } from './geom.js';
 export {
   redshiftAnchorToSurface,
@@ -204,7 +205,15 @@ export class Redshift {
 
     this._lastW = 0;
     this._lastH = 0;
+    const lodOpt = options.lod || {};
+    this.lodDefaults = {
+      defaultMode: lodOpt.defaultMode || REDSHIFT_DEFAULT_LOD.defaultMode || LOD_MODE.POP,
+      popPx: lodOpt.popPx !== undefined ? lodOpt.popPx : REDSHIFT_DEFAULT_LOD.popPx,
+      fadeStartPx: lodOpt.fadeStartPx !== undefined ? lodOpt.fadeStartPx : REDSHIFT_DEFAULT_LOD.fadeStartPx,
+      fadeEndPx: lodOpt.fadeEndPx !== undefined ? lodOpt.fadeEndPx : REDSHIFT_DEFAULT_LOD.fadeEndPx,
+    };
     this._lodGroups = [];
+    this._lodObjects = [];
     this._lodOverride = null;
 
     const showHud = options.hud !== undefined ? options.hud : true;
@@ -345,6 +354,22 @@ export class Redshift {
   removeLod(group) {
     const idx = this._lodGroups.indexOf(group);
     if (idx !== -1) this._lodGroups.splice(idx, 1);
+  }
+
+  addLodObject(obj, mode) {
+    if (!obj) return obj;
+    if (mode !== undefined && mode !== null) {
+      obj.userData.lodMode = mode;
+    }
+    if (!this._lodObjects.includes(obj)) {
+      this._lodObjects.push(obj);
+    }
+    return obj;
+  }
+
+  removeLodObject(obj) {
+    const idx = this._lodObjects.indexOf(obj);
+    if (idx !== -1) this._lodObjects.splice(idx, 1);
   }
 
   setLodOverride(t) {
@@ -555,22 +580,26 @@ export class Redshift {
         this.camera.updateProjectionMatrix();
       }
 
+      if (this.ctx.pulsar.mode === 'app' && this._manualCamera && this.cameraMode !== 'pov') {
+        this._updateManualCamera(touch, dt);
+      }
+
       if (onUpdate) {
         onUpdate(dt, touch);
       }
 
-      if (this.ctx.pulsar.mode === 'app' && this._manualCamera) {
-        if (this.cameraMode === 'pov') {
-          this._updatePovCamera(touch, dt);
-        } else {
-          this._updateManualCamera(touch, dt);
-        }
+      if (this.ctx.pulsar.mode === 'app' && this._manualCamera && this.cameraMode === 'pov') {
+        this._updatePovCamera(touch, dt);
       }
 
-      if (this._lodGroups && this._lodGroups.length > 0) {
+      if ((this._lodGroups && this._lodGroups.length > 0) || (this._lodObjects && this._lodObjects.length > 0)) {
         const vh = Math.max(1, (this.q && this.q.logicalHeight) || this._lastH || 1);
         for (let i = 0; i < this._lodGroups.length; i++) {
-          this._lodGroups[i].update(this.camera, vh, this._lodOverride);
+          const g = this._lodGroups[i];
+          g.update(this.camera, vh, g.useOverride === false ? null : this._lodOverride);
+        }
+        for (let i = 0; i < this._lodObjects.length; i++) {
+          lodUpdateObjectDefault(this._lodObjects[i], this.camera, vh, this.lodDefaults, this._lodOverride);
         }
       }
 

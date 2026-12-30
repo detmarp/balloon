@@ -6,6 +6,8 @@
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { Redshift } from '../../redshift/index.js';
 import { LodGroup, makeLodDot } from '../../redshift/lod.js';
+import { registerAsset, hasAsset, spawnAsset } from '../../redshift/registry.js';
+import { createWorldMaterial, worldBuildPropGeo } from '../../redshift/kit/world/index.js';
 import { MOSS_BODIES, MossBody } from './mossBody.js';
 import { MossMenu } from './mossMenu.js';
 
@@ -86,20 +88,110 @@ export class MossScene {
     this._cloudSunsetOn = true;
     this._ringShadowOn = true;
 
-    const initialMenusVisible = Boolean(ctx.saved && ctx.saved.menusVisible);
+    this._menusVisible = Boolean(ctx.saved && ctx.saved.menusVisible);
+    this._lodBarOn = Boolean(ctx.saved && ctx.saved.lodBarVisible);
     this._menu = new MossMenu(this.rs, {
       bodies: MOSS_BODIES,
-      initialMenusVisible,
+      initialMenusVisible: this._menusVisible,
       onMenusToggle: (visible) => {
-        if (this.ctx && this.ctx.pulsar && this.ctx.pulsar.save) {
-          this.ctx.pulsar.save({ menusVisible: Boolean(visible) });
-        }
+        this._menusVisible = Boolean(visible);
+        this._savePrefs();
       },
       onChange: (patch) => this._handleMenuChange(patch),
       onAction: (action, value) => this._handleMenuAction(action, value),
     });
 
+    this._registerMossAssets();
     this._mountBody('earth');
+  }
+
+  _registerMossAssets() {
+    if (hasAsset('earth')) return;
+
+    // 1. Primitive LOD0 planetary bodies & their _lod bundles
+    for (const [key, def] of Object.entries(MOSS_BODIES)) {
+      registerAsset(key, (opts = {}) => new MossBody(def, {
+        sunDir: MOSS_SUN_DIR,
+        ...opts,
+      }));
+      if (def.lod) {
+        registerAsset(`${key}_lod`, (opts = {}) => {
+          const body = spawnAsset(key, opts);
+          return this._buildPlanetLod(body, def);
+        });
+      }
+    }
+
+    // 2. Landmark & space prop primitives (registered, not mounted yet)
+    const propNames = [
+      'goldenGateHigh',
+      'goldenGateLow',
+      'retroRocketHigh',
+      'retroRocketLow',
+      'lunarLander',
+      'marsRover',
+      'statueOfLiberty',
+      'christRedeemer',
+      'bigBen',
+      'pyramids',
+      'colosseum',
+      'greatWall',
+      'sydneyOpera',
+      'eiffelTower',
+      'tajMahal',
+      'toriiGate',
+      'stonehenge',
+      'parthenon',
+      'machuPicchu',
+      'burjKhalifa',
+      'empireState',
+      'mountEverest',
+      'mountKilimanjaro',
+    ];
+    for (const name of propNames) {
+      registerAsset(name, (opts = {}) => {
+        const geo = worldBuildPropGeo(name, opts);
+        const mat = opts.material || createWorldMaterial();
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.assetDispose = () => {
+          geo.dispose();
+          if (!opts.material) mat.dispose();
+        };
+        return mesh;
+      });
+    }
+
+    // 3. Landmark LOD bundles (registered, not mounted yet)
+    registerAsset('gg_lod', (opts = {}) => {
+      const lod0 = spawnAsset('goldenGateHigh', opts);
+      const lod1 = spawnAsset('goldenGateLow', opts);
+      return new LodGroup({
+        lod0,
+        lod1,
+        boundingRadius: opts.boundingRadius !== undefined ? opts.boundingRadius : 2.3,
+        thresholds: { lod1Px: 70, blend: 0.3, ...(opts.thresholds || {}) },
+      });
+    });
+
+    registerAsset('rocket_lod', (opts = {}) => {
+      const lod0 = spawnAsset('retroRocketHigh', opts);
+      const lod1 = spawnAsset('retroRocketLow', opts);
+      return new LodGroup({
+        lod0,
+        lod1,
+        boundingRadius: opts.boundingRadius !== undefined ? opts.boundingRadius : 1.7,
+        thresholds: { lod1Px: 55, blend: 0.3, ...(opts.thresholds || {}) },
+      });
+    });
+  }
+
+  _savePrefs() {
+    if (this.ctx && this.ctx.pulsar && this.ctx.pulsar.save) {
+      this.ctx.pulsar.save({
+        menusVisible: Boolean(this._menusVisible),
+        lodBarVisible: Boolean(this._lodBarOn),
+      });
+    }
   }
 
   _handleMenuChange(patch) {
@@ -121,6 +213,13 @@ export class MossScene {
     if ('sunsetOn' in patch) this._sunsetOn = Boolean(patch.sunsetOn);
     if ('cloudSunsetOn' in patch) this._cloudSunsetOn = Boolean(patch.cloudSunsetOn);
     if ('ringShadowOn' in patch) this._ringShadowOn = Boolean(patch.ringShadowOn);
+    if ('lodBarOn' in patch) {
+      this._lodBarOn = Boolean(patch.lodBarOn);
+      this._savePrefs();
+      if (this._menu) {
+        this._menu.setLodBar({ visible: Boolean(this._activeLod && this._lodBarOn) });
+      }
+    }
     this._syncAllUi();
   }
 
@@ -133,6 +232,8 @@ export class MossScene {
       this._cloudSunsetOn = true;
       this._ringShadowOn = true;
       this._lodAuto = true;
+      this._lodBarOn = false;
+      this._savePrefs();
       this.rs.setLodOverride(null);
       const curName = this._currentBodyName;
       const def = MOSS_BODIES[curName];
@@ -189,6 +290,7 @@ export class MossScene {
       sunsetOn: this._sunsetOn,
       cloudSunsetOn: this._cloudSunsetOn,
       ringShadowOn: this._ringShadowOn,
+      lodBarOn: this._lodBarOn,
     };
   }
 
@@ -355,7 +457,111 @@ export class MossScene {
     });
   }
 
+  _latLonToDir(latDeg, lonDeg) {
+    const latRad = (latDeg * Math.PI) / 180;
+    const lonRad = (lonDeg * Math.PI) / 180;
+    const cosLat = Math.cos(latRad);
+    return new THREE.Vector3(
+      cosLat * Math.sin(lonRad),
+      Math.sin(latRad),
+      cosLat * Math.cos(lonRad)
+    ).normalize();
+  }
+
+  _landmarkBasisQuat(normal, rotationDeg = 0) {
+    const up = normal.clone().normalize();
+    // +Z points due North along local tangent plane; fall back to prime meridian at poles
+    const refNorth = Math.abs(up.y) > 0.99
+      ? new THREE.Vector3(0, 0, 1)
+      : new THREE.Vector3(0, 1, 0);
+    const north = refNorth.clone().addScaledVector(up, -refNorth.dot(up)).normalize();
+    const xAxis = new THREE.Vector3().crossVectors(up, north).normalize();
+    const m = new THREE.Matrix4().makeBasis(xAxis, up, north);
+    const q = new THREE.Quaternion().setFromRotationMatrix(m);
+    if (rotationDeg) {
+      const qRot = new THREE.Quaternion().setFromAxisAngle(up, (-rotationDeg * Math.PI) / 180);
+      q.premultiply(qRot);
+    }
+    return q;
+  }
+
+  _mountLandmarks(body, def) {
+    this._mountedLandmarks = [];
+    if (!def.landmarks || !def.landmarks.length || !body || !body.faces) return;
+    const hexDiam = this._uniformHexDiameter(this._currentLevel, def.radius);
+    // Treat each hex diameter as a 2-meter ruler, then apply optional scale
+    const baseScale = hexDiam / 2.0;
+    const usedFaces = new Set();
+
+    for (const item of def.landmarks) {
+      let dir;
+      if (item.lat !== undefined && item.lon !== undefined) {
+        dir = this._latLonToDir(item.lat, item.lon);
+      } else if (item.dir) {
+        dir = new THREE.Vector3(item.dir[0], item.dir[1], item.dir[2]).normalize();
+      } else {
+        continue;
+      }
+
+      const face = this._findNearestFace(body.faces, dir);
+      if (!face) continue;
+      if (item.snapToCenter !== false) {
+        if (usedFaces.has(face.id)) continue;
+        usedFaces.add(face.id);
+      }
+
+      const normal = new THREE.Vector3(face.normal[0], face.normal[1], face.normal[2]).normalize();
+      const center = new THREE.Vector3(face.center[0], face.center[1], face.center[2]);
+      let pos = center;
+      if (item.snapToCenter === false) {
+        const denom = dir.dot(normal);
+        const t = Math.abs(denom) > 1e-5 ? center.dot(normal) / denom : center.length();
+        pos = dir.clone().multiplyScalar(t);
+      }
+
+      const obj = spawnAsset(item.asset);
+      const isLodGroup = Boolean(obj && obj.root && typeof obj.update === 'function');
+      const node = isLodGroup ? obj.root : obj;
+      const scale = baseScale * (item.scale !== undefined ? item.scale : 1.0);
+      node.position.copy(pos);
+      node.quaternion.copy(this._landmarkBasisQuat(normal, item.rotation || 0));
+      node.scale.setScalar(scale);
+      body.mesh.add(node);
+
+      if (isLodGroup) {
+        obj.useOverride = false;
+        this.rs.addLod(obj);
+      } else {
+        this.rs.addLodObject(obj, item.lodMode);
+      }
+      this._mountedLandmarks.push({ obj, node, isLodGroup });
+    }
+  }
+
   _clearActiveBody() {
+    if (this._mountedLandmarks && this._mountedLandmarks.length) {
+      for (const entry of this._mountedLandmarks) {
+        if (entry.isLodGroup) {
+          this.rs.removeLod(entry.obj);
+          if (entry.obj.lod0 && entry.obj.lod0.userData && entry.obj.lod0.userData.assetDispose) {
+            entry.obj.lod0.userData.assetDispose();
+          }
+          if (entry.obj.lod1 && entry.obj.lod1.userData && entry.obj.lod1.userData.assetDispose) {
+            entry.obj.lod1.userData.assetDispose();
+          }
+          if (entry.obj.dispose) entry.obj.dispose();
+        } else {
+          this.rs.removeLodObject(entry.obj);
+          if (entry.obj.userData && entry.obj.userData.assetDispose) {
+            entry.obj.userData.assetDispose();
+          }
+        }
+        if (entry.node && entry.node.parent) {
+          entry.node.parent.remove(entry.node);
+        }
+      }
+      this._mountedLandmarks = [];
+    }
     if (this._activeLod) {
       this.rs.removeLod(this._activeLod);
       this.rs.scene.remove(this._activeLod.root);
@@ -450,6 +656,7 @@ export class MossScene {
     this._currentBodyName = name;
     this._currentLevel = effectiveLevel;
     this._activeBody = body;
+    this._mountLandmarks(body, def);
 
     const lodGroup = this._buildPlanetLod(body, def);
     if (lodGroup) {
@@ -458,7 +665,7 @@ export class MossScene {
       this.rs.scene.add(lodGroup.root);
       if (this._menu) {
         this._menu.setLodBar({
-          visible: true,
+          visible: Boolean(this._lodBarOn),
           maxLod: lodGroup.maxLod,
           bands: lodGroup.bands,
           auto: this._lodAuto,

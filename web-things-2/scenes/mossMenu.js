@@ -56,6 +56,7 @@ export class MossMenu {
     this._buildDetailSection();
     this._buildLightSection();
     this._buildSecondarySection();
+    this._buildToolsSection();
     this._buildTopMenuControls();
     this._buildLodBar();
     this._bindPressFeedback();
@@ -602,6 +603,23 @@ export class MossMenu {
     });
   }
 
+  _buildToolsSection() {
+    const lodBarBtn = document.createElement('button');
+    lodBarBtn.type = 'button';
+    lodBarBtn.className = 'pd-etch-btn pd-etch-toggle';
+    lodBarBtn.textContent = 'LOD Bar';
+    lodBarBtn.addEventListener('click', () => {
+      this._onChange({ lodBarOn: !this._state.lodBarOn });
+    });
+    this._lodBarBtn = lodBarBtn;
+
+    this._toolsSection = this._createSection('Tools', {
+      min: [],
+      max: [lodBarBtn],
+      expanded: false,
+    });
+  }
+
   sync(state) {
     this._state = { ...this._state, ...state };
     const s = this._state;
@@ -609,6 +627,7 @@ export class MossMenu {
 
     if (this._pickerBtn) this._pickerBtn.classList.toggle('is-on', s.camMode === 'picker');
     if (this._backfillBtn) this._backfillBtn.classList.toggle('is-on', Boolean(s.backfillOn));
+    if (this._lodBarBtn) this._lodBarBtn.classList.toggle('is-on', Boolean(s.lodBarOn));
 
     if (this._objectSection && def) this._objectSection.setTitle(def.label);
     if (this._objectSelect && s.bodyName !== undefined) this._objectSelect.value = s.bodyName;

@@ -13,8 +13,8 @@ return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationB
 })();
 
 // --- web-things-2/version.js ---
-const APP_VERSION = 'v243';
-const APP_BUILD_TIME = 1798591598893;
+const APP_VERSION = 'v252';
+const APP_BUILD_TIME = 1798600546437;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -1472,638 +1472,6 @@ function redshiftSurfaceMatrixDir(center, normal, forwardDir, scale = 1, targetM
   return targetMat.compose(_RS_POS, _RS_QUAT, _RS_SCALE);
 }
 
-// --- redshift/index.js ---
-/**
- * Redshift — 3D layer on top of Pulsar + Quasar + Three.js.
- * Owns embed tile, Quasar + WebGLRenderer bootstrap, PerspectiveCamera with
- * major-axis FOV lock, explicit-pivot manual orbit/pan/zoom camera, optional
- * default lighting/ground, right-side touch-locked HUD, and lifecycle cleanup.
- */
-
-
-const REDSHIFT_DEFAULT_FOV_DEG = 50;
-const REDSHIFT_MIN_RADIUS = 1.2;
-const REDSHIFT_MAX_RADIUS = 40;
-const REDSHIFT_MAX_PITCH = (85 * Math.PI) / 180; // North/South pole lock
-
-function redshiftVerticalFov(fovDeg, aspect, fovAxis = 'major') {
-  const useHorizontal = fovAxis === 'minor' ? aspect < 1 : aspect > 1;
-  if (!useHorizontal) return fovDeg;
-  const halfRad = (fovDeg * Math.PI) / 360;
-  const halfVertRad = Math.atan(Math.tan(halfRad) / Math.max(1e-6, aspect));
-  return (halfVertRad * 360) / Math.PI;
-}
-
-function redshiftClamp(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
-}
-
-function redshiftToVec3(val, dx, dy, dz) {
-  if (val && typeof val.isVector3 === 'boolean' && val.isVector3) {
-    return val.clone();
-  }
-  if (Array.isArray(val) && val.length >= 3) {
-    return new THREE.Vector3(val[0], val[1], val[2]);
-  }
-  return new THREE.Vector3(dx, dy, dz);
-}
-class Redshift {
-  constructor(ctx, options = {}) {
-    this.ctx = ctx;
-    const isApp = ctx.pulsar.mode === 'app';
-    this.isEmbed = !isApp;
-
-    const background = options.background !== undefined ? options.background : '#132347';
-    const embedText = options.embedText !== undefined ? options.embedText : '3D scene';
-    this._version = options.version !== undefined ? options.version : '';
-    this._buildTime = options.buildTime !== undefined ? options.buildTime : null;
-    this._majorFovDeg = options.fov !== undefined ? options.fov : REDSHIFT_DEFAULT_FOV_DEG;
-    this._fovAxis = options.fovAxis === 'minor' ? 'minor' : 'major';
-    this._minRadius = options.minRadius !== undefined ? options.minRadius : REDSHIFT_MIN_RADIUS;
-    this._maxRadius = options.maxRadius !== undefined ? options.maxRadius : REDSHIFT_MAX_RADIUS;
-    this._maxPitch = options.maxPitch !== undefined ? options.maxPitch : REDSHIFT_MAX_PITCH;
-    this._manualCamera = options.manualCamera !== undefined ? options.manualCamera : true;
-    this.cameraMode = options.cameraMode === 'pov' ? 'pov' : 'orbit';
-    this.povPos = new THREE.Vector3();
-    this.povUp = new THREE.Vector3(0, 1, 0);
-    this.povLookDir = new THREE.Vector3(0, 0, -1);
-    this._povPendingYaw = 0;
-    this._povPendingPitch = 0;
-    this._povRight = new THREE.Vector3();
-    this._povTarget = new THREE.Vector3();
-    this._povQuat = new THREE.Quaternion();
-
-    this.q = null;
-    this.renderer = null;
-    this._webglError = null;
-    this.scene = null;
-    this.camera = null;
-    this.ambientLight = null;
-    this.dirLight = null;
-    this.groundGeo = null;
-    this.groundMat = null;
-    this.ground = null;
-    this.grid = null;
-    this.hudEl = null;
-    this.controlsEl = null;
-    this.infoEl = null;
-
-    if (this.isEmbed) {
-      const tile = document.createElement('div');
-      tile.style.position = 'absolute';
-      tile.style.inset = '0';
-      tile.style.background = background;
-      tile.style.color = '#e5e7eb';
-      tile.style.display = 'flex';
-      tile.style.alignItems = 'center';
-      tile.style.justifyContent = 'center';
-      tile.style.padding = '12px 12px 38px';
-      tile.style.textAlign = 'center';
-      tile.style.fontSize = '13px';
-      tile.style.fontWeight = '600';
-      tile.textContent = embedText;
-      ctx.el.appendChild(tile);
-      return;
-    }
-
-    this.q = new Quasar(ctx.el, {
-      context: 'none',
-      shortEdge: 800,
-      interactive: true,
-      allowSecondaryButton: true,
-    });
-
-    try {
-      this.renderer = new THREE.WebGLRenderer({
-        canvas: this.q.canvas,
-        antialias: true,
-        alpha: false,
-      });
-    } catch (err1) {
-      try {
-        this.renderer = new THREE.WebGLRenderer({
-          canvas: this.q.canvas,
-          antialias: false,
-          alpha: false,
-        });
-      } catch (err2) {
-        const msg1 = err1 && err1.message ? err1.message : String(err1);
-        this._webglError = `WebGL failed: ${msg1}`;
-      }
-    }
-    if (this.renderer) {
-      this.renderer.setPixelRatio(1); // Quasar already sizes the backing buffer directly
-    }
-
-    this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(background);
-
-    const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
-    const near = options.near !== undefined ? options.near : 0.1;
-    const far = options.far !== undefined ? options.far : 100;
-    this.camera = new THREE.PerspectiveCamera(
-      redshiftVerticalFov(this._majorFovDeg, aspect, this._fovAxis),
-      aspect,
-      near,
-      far
-    );
-
-    // Explicit orbit pivot + spherical camera state
-    this._initTarget = redshiftToVec3(options.cameraTarget, 0, 1.0, 0);
-    const initPos = redshiftToVec3(options.cameraPos, 0, 3, 8);
-    this.lookAtTarget = this._initTarget.clone();
-    this.desiredTarget = this._initTarget.clone();
-    const initOffset = initPos.sub(this._initTarget);
-    this._initRadius = initOffset.length();
-    this._initYaw = Math.atan2(initOffset.x, initOffset.z);
-    this._initPitch = Math.asin(
-      redshiftClamp(initOffset.y / Math.max(1e-6, this._initRadius), -1, 1)
-    );
-    this.radius = this._initRadius;
-    this.yaw = this._initYaw;
-    this.pitch = this._initPitch;
-    this.desiredRadius = this._initRadius;
-    this.desiredYaw = this._initYaw;
-    this.desiredPitch = this._initPitch;
-
-    this._prevTouchCount = 0;
-    this._prevPinchDist = 0;
-    this._prevPinchX = 0;
-    this._prevPinchY = 0;
-    this._panRight = new THREE.Vector3();
-    this._panUp = new THREE.Vector3();
-    this._panForward = new THREE.Vector3();
-
-    this._applyCamera();
-
-    const defaultLighting = options.defaultLighting !== undefined ? options.defaultLighting : true;
-    if (defaultLighting) {
-      // Sky-blue ambient light
-      this.ambientLight = new THREE.AmbientLight(0x87ceeb, 0.55);
-      this.scene.add(this.ambientLight);
-
-      // Very bright near-white lemon directional light from over the right shoulder (+X, +Y, +Z)
-      this.dirLight = new THREE.DirectionalLight(0xfffde0, 1.8);
-      this.dirLight.position.set(4, 5, 4);
-      this.scene.add(this.dirLight);
-    }
-
-    const defaultGround = options.defaultGround !== undefined ? options.defaultGround : true;
-    if (defaultGround) {
-      const groundSize = options.groundSize !== undefined ? options.groundSize : 4;
-      // Light gray ground plane + 1-unit medium gray grid lines centered at origin
-      this.groundGeo = new THREE.PlaneGeometry(groundSize, groundSize);
-      this.groundMat = new THREE.MeshStandardMaterial({
-        color: 0xd4d4d8,
-        roughness: 0.9,
-        metalness: 0.0,
-      });
-      this.ground = new THREE.Mesh(this.groundGeo, this.groundMat);
-      this.ground.rotation.x = -Math.PI / 2;
-      this.scene.add(this.ground);
-
-      this.grid = new THREE.GridHelper(groundSize, groundSize, 0x6b7280, 0x6b7280);
-      this.grid.position.y = 0.002;
-      this.scene.add(this.grid);
-    }
-
-    this._lastW = 0;
-    this._lastH = 0;
-    this._lodGroups = [];
-    this._lodOverride = null;
-
-    const showHud = options.hud !== undefined ? options.hud : true;
-    if (isApp && showHud) {
-      const hud = document.createElement('div');
-      hud.className = 'pd-etch-hud';
-
-      // Bypass iPadOS WebKit double-tap-to-zoom on rapid HUD taps (iOS ignores user-scalable=no)
-      let activeTouchBtn = null;
-      const blockHudGesture = (ev) => {
-        ev.preventDefault();
-      };
-      hud.addEventListener(
-        'touchstart',
-        (ev) => {
-          if (ev.target && ev.target.closest && ev.target.closest('select, input[type="range"], [data-hud-scroll]')) {
-            activeTouchBtn = null;
-            return;
-          }
-          if (ev.touches.length === 1) {
-            const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
-            activeTouchBtn = btn && !btn.disabled ? btn : null;
-          } else {
-            activeTouchBtn = null;
-          }
-          ev.preventDefault();
-        },
-        { passive: false }
-      );
-      hud.addEventListener(
-        'touchend',
-        (ev) => {
-          if (ev.target && ev.target.closest && ev.target.closest('select, input[type="range"], [data-hud-scroll]')) {
-            activeTouchBtn = null;
-            return;
-          }
-          ev.preventDefault();
-          const btn = activeTouchBtn;
-          activeTouchBtn = null;
-          if (!btn || btn.disabled) return;
-          const t = ev.changedTouches && ev.changedTouches[0];
-          if (!t) return;
-          const hit = document.elementFromPoint(t.clientX, t.clientY);
-          if (hit && btn.contains(hit)) {
-            btn.click();
-          }
-        },
-        { passive: false }
-      );
-      hud.addEventListener(
-        'touchcancel',
-        () => {
-          activeTouchBtn = null;
-        },
-        { passive: false }
-      );
-      hud.addEventListener('dblclick', blockHudGesture, { passive: false });
-      hud.addEventListener('gesturestart', blockHudGesture, { passive: false });
-      hud.addEventListener('gesturechange', blockHudGesture, { passive: false });
-      hud.addEventListener('gestureend', blockHudGesture, { passive: false });
-
-      const navRow = document.createElement('div');
-      navRow.className = 'pd-etch-nav';
-
-      if (ctx.pulsar.previousName && ctx.pulsar.previousName !== ctx.pulsar.root) {
-        const menuBtn = document.createElement('button');
-        menuBtn.type = 'button';
-        menuBtn.className = 'pd-etch-btn';
-        menuBtn.textContent = 'Menu';
-        menuBtn.addEventListener('click', () => {
-          ctx.pulsar.home();
-        });
-        navRow.appendChild(menuBtn);
-      }
-
-      const backBtn = document.createElement('button');
-      backBtn.type = 'button';
-      backBtn.className = 'pd-etch-btn pd-etch-back';
-      backBtn.textContent = 'Back';
-      backBtn.addEventListener('click', () => {
-        ctx.pulsar.back();
-      });
-      navRow.appendChild(backBtn);
-      hud.appendChild(navRow);
-
-      // Slot for scene-specific buttons/steppers (display: contents preserves .pd-etch-hud flex gap)
-      this.controlsEl = document.createElement('div');
-      this.controlsEl.style.display = 'contents';
-      hud.appendChild(this.controlsEl);
-
-      const showResetButtons = options.showResetButtons !== undefined ? options.showResetButtons : true;
-      if (showResetButtons) {
-        const resetLookBtn = document.createElement('button');
-        resetLookBtn.type = 'button';
-        resetLookBtn.className = 'pd-etch-btn';
-        resetLookBtn.textContent = 'Reset Look';
-        resetLookBtn.addEventListener('click', () => {
-          this.resetLook();
-        });
-        hud.appendChild(resetLookBtn);
-
-        const resetCamBtn = document.createElement('button');
-        resetCamBtn.type = 'button';
-        resetCamBtn.className = 'pd-etch-btn';
-        resetCamBtn.textContent = 'Reset Cam';
-        resetCamBtn.addEventListener('click', () => {
-          this.resetCamera();
-        });
-        hud.appendChild(resetCamBtn);
-      }
-
-      const showInfo = options.showInfo !== undefined ? options.showInfo : true;
-      if (showInfo) {
-        this.infoEl = document.createElement('pre');
-        this.infoEl.className = 'pd-etch-info';
-        hud.appendChild(this.infoEl);
-      }
-
-      this.hudEl = hud;
-      ctx.el.appendChild(hud);
-    }
-  }
-
-  addControl(el) {
-    if (this.controlsEl && el) {
-      this.controlsEl.appendChild(el);
-    }
-    return el;
-  }
-
-  addLod(group) {
-    if (group && !this._lodGroups.includes(group)) {
-      this._lodGroups.push(group);
-    }
-    return group;
-  }
-
-  removeLod(group) {
-    const idx = this._lodGroups.indexOf(group);
-    if (idx !== -1) this._lodGroups.splice(idx, 1);
-  }
-
-  setLodOverride(t) {
-    this._lodOverride = (t === null || t === undefined) ? null : Number(t);
-  }
-
-  resetLook() {
-    if (this.isEmbed) return;
-    this.desiredTarget.copy(this._initTarget);
-  }
-
-  resetCamera() {
-    if (this.isEmbed) return;
-    // Normalize current yaw so reset takes the shortest angular path
-    const twoPi = Math.PI * 2;
-    const delta = ((((this.yaw - this._initYaw + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
-    this.yaw = this._initYaw + delta;
-    this.desiredTarget.copy(this._initTarget);
-    this.desiredRadius = this._initRadius;
-    this.desiredYaw = this._initYaw;
-    this.desiredPitch = this._initPitch;
-  }
-
-  _panByLogical(dx, dy) {
-    const lh = Math.max(1, this.q.logicalHeight || 800);
-    const vFovRad = (this.camera.fov * Math.PI) / 180;
-    const worldPerLogical = (2 * this.desiredRadius * Math.tan(vFovRad / 2)) / lh;
-
-    this._panForward.subVectors(this.lookAtTarget, this.camera.position).normalize();
-    this._panRight.crossVectors(this._panForward, this.camera.up).normalize();
-    this._panUp.crossVectors(this._panRight, this._panForward).normalize();
-
-    this.desiredTarget.addScaledVector(this._panRight, -dx * worldPerLogical);
-    this.desiredTarget.addScaledVector(this._panUp, dy * worldPerLogical);
-  }
-
-  _updateManualCamera(touch, dt) {
-    // 1. Mouse wheel zoom
-    if (touch.wheelY) {
-      this.desiredRadius = redshiftClamp(
-        this.desiredRadius * Math.exp(touch.wheelY * 0.0012),
-        this._minRadius,
-        this._maxRadius
-      );
-    }
-
-    const fingers = touch.fingers;
-    const count = fingers.length;
-
-    if (count === 1) {
-      const f = fingers[0];
-      // Skip 1 frame when transitioning down from 2 fingers so lifting a pinch finger never snaps
-      if (!f.justDown && this._prevTouchCount === 1) {
-        const isPan = f.type === 'mouse' && (f.button === 2 || f.shiftKey);
-        if (isPan) {
-          this._panByLogical(f.dx, f.dy);
-        } else {
-          const orbitSpeed = 0.0055;
-          this.desiredYaw -= f.dx * orbitSpeed;
-          this.desiredPitch = redshiftClamp(
-            this.desiredPitch + f.dy * orbitSpeed,
-            -this._maxPitch,
-            this._maxPitch
-          );
-        }
-      }
-    } else if (count >= 2) {
-      const f0 = fingers[0];
-      const f1 = fingers[1];
-      const cx = (f0.x + f1.x) * 0.5;
-      const cy = (f0.y + f1.y) * 0.5;
-      const dist = Math.hypot(f1.x - f0.x, f1.y - f0.y);
-
-      if (this._prevTouchCount >= 2 && !f0.justDown && !f1.justDown) {
-        if (dist > 1 && this._prevPinchDist > 1) {
-          this.desiredRadius = redshiftClamp(
-            this.desiredRadius * (this._prevPinchDist / dist),
-            this._minRadius,
-            this._maxRadius
-          );
-        }
-        this._panByLogical(cx - this._prevPinchX, cy - this._prevPinchY);
-      }
-
-      this._prevPinchDist = dist;
-      this._prevPinchX = cx;
-      this._prevPinchY = cy;
-    }
-
-    this._prevTouchCount = count;
-
-    // Smooth exponential damping toward desired spherical state (zero-jolt ready)
-    const damp = 1 - Math.exp(-16 * dt);
-    this.yaw += (this.desiredYaw - this.yaw) * damp;
-    this.pitch += (this.desiredPitch - this.pitch) * damp;
-    this.radius += (this.desiredRadius - this.radius) * damp;
-    this.lookAtTarget.lerp(this.desiredTarget, damp);
-
-    this._applyCamera();
-  }
-
-  _applyCamera() {
-    const cosP = Math.cos(this.pitch);
-    this.camera.position.set(
-      this.lookAtTarget.x + this.radius * cosP * Math.sin(this.yaw),
-      this.lookAtTarget.y + this.radius * Math.sin(this.pitch),
-      this.lookAtTarget.z + this.radius * cosP * Math.cos(this.yaw)
-    );
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(this.lookAtTarget);
-  }
-
-  setCameraMode(mode) {
-    this.cameraMode = mode === 'pov' ? 'pov' : 'orbit';
-    this._povPendingYaw = 0;
-    this._povPendingPitch = 0;
-    this._prevTouchCount = 0;
-    if (this.cameraMode === 'orbit' && this.camera) {
-      this.camera.up.set(0, 1, 0);
-    }
-  }
-
-  setPov(pos, up, lookDir) {
-    if (pos) this.povPos.copy(pos);
-    if (up) this.povUp.copy(up).normalize();
-    if (lookDir) this.povLookDir.copy(lookDir).normalize();
-    this._povPendingYaw = 0;
-    this._povPendingPitch = 0;
-    this._applyPovCamera();
-  }
-
-  _updatePovCamera(touch, dt) {
-    const fingers = touch.fingers;
-    const count = fingers.length;
-    if (count === 1) {
-      const f = fingers[0];
-      if (!f.justDown && this._prevTouchCount === 1) {
-        const lh = Math.max(1, this.q.logicalHeight);
-        const vFovRad = (this.camera.fov * Math.PI) / 180;
-        const radPerLogical = vFovRad / lh;
-        this._povPendingYaw += f.dx * radPerLogical;
-        this._povPendingPitch += f.dy * radPerLogical;
-      }
-    }
-    this._prevTouchCount = count;
-
-    const damp = 1 - Math.exp(-16 * dt);
-    const stepYaw = this._povPendingYaw * damp;
-    const stepPitch = this._povPendingPitch * damp;
-    this._povPendingYaw -= stepYaw;
-    this._povPendingPitch -= stepPitch;
-
-    if (this.povUp.lengthSq() > 1e-8) this.povUp.normalize();
-    if (this.povLookDir.lengthSq() > 1e-8) this.povLookDir.normalize();
-
-    if (Math.abs(stepYaw) > 1e-7) {
-      this._povQuat.setFromAxisAngle(this.povUp, stepYaw);
-      this.povLookDir.applyQuaternion(this._povQuat).normalize();
-    }
-
-    if (Math.abs(stepPitch) > 1e-7) {
-      this._povRight.crossVectors(this.povLookDir, this.povUp);
-      if (this._povRight.lengthSq() > 1e-6) {
-        this._povRight.normalize();
-        const curSin = redshiftClamp(this.povLookDir.dot(this.povUp), -1, 1);
-        const curPitch = Math.asin(curSin);
-        const nextPitch = redshiftClamp(curPitch + stepPitch, -this._maxPitch, this._maxPitch);
-        const actualStep = nextPitch - curPitch;
-        if (Math.abs(actualStep) > 1e-7) {
-          this._povQuat.setFromAxisAngle(this._povRight, actualStep);
-          this.povLookDir.applyQuaternion(this._povQuat).normalize();
-        }
-      }
-    }
-
-    this._applyPovCamera();
-  }
-
-  _applyPovCamera() {
-    this.camera.position.copy(this.povPos);
-    this.camera.up.copy(this.povUp);
-    this._povTarget.copy(this.povPos).addScaledVector(this.povLookDir, 10.0);
-    this.lookAtTarget.copy(this._povTarget);
-    this.camera.lookAt(this._povTarget);
-  }
-
-  frame(dt, { onUpdate, infoLines } = {}) {
-    if (this.isEmbed) return;
-    const touch = this.q.frame();
-
-    if (!this.renderer) {
-      if (this.infoEl) {
-        this.infoEl.textContent = this._webglError || 'WebGL unavailable';
-      }
-      return;
-    }
-
-    try {
-      const w = this.q.width;
-      const h = this.q.height;
-      if (w !== this._lastW || h !== this._lastH) {
-        this._lastW = w;
-        this._lastH = h;
-        const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
-        this.renderer.setSize(w, h, false);
-        this.camera.aspect = aspect;
-        this.camera.fov = redshiftVerticalFov(this._majorFovDeg, aspect, this._fovAxis);
-        this.camera.updateProjectionMatrix();
-      }
-
-      if (onUpdate) {
-        onUpdate(dt, touch);
-      }
-
-      if (this.ctx.pulsar.mode === 'app' && this._manualCamera) {
-        if (this.cameraMode === 'pov') {
-          this._updatePovCamera(touch, dt);
-        } else {
-          this._updateManualCamera(touch, dt);
-        }
-      }
-
-      if (this._lodGroups && this._lodGroups.length > 0) {
-        const vh = Math.max(1, (this.q && this.q.logicalHeight) || this._lastH || 1);
-        for (let i = 0; i < this._lodGroups.length; i++) {
-          this._lodGroups[i].update(this.camera, vh, this._lodOverride);
-        }
-      }
-
-      this.renderer.render(this.scene, this.camera);
-
-      if (this.infoEl) {
-        const p = this.camera.position;
-        const t = this.lookAtTarget;
-        const lines = [];
-        if (this._version) {
-          lines.push(
-            this._buildTime != null
-              ? `${this._version} - ${formatTimeAgo(this._buildTime)}`
-              : String(this._version)
-          );
-        }
-        if (infoLines) {
-          if (Array.isArray(infoLines)) {
-            for (const line of infoLines) {
-              if (line != null && line !== '') lines.push(String(line));
-            }
-          } else if (typeof infoLines === 'string' && infoLines !== '') {
-            lines.push(infoLines);
-          }
-        }
-        lines.push(`pos:  ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`);
-        lines.push(`look: ${t.x.toFixed(1)}, ${t.y.toFixed(1)}, ${t.z.toFixed(1)}`);
-        this.infoEl.textContent = lines.join('\n');
-      }
-    } catch (err) {
-      if (this.infoEl) {
-        this.infoEl.textContent = `Draw error:\n${err && err.message ? err.message : String(err)}`;
-      }
-    }
-  }
-
-  destroy() {
-    if (this.groundGeo) {
-      this.groundGeo.dispose();
-      this.groundGeo = null;
-    }
-    if (this.groundMat) {
-      this.groundMat.dispose();
-      this.groundMat = null;
-    }
-    if (this.grid) {
-      this.grid.geometry.dispose();
-      if (Array.isArray(this.grid.material)) {
-        for (const m of this.grid.material) m.dispose();
-      } else if (this.grid.material) {
-        this.grid.material.dispose();
-      }
-      this.grid = null;
-    }
-    if (this.renderer) {
-      try {
-        this.renderer.forceContextLoss();
-      } catch (_) {}
-      this.renderer.dispose();
-      this.renderer = null;
-    }
-    if (this.q) {
-      this.q.destroy();
-      this.q = null;
-    }
-  }
-}
-
 // --- redshift/lod.js ---
 // ============================================================================
 // Redshift LOD — Lightweight 3-slot Level of Detail group (lod0, lod1, dot)
@@ -2113,6 +1481,63 @@ class Redshift {
 function lodSmoothstep(a, b, x) {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
+}
+const LOD_MODE = {
+  ALWAYS: 'always',
+  POP: 'pop',
+  FADE: 'fade',
+};
+const REDSHIFT_DEFAULT_LOD = {
+  defaultMode: LOD_MODE.POP,
+  popPx: 10,
+  fadeStartPx: 16,
+  fadeEndPx: 6,
+};
+
+const _lodObjPos = new THREE.Vector3();
+const _lodObjScale = new THREE.Vector3();
+
+function lodGetBoundingRadius(obj) {
+  if (obj.userData && typeof obj.userData.lodRadius === 'number') {
+    return obj.userData.lodRadius;
+  }
+  if (obj.geometry) {
+    if (!obj.geometry.boundingSphere) obj.geometry.computeBoundingSphere();
+    if (obj.geometry.boundingSphere) {
+      obj.getWorldScale(_lodObjScale);
+      const maxS = Math.max(_lodObjScale.x, _lodObjScale.y, _lodObjScale.z);
+      return obj.geometry.boundingSphere.radius * maxS;
+    }
+  }
+  return 1.0;
+}
+function lodUpdateObjectDefault(obj, camera, viewportHeight, defaults = REDSHIFT_DEFAULT_LOD, overrideT = null) {
+  if (!obj) return;
+  const mode = (obj.userData && obj.userData.lodMode) || defaults.defaultMode || LOD_MODE.POP;
+  if (mode === LOD_MODE.ALWAYS) {
+    obj.visible = true;
+    return;
+  }
+
+  obj.getWorldPosition(_lodObjPos);
+  const dist = Math.max(0.001, camera.position.distanceTo(_lodObjPos));
+  const fovRad = ((camera.fov || 50) * Math.PI) / 180;
+  const pxPerUnit = Math.max(1, viewportHeight) / (2 * dist * Math.tan(fovRad * 0.5));
+  const px = lodGetBoundingRadius(obj) * 2 * pxPerUnit;
+
+  if (mode === LOD_MODE.FADE) {
+    const startPx = defaults.fadeStartPx !== undefined ? defaults.fadeStartPx : 16;
+    const endPx = defaults.fadeEndPx !== undefined ? defaults.fadeEndPx : 6;
+    const a = overrideT !== null && overrideT !== undefined
+      ? 1 - lodSmoothstep(0.35, 0.9, overrideT)
+      : lodSmoothstep(endPx, startPx, px);
+    lodApplyAlpha(obj, a);
+    return;
+  }
+
+  // Default: POP
+  const popPx = defaults.popPx !== undefined ? defaults.popPx : 10;
+  obj.visible = overrideT !== null && overrideT !== undefined ? overrideT < 0.99 : px >= popPx;
 }
 
 function lodMakeDotTexture(glow = false) {
@@ -2407,6 +1832,723 @@ class LodGroup {
           for (const m of mats) m.dispose();
         }
       });
+    }
+  }
+}
+
+// --- redshift/registry.js ---
+// ============================================================================
+// Redshift Asset Registry — Unified string-keyed factory map for meshes,
+// MossBodies, minifigs, props, and LodGroup bundles.
+// ============================================================================
+class AssetRegistry {
+  constructor() {
+    this._factories = new Map();
+  }
+
+  register(name, factory) {
+    if (!name || typeof factory !== 'function') {
+      throw new Error(`Invalid asset registration: "${name}"`);
+    }
+    this._factories.set(name, factory);
+    return this;
+  }
+
+  has(name) {
+    return this._factories.has(name);
+  }
+
+  list() {
+    return Array.from(this._factories.keys());
+  }
+
+  spawn(name, opts = {}) {
+    const factory = this._factories.get(name);
+    if (!factory) {
+      throw new Error(`Unknown registered asset: "${name}"`);
+    }
+    const obj = factory(opts, this);
+    if (obj) {
+      if (obj.root && obj.root.userData) {
+        obj.root.userData.assetName = name;
+      } else if (obj.userData) {
+        obj.userData.assetName = name;
+      }
+    }
+    return obj;
+  }
+}
+
+const REDSHIFT_REGISTRY = new AssetRegistry();
+function registerAsset(name, factory) {
+  return REDSHIFT_REGISTRY.register(name, factory);
+}
+function hasAsset(name) {
+  return REDSHIFT_REGISTRY.has(name);
+}
+function listAssets() {
+  return REDSHIFT_REGISTRY.list();
+}
+function spawnAsset(name, opts = {}) {
+  return REDSHIFT_REGISTRY.spawn(name, opts);
+}
+
+// --- redshift/index.js ---
+/**
+ * Redshift — 3D layer on top of Pulsar + Quasar + Three.js.
+ * Owns embed tile, Quasar + WebGLRenderer bootstrap, PerspectiveCamera with
+ * major-axis FOV lock, explicit-pivot manual orbit/pan/zoom camera, optional
+ * default lighting/ground, right-side touch-locked HUD, and lifecycle cleanup.
+ */
+
+
+const REDSHIFT_DEFAULT_FOV_DEG = 50;
+const REDSHIFT_MIN_RADIUS = 1.2;
+const REDSHIFT_MAX_RADIUS = 40;
+const REDSHIFT_MAX_PITCH = (85 * Math.PI) / 180; // North/South pole lock
+
+function redshiftVerticalFov(fovDeg, aspect, fovAxis = 'major') {
+  const useHorizontal = fovAxis === 'minor' ? aspect < 1 : aspect > 1;
+  if (!useHorizontal) return fovDeg;
+  const halfRad = (fovDeg * Math.PI) / 360;
+  const halfVertRad = Math.atan(Math.tan(halfRad) / Math.max(1e-6, aspect));
+  return (halfVertRad * 360) / Math.PI;
+}
+
+function redshiftClamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function redshiftToVec3(val, dx, dy, dz) {
+  if (val && typeof val.isVector3 === 'boolean' && val.isVector3) {
+    return val.clone();
+  }
+  if (Array.isArray(val) && val.length >= 3) {
+    return new THREE.Vector3(val[0], val[1], val[2]);
+  }
+  return new THREE.Vector3(dx, dy, dz);
+}
+class Redshift {
+  constructor(ctx, options = {}) {
+    this.ctx = ctx;
+    const isApp = ctx.pulsar.mode === 'app';
+    this.isEmbed = !isApp;
+
+    const background = options.background !== undefined ? options.background : '#132347';
+    const embedText = options.embedText !== undefined ? options.embedText : '3D scene';
+    this._version = options.version !== undefined ? options.version : '';
+    this._buildTime = options.buildTime !== undefined ? options.buildTime : null;
+    this._majorFovDeg = options.fov !== undefined ? options.fov : REDSHIFT_DEFAULT_FOV_DEG;
+    this._fovAxis = options.fovAxis === 'minor' ? 'minor' : 'major';
+    this._minRadius = options.minRadius !== undefined ? options.minRadius : REDSHIFT_MIN_RADIUS;
+    this._maxRadius = options.maxRadius !== undefined ? options.maxRadius : REDSHIFT_MAX_RADIUS;
+    this._maxPitch = options.maxPitch !== undefined ? options.maxPitch : REDSHIFT_MAX_PITCH;
+    this._manualCamera = options.manualCamera !== undefined ? options.manualCamera : true;
+    this.cameraMode = options.cameraMode === 'pov' ? 'pov' : 'orbit';
+    this.povPos = new THREE.Vector3();
+    this.povUp = new THREE.Vector3(0, 1, 0);
+    this.povLookDir = new THREE.Vector3(0, 0, -1);
+    this._povPendingYaw = 0;
+    this._povPendingPitch = 0;
+    this._povRight = new THREE.Vector3();
+    this._povTarget = new THREE.Vector3();
+    this._povQuat = new THREE.Quaternion();
+
+    this.q = null;
+    this.renderer = null;
+    this._webglError = null;
+    this.scene = null;
+    this.camera = null;
+    this.ambientLight = null;
+    this.dirLight = null;
+    this.groundGeo = null;
+    this.groundMat = null;
+    this.ground = null;
+    this.grid = null;
+    this.hudEl = null;
+    this.controlsEl = null;
+    this.infoEl = null;
+
+    if (this.isEmbed) {
+      const tile = document.createElement('div');
+      tile.style.position = 'absolute';
+      tile.style.inset = '0';
+      tile.style.background = background;
+      tile.style.color = '#e5e7eb';
+      tile.style.display = 'flex';
+      tile.style.alignItems = 'center';
+      tile.style.justifyContent = 'center';
+      tile.style.padding = '12px 12px 38px';
+      tile.style.textAlign = 'center';
+      tile.style.fontSize = '13px';
+      tile.style.fontWeight = '600';
+      tile.textContent = embedText;
+      ctx.el.appendChild(tile);
+      return;
+    }
+
+    this.q = new Quasar(ctx.el, {
+      context: 'none',
+      shortEdge: 800,
+      interactive: true,
+      allowSecondaryButton: true,
+    });
+
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.q.canvas,
+        antialias: true,
+        alpha: false,
+      });
+    } catch (err1) {
+      try {
+        this.renderer = new THREE.WebGLRenderer({
+          canvas: this.q.canvas,
+          antialias: false,
+          alpha: false,
+        });
+      } catch (err2) {
+        const msg1 = err1 && err1.message ? err1.message : String(err1);
+        this._webglError = `WebGL failed: ${msg1}`;
+      }
+    }
+    if (this.renderer) {
+      this.renderer.setPixelRatio(1); // Quasar already sizes the backing buffer directly
+    }
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(background);
+
+    const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
+    const near = options.near !== undefined ? options.near : 0.1;
+    const far = options.far !== undefined ? options.far : 100;
+    this.camera = new THREE.PerspectiveCamera(
+      redshiftVerticalFov(this._majorFovDeg, aspect, this._fovAxis),
+      aspect,
+      near,
+      far
+    );
+
+    // Explicit orbit pivot + spherical camera state
+    this._initTarget = redshiftToVec3(options.cameraTarget, 0, 1.0, 0);
+    const initPos = redshiftToVec3(options.cameraPos, 0, 3, 8);
+    this.lookAtTarget = this._initTarget.clone();
+    this.desiredTarget = this._initTarget.clone();
+    const initOffset = initPos.sub(this._initTarget);
+    this._initRadius = initOffset.length();
+    this._initYaw = Math.atan2(initOffset.x, initOffset.z);
+    this._initPitch = Math.asin(
+      redshiftClamp(initOffset.y / Math.max(1e-6, this._initRadius), -1, 1)
+    );
+    this.radius = this._initRadius;
+    this.yaw = this._initYaw;
+    this.pitch = this._initPitch;
+    this.desiredRadius = this._initRadius;
+    this.desiredYaw = this._initYaw;
+    this.desiredPitch = this._initPitch;
+
+    this._prevTouchCount = 0;
+    this._prevPinchDist = 0;
+    this._prevPinchX = 0;
+    this._prevPinchY = 0;
+    this._panRight = new THREE.Vector3();
+    this._panUp = new THREE.Vector3();
+    this._panForward = new THREE.Vector3();
+
+    this._applyCamera();
+
+    const defaultLighting = options.defaultLighting !== undefined ? options.defaultLighting : true;
+    if (defaultLighting) {
+      // Sky-blue ambient light
+      this.ambientLight = new THREE.AmbientLight(0x87ceeb, 0.55);
+      this.scene.add(this.ambientLight);
+
+      // Very bright near-white lemon directional light from over the right shoulder (+X, +Y, +Z)
+      this.dirLight = new THREE.DirectionalLight(0xfffde0, 1.8);
+      this.dirLight.position.set(4, 5, 4);
+      this.scene.add(this.dirLight);
+    }
+
+    const defaultGround = options.defaultGround !== undefined ? options.defaultGround : true;
+    if (defaultGround) {
+      const groundSize = options.groundSize !== undefined ? options.groundSize : 4;
+      // Light gray ground plane + 1-unit medium gray grid lines centered at origin
+      this.groundGeo = new THREE.PlaneGeometry(groundSize, groundSize);
+      this.groundMat = new THREE.MeshStandardMaterial({
+        color: 0xd4d4d8,
+        roughness: 0.9,
+        metalness: 0.0,
+      });
+      this.ground = new THREE.Mesh(this.groundGeo, this.groundMat);
+      this.ground.rotation.x = -Math.PI / 2;
+      this.scene.add(this.ground);
+
+      this.grid = new THREE.GridHelper(groundSize, groundSize, 0x6b7280, 0x6b7280);
+      this.grid.position.y = 0.002;
+      this.scene.add(this.grid);
+    }
+
+    this._lastW = 0;
+    this._lastH = 0;
+    const lodOpt = options.lod || {};
+    this.lodDefaults = {
+      defaultMode: lodOpt.defaultMode || REDSHIFT_DEFAULT_LOD.defaultMode || LOD_MODE.POP,
+      popPx: lodOpt.popPx !== undefined ? lodOpt.popPx : REDSHIFT_DEFAULT_LOD.popPx,
+      fadeStartPx: lodOpt.fadeStartPx !== undefined ? lodOpt.fadeStartPx : REDSHIFT_DEFAULT_LOD.fadeStartPx,
+      fadeEndPx: lodOpt.fadeEndPx !== undefined ? lodOpt.fadeEndPx : REDSHIFT_DEFAULT_LOD.fadeEndPx,
+    };
+    this._lodGroups = [];
+    this._lodObjects = [];
+    this._lodOverride = null;
+
+    const showHud = options.hud !== undefined ? options.hud : true;
+    if (isApp && showHud) {
+      const hud = document.createElement('div');
+      hud.className = 'pd-etch-hud';
+
+      // Bypass iPadOS WebKit double-tap-to-zoom on rapid HUD taps (iOS ignores user-scalable=no)
+      let activeTouchBtn = null;
+      const blockHudGesture = (ev) => {
+        ev.preventDefault();
+      };
+      hud.addEventListener(
+        'touchstart',
+        (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('select, input[type="range"], [data-hud-scroll]')) {
+            activeTouchBtn = null;
+            return;
+          }
+          if (ev.touches.length === 1) {
+            const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+            activeTouchBtn = btn && !btn.disabled ? btn : null;
+          } else {
+            activeTouchBtn = null;
+          }
+          ev.preventDefault();
+        },
+        { passive: false }
+      );
+      hud.addEventListener(
+        'touchend',
+        (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('select, input[type="range"], [data-hud-scroll]')) {
+            activeTouchBtn = null;
+            return;
+          }
+          ev.preventDefault();
+          const btn = activeTouchBtn;
+          activeTouchBtn = null;
+          if (!btn || btn.disabled) return;
+          const t = ev.changedTouches && ev.changedTouches[0];
+          if (!t) return;
+          const hit = document.elementFromPoint(t.clientX, t.clientY);
+          if (hit && btn.contains(hit)) {
+            btn.click();
+          }
+        },
+        { passive: false }
+      );
+      hud.addEventListener(
+        'touchcancel',
+        () => {
+          activeTouchBtn = null;
+        },
+        { passive: false }
+      );
+      hud.addEventListener('dblclick', blockHudGesture, { passive: false });
+      hud.addEventListener('gesturestart', blockHudGesture, { passive: false });
+      hud.addEventListener('gesturechange', blockHudGesture, { passive: false });
+      hud.addEventListener('gestureend', blockHudGesture, { passive: false });
+
+      const navRow = document.createElement('div');
+      navRow.className = 'pd-etch-nav';
+
+      if (ctx.pulsar.previousName && ctx.pulsar.previousName !== ctx.pulsar.root) {
+        const menuBtn = document.createElement('button');
+        menuBtn.type = 'button';
+        menuBtn.className = 'pd-etch-btn';
+        menuBtn.textContent = 'Menu';
+        menuBtn.addEventListener('click', () => {
+          ctx.pulsar.home();
+        });
+        navRow.appendChild(menuBtn);
+      }
+
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'pd-etch-btn pd-etch-back';
+      backBtn.textContent = 'Back';
+      backBtn.addEventListener('click', () => {
+        ctx.pulsar.back();
+      });
+      navRow.appendChild(backBtn);
+      hud.appendChild(navRow);
+
+      // Slot for scene-specific buttons/steppers (display: contents preserves .pd-etch-hud flex gap)
+      this.controlsEl = document.createElement('div');
+      this.controlsEl.style.display = 'contents';
+      hud.appendChild(this.controlsEl);
+
+      const showResetButtons = options.showResetButtons !== undefined ? options.showResetButtons : true;
+      if (showResetButtons) {
+        const resetLookBtn = document.createElement('button');
+        resetLookBtn.type = 'button';
+        resetLookBtn.className = 'pd-etch-btn';
+        resetLookBtn.textContent = 'Reset Look';
+        resetLookBtn.addEventListener('click', () => {
+          this.resetLook();
+        });
+        hud.appendChild(resetLookBtn);
+
+        const resetCamBtn = document.createElement('button');
+        resetCamBtn.type = 'button';
+        resetCamBtn.className = 'pd-etch-btn';
+        resetCamBtn.textContent = 'Reset Cam';
+        resetCamBtn.addEventListener('click', () => {
+          this.resetCamera();
+        });
+        hud.appendChild(resetCamBtn);
+      }
+
+      const showInfo = options.showInfo !== undefined ? options.showInfo : true;
+      if (showInfo) {
+        this.infoEl = document.createElement('pre');
+        this.infoEl.className = 'pd-etch-info';
+        hud.appendChild(this.infoEl);
+      }
+
+      this.hudEl = hud;
+      ctx.el.appendChild(hud);
+    }
+  }
+
+  addControl(el) {
+    if (this.controlsEl && el) {
+      this.controlsEl.appendChild(el);
+    }
+    return el;
+  }
+
+  addLod(group) {
+    if (group && !this._lodGroups.includes(group)) {
+      this._lodGroups.push(group);
+    }
+    return group;
+  }
+
+  removeLod(group) {
+    const idx = this._lodGroups.indexOf(group);
+    if (idx !== -1) this._lodGroups.splice(idx, 1);
+  }
+
+  addLodObject(obj, mode) {
+    if (!obj) return obj;
+    if (mode !== undefined && mode !== null) {
+      obj.userData.lodMode = mode;
+    }
+    if (!this._lodObjects.includes(obj)) {
+      this._lodObjects.push(obj);
+    }
+    return obj;
+  }
+
+  removeLodObject(obj) {
+    const idx = this._lodObjects.indexOf(obj);
+    if (idx !== -1) this._lodObjects.splice(idx, 1);
+  }
+
+  setLodOverride(t) {
+    this._lodOverride = (t === null || t === undefined) ? null : Number(t);
+  }
+
+  resetLook() {
+    if (this.isEmbed) return;
+    this.desiredTarget.copy(this._initTarget);
+  }
+
+  resetCamera() {
+    if (this.isEmbed) return;
+    // Normalize current yaw so reset takes the shortest angular path
+    const twoPi = Math.PI * 2;
+    const delta = ((((this.yaw - this._initYaw + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
+    this.yaw = this._initYaw + delta;
+    this.desiredTarget.copy(this._initTarget);
+    this.desiredRadius = this._initRadius;
+    this.desiredYaw = this._initYaw;
+    this.desiredPitch = this._initPitch;
+  }
+
+  _panByLogical(dx, dy) {
+    const lh = Math.max(1, this.q.logicalHeight || 800);
+    const vFovRad = (this.camera.fov * Math.PI) / 180;
+    const worldPerLogical = (2 * this.desiredRadius * Math.tan(vFovRad / 2)) / lh;
+
+    this._panForward.subVectors(this.lookAtTarget, this.camera.position).normalize();
+    this._panRight.crossVectors(this._panForward, this.camera.up).normalize();
+    this._panUp.crossVectors(this._panRight, this._panForward).normalize();
+
+    this.desiredTarget.addScaledVector(this._panRight, -dx * worldPerLogical);
+    this.desiredTarget.addScaledVector(this._panUp, dy * worldPerLogical);
+  }
+
+  _updateManualCamera(touch, dt) {
+    // 1. Mouse wheel zoom
+    if (touch.wheelY) {
+      this.desiredRadius = redshiftClamp(
+        this.desiredRadius * Math.exp(touch.wheelY * 0.0012),
+        this._minRadius,
+        this._maxRadius
+      );
+    }
+
+    const fingers = touch.fingers;
+    const count = fingers.length;
+
+    if (count === 1) {
+      const f = fingers[0];
+      // Skip 1 frame when transitioning down from 2 fingers so lifting a pinch finger never snaps
+      if (!f.justDown && this._prevTouchCount === 1) {
+        const isPan = f.type === 'mouse' && (f.button === 2 || f.shiftKey);
+        if (isPan) {
+          this._panByLogical(f.dx, f.dy);
+        } else {
+          const orbitSpeed = 0.0055;
+          this.desiredYaw -= f.dx * orbitSpeed;
+          this.desiredPitch = redshiftClamp(
+            this.desiredPitch + f.dy * orbitSpeed,
+            -this._maxPitch,
+            this._maxPitch
+          );
+        }
+      }
+    } else if (count >= 2) {
+      const f0 = fingers[0];
+      const f1 = fingers[1];
+      const cx = (f0.x + f1.x) * 0.5;
+      const cy = (f0.y + f1.y) * 0.5;
+      const dist = Math.hypot(f1.x - f0.x, f1.y - f0.y);
+
+      if (this._prevTouchCount >= 2 && !f0.justDown && !f1.justDown) {
+        if (dist > 1 && this._prevPinchDist > 1) {
+          this.desiredRadius = redshiftClamp(
+            this.desiredRadius * (this._prevPinchDist / dist),
+            this._minRadius,
+            this._maxRadius
+          );
+        }
+        this._panByLogical(cx - this._prevPinchX, cy - this._prevPinchY);
+      }
+
+      this._prevPinchDist = dist;
+      this._prevPinchX = cx;
+      this._prevPinchY = cy;
+    }
+
+    this._prevTouchCount = count;
+
+    // Smooth exponential damping toward desired spherical state (zero-jolt ready)
+    const damp = 1 - Math.exp(-16 * dt);
+    this.yaw += (this.desiredYaw - this.yaw) * damp;
+    this.pitch += (this.desiredPitch - this.pitch) * damp;
+    this.radius += (this.desiredRadius - this.radius) * damp;
+    this.lookAtTarget.lerp(this.desiredTarget, damp);
+
+    this._applyCamera();
+  }
+
+  _applyCamera() {
+    const cosP = Math.cos(this.pitch);
+    this.camera.position.set(
+      this.lookAtTarget.x + this.radius * cosP * Math.sin(this.yaw),
+      this.lookAtTarget.y + this.radius * Math.sin(this.pitch),
+      this.lookAtTarget.z + this.radius * cosP * Math.cos(this.yaw)
+    );
+    this.camera.up.set(0, 1, 0);
+    this.camera.lookAt(this.lookAtTarget);
+  }
+
+  setCameraMode(mode) {
+    this.cameraMode = mode === 'pov' ? 'pov' : 'orbit';
+    this._povPendingYaw = 0;
+    this._povPendingPitch = 0;
+    this._prevTouchCount = 0;
+    if (this.cameraMode === 'orbit' && this.camera) {
+      this.camera.up.set(0, 1, 0);
+    }
+  }
+
+  setPov(pos, up, lookDir) {
+    if (pos) this.povPos.copy(pos);
+    if (up) this.povUp.copy(up).normalize();
+    if (lookDir) this.povLookDir.copy(lookDir).normalize();
+    this._povPendingYaw = 0;
+    this._povPendingPitch = 0;
+    this._applyPovCamera();
+  }
+
+  _updatePovCamera(touch, dt) {
+    const fingers = touch.fingers;
+    const count = fingers.length;
+    if (count === 1) {
+      const f = fingers[0];
+      if (!f.justDown && this._prevTouchCount === 1) {
+        const lh = Math.max(1, this.q.logicalHeight);
+        const vFovRad = (this.camera.fov * Math.PI) / 180;
+        const radPerLogical = vFovRad / lh;
+        this._povPendingYaw += f.dx * radPerLogical;
+        this._povPendingPitch += f.dy * radPerLogical;
+      }
+    }
+    this._prevTouchCount = count;
+
+    const damp = 1 - Math.exp(-16 * dt);
+    const stepYaw = this._povPendingYaw * damp;
+    const stepPitch = this._povPendingPitch * damp;
+    this._povPendingYaw -= stepYaw;
+    this._povPendingPitch -= stepPitch;
+
+    if (this.povUp.lengthSq() > 1e-8) this.povUp.normalize();
+    if (this.povLookDir.lengthSq() > 1e-8) this.povLookDir.normalize();
+
+    if (Math.abs(stepYaw) > 1e-7) {
+      this._povQuat.setFromAxisAngle(this.povUp, stepYaw);
+      this.povLookDir.applyQuaternion(this._povQuat).normalize();
+    }
+
+    if (Math.abs(stepPitch) > 1e-7) {
+      this._povRight.crossVectors(this.povLookDir, this.povUp);
+      if (this._povRight.lengthSq() > 1e-6) {
+        this._povRight.normalize();
+        const curSin = redshiftClamp(this.povLookDir.dot(this.povUp), -1, 1);
+        const curPitch = Math.asin(curSin);
+        const nextPitch = redshiftClamp(curPitch + stepPitch, -this._maxPitch, this._maxPitch);
+        const actualStep = nextPitch - curPitch;
+        if (Math.abs(actualStep) > 1e-7) {
+          this._povQuat.setFromAxisAngle(this._povRight, actualStep);
+          this.povLookDir.applyQuaternion(this._povQuat).normalize();
+        }
+      }
+    }
+
+    this._applyPovCamera();
+  }
+
+  _applyPovCamera() {
+    this.camera.position.copy(this.povPos);
+    this.camera.up.copy(this.povUp);
+    this._povTarget.copy(this.povPos).addScaledVector(this.povLookDir, 10.0);
+    this.lookAtTarget.copy(this._povTarget);
+    this.camera.lookAt(this._povTarget);
+  }
+
+  frame(dt, { onUpdate, infoLines } = {}) {
+    if (this.isEmbed) return;
+    const touch = this.q.frame();
+
+    if (!this.renderer) {
+      if (this.infoEl) {
+        this.infoEl.textContent = this._webglError || 'WebGL unavailable';
+      }
+      return;
+    }
+
+    try {
+      const w = this.q.width;
+      const h = this.q.height;
+      if (w !== this._lastW || h !== this._lastH) {
+        this._lastW = w;
+        this._lastH = h;
+        const aspect = this.q.cssWidth / Math.max(1, this.q.cssHeight);
+        this.renderer.setSize(w, h, false);
+        this.camera.aspect = aspect;
+        this.camera.fov = redshiftVerticalFov(this._majorFovDeg, aspect, this._fovAxis);
+        this.camera.updateProjectionMatrix();
+      }
+
+      if (this.ctx.pulsar.mode === 'app' && this._manualCamera && this.cameraMode !== 'pov') {
+        this._updateManualCamera(touch, dt);
+      }
+
+      if (onUpdate) {
+        onUpdate(dt, touch);
+      }
+
+      if (this.ctx.pulsar.mode === 'app' && this._manualCamera && this.cameraMode === 'pov') {
+        this._updatePovCamera(touch, dt);
+      }
+
+      if ((this._lodGroups && this._lodGroups.length > 0) || (this._lodObjects && this._lodObjects.length > 0)) {
+        const vh = Math.max(1, (this.q && this.q.logicalHeight) || this._lastH || 1);
+        for (let i = 0; i < this._lodGroups.length; i++) {
+          const g = this._lodGroups[i];
+          g.update(this.camera, vh, g.useOverride === false ? null : this._lodOverride);
+        }
+        for (let i = 0; i < this._lodObjects.length; i++) {
+          lodUpdateObjectDefault(this._lodObjects[i], this.camera, vh, this.lodDefaults, this._lodOverride);
+        }
+      }
+
+      this.renderer.render(this.scene, this.camera);
+
+      if (this.infoEl) {
+        const p = this.camera.position;
+        const t = this.lookAtTarget;
+        const lines = [];
+        if (this._version) {
+          lines.push(
+            this._buildTime != null
+              ? `${this._version} - ${formatTimeAgo(this._buildTime)}`
+              : String(this._version)
+          );
+        }
+        if (infoLines) {
+          if (Array.isArray(infoLines)) {
+            for (const line of infoLines) {
+              if (line != null && line !== '') lines.push(String(line));
+            }
+          } else if (typeof infoLines === 'string' && infoLines !== '') {
+            lines.push(infoLines);
+          }
+        }
+        lines.push(`pos:  ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`);
+        lines.push(`look: ${t.x.toFixed(1)}, ${t.y.toFixed(1)}, ${t.z.toFixed(1)}`);
+        this.infoEl.textContent = lines.join('\n');
+      }
+    } catch (err) {
+      if (this.infoEl) {
+        this.infoEl.textContent = `Draw error:\n${err && err.message ? err.message : String(err)}`;
+      }
+    }
+  }
+
+  destroy() {
+    if (this.groundGeo) {
+      this.groundGeo.dispose();
+      this.groundGeo = null;
+    }
+    if (this.groundMat) {
+      this.groundMat.dispose();
+      this.groundMat = null;
+    }
+    if (this.grid) {
+      this.grid.geometry.dispose();
+      if (Array.isArray(this.grid.material)) {
+        for (const m of this.grid.material) m.dispose();
+      } else if (this.grid.material) {
+        this.grid.material.dispose();
+      }
+      this.grid = null;
+    }
+    if (this.renderer) {
+      try {
+        this.renderer.forceContextLoss();
+      } catch (_) {}
+      this.renderer.dispose();
+      this.renderer = null;
+    }
+    if (this.q) {
+      this.q.destroy();
+      this.q = null;
     }
   }
 }
@@ -6520,6 +6662,568 @@ function worldBuildLabGeo(opts = {}) {
   return redshiftMergeColoredGeos(entries);
 }
 
+// --- redshift/kit/world/landmarks.js ---
+// ============================================================================
+// Redshift World Kit — Landmarks & Space Props
+// ============================================================================
+// Standalone merged vertex-colored BufferGeometries (base at y = 0, +Y up):
+//   - goldenGateHigh, goldenGateLow
+//   - retroRocketHigh, retroRocketLow
+//   - lunarLander
+//   - marsRover
+
+
+function pushBox(entries, w, h, d, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+  entries.push({
+    geo: new THREE.BoxGeometry(w, h, d),
+    color,
+    matrix: redshiftMat4(x, y, z, rx, ry, rz),
+  });
+}
+
+function pushCyl(entries, rt, rb, h, segs, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+  entries.push({
+    geo: new THREE.CylinderGeometry(rt, rb, h, segs),
+    color,
+    matrix: redshiftMat4(x, y, z, rx, ry, rz),
+  });
+}
+
+// Golden Gate Bridge — High Res (basic twin towers, deck, cables, suspenders)
+function worldBuildGoldenGateHighGeo() {
+  const entries = [];
+  const orange = 0xc0362c;
+  const darkOrange = 0x8f261f;
+  const deckCol = 0x52525b;
+  const pierCol = 0x9ca3af;
+  const cableCol = 0xd9483b;
+
+  const span = 4.2;
+  const towerX = 1.1;
+  const towerH = 2.15;
+  const deckY = 0.56;
+  const legZ = 0.22;
+
+  // Concrete piers
+  for (const sx of [-towerX, towerX]) {
+    pushBox(entries, 0.34, 0.24, 0.72, pierCol, sx, 0.12, 0);
+  }
+
+  // Twin towers (2 legs + 3 cross struts + top cap each)
+  for (const sx of [-towerX, towerX]) {
+    for (const sz of [-legZ, legZ]) {
+      pushBox(entries, 0.16, towerH, 0.14, orange, sx, towerH * 0.5, sz);
+    }
+    pushBox(entries, 0.14, 0.14, legZ * 2 + 0.08, darkOrange, sx, 1.10, 0);
+    pushBox(entries, 0.13, 0.13, legZ * 2 + 0.08, darkOrange, sx, 1.56, 0);
+    pushBox(entries, 0.15, 0.14, legZ * 2 + 0.10, orange, sx, 2.02, 0);
+  }
+
+  // Road deck + underside girder
+  pushBox(entries, span, 0.10, 0.52, deckCol, 0, deckY + 0.05, 0);
+  pushBox(entries, span, 0.08, 0.56, darkOrange, 0, deckY - 0.03, 0);
+
+  // Anchorages at ends
+  for (const sx of [-span * 0.5, span * 0.5]) {
+    pushBox(entries, 0.30, deckY, 0.60, pierCol, sx, deckY * 0.5, 0);
+  }
+
+  // Helper to place straight segment between two points
+  const addSeg = (x0, y0, z0, x1, y1, z1, thick, col) => {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dy, dz) || 0.001;
+    const midX = (x0 + x1) * 0.5;
+    const midY = (y0 + y1) * 0.5;
+    const midZ = (z0 + z1) * 0.5;
+    const rz = Math.atan2(dy, dx);
+    pushBox(entries, len, thick, thick, col, midX, midY, midZ, 0, 0, rz);
+  };
+
+  // Main catenary cables & vertical suspenders on both sides
+  const cableY = (x) => {
+    const ax = Math.abs(x);
+    if (ax <= towerX) {
+      const t = x / towerX;
+      return 0.78 + (towerH - 0.78) * (t * t);
+    }
+    const u = (ax - towerX) / (span * 0.5 - towerX);
+    return towerH - (towerH - (deckY + 0.10)) * Math.min(1, u);
+  };
+
+  for (const sz of [-legZ, legZ]) {
+    const steps = 12;
+    for (let i = 0; i < steps; i++) {
+      const x0 = -span * 0.5 + (span * i) / steps;
+      const x1 = -span * 0.5 + (span * (i + 1)) / steps;
+      addSeg(x0, cableY(x0), sz, x1, cableY(x1), sz, 0.045, cableCol);
+    }
+    for (let i = 1; i < steps; i++) {
+      const x = -span * 0.5 + (span * i) / steps;
+      if (Math.abs(Math.abs(x) - towerX) < 0.12) continue;
+      const cy = cableY(x);
+      const h = cy - (deckY + 0.08);
+      if (h > 0.08) {
+        pushBox(entries, 0.025, h, 0.025, orange, x, deckY + 0.08 + h * 0.5, sz);
+      }
+    }
+  }
+
+  return redshiftMergeColoredGeos(entries);
+}
+
+// Golden Gate Bridge — Low Res (simple 2-tower silhouette + deck)
+function worldBuildGoldenGateLowGeo() {
+  const entries = [];
+  const orange = 0xc0362c;
+  const deckCol = 0x52525b;
+  const span = 4.2;
+  const towerX = 1.1;
+  const towerH = 2.15;
+  const deckY = 0.56;
+
+  pushBox(entries, 0.22, towerH, 0.58, orange, -towerX, towerH * 0.5, 0);
+  pushBox(entries, 0.22, towerH, 0.58, orange, towerX, towerH * 0.5, 0);
+  pushBox(entries, span, 0.16, 0.54, deckCol, 0, deckY, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 1950s Ray Bradbury Retro Rocket — High Res
+function worldBuildRetroRocketHighGeo() {
+  const entries = [];
+  const silver = 0xd4d4d8;
+  const brightSilver = 0xf4f4f5;
+  const red = 0xc92a2a;
+  const darkMetal = 0x3f3f46;
+  const windowCol = 0x38bdf8;
+
+  // Engine nozzle at base
+  pushCyl(entries, 0.20, 0.30, 0.28, 10, darkMetal, 0, 0.14, 0);
+
+  // Lower tapered hull + mid fuselage + upper taper + nosecone
+  pushCyl(entries, 0.42, 0.26, 0.72, 12, silver, 0, 0.60, 0);
+  pushCyl(entries, 0.42, 0.42, 0.84, 12, brightSilver, 0, 1.38, 0);
+  pushCyl(entries, 0.43, 0.43, 0.14, 12, red, 0, 1.72, 0);
+  pushCyl(entries, 0.24, 0.42, 0.62, 12, silver, 0, 2.10, 0);
+  pushCyl(entries, 0.02, 0.24, 0.56, 12, red, 0, 2.69, 0);
+
+  // Nose needle spire
+  pushCyl(entries, 0.012, 0.028, 0.28, 8, brightSilver, 0, 3.10, 0);
+
+  // Porthole window (front +Z)
+  pushCyl(entries, 0.12, 0.12, 0.06, 10, darkMetal, 0, 1.38, 0.40, Math.PI * 0.5, 0, 0);
+  pushCyl(entries, 0.09, 0.09, 0.07, 10, windowCol, 0, 1.38, 0.41, Math.PI * 0.5, 0, 0);
+
+  // 3 swept retro fins
+  for (let i = 0; i < 3; i++) {
+    const ang = (i * Math.PI * 2) / 3;
+    const fx = Math.sin(ang);
+    const fz = Math.cos(ang);
+    pushBox(entries, 0.08, 0.85, 0.46, red, fx * 0.46, 0.54, fz * 0.46, 0, ang, 0);
+    pushBox(entries, 0.06, 0.52, 0.24, red, fx * 0.62, 0.26, fz * 0.62, 0, ang, 0);
+  }
+
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 1950s Ray Bradbury Retro Rocket — Low Res
+function worldBuildRetroRocketLowGeo() {
+  const entries = [];
+  const silver = 0xd4d4d8;
+  const red = 0xc92a2a;
+
+  pushCyl(entries, 0.40, 0.34, 1.85, 8, silver, 0, 0.925, 0);
+  pushCyl(entries, 0.02, 0.40, 0.85, 8, red, 0, 2.275, 0);
+  for (let i = 0; i < 3; i++) {
+    const ang = (i * Math.PI * 2) / 3;
+    pushBox(entries, 0.09, 0.72, 0.42, red, Math.sin(ang) * 0.44, 0.36, Math.cos(ang) * 0.44, 0, ang, 0);
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// Apollo Lunar Module (Tranquility Base) — Single LOD
+function worldBuildLunarLanderGeo() {
+  const entries = [];
+  const gold = 0xd4a017;
+  const darkGold = 0xa67c00;
+  const cabinCol = 0xcbd5e1;
+  const darkCol = 0x334155;
+  const legCol = 0x94a3b8;
+
+  // Octagonal gold-foil descent stage
+  pushCyl(entries, 0.58, 0.58, 0.44, 8, gold, 0, 0.62, 0);
+  pushCyl(entries, 0.24, 0.34, 0.22, 8, darkCol, 0, 0.30, 0); // descent engine bell
+
+  // 4 splayed landing legs + footpads
+  for (let i = 0; i < 4; i++) {
+    const ang = (i * Math.PI) / 2 + Math.PI / 4;
+    const dx = Math.sin(ang);
+    const dz = Math.cos(ang);
+    pushBox(entries, 0.06, 0.76, 0.06, legCol, dx * 0.68, 0.34, dz * 0.68, 0, ang, 0.55);
+    pushCyl(entries, 0.14, 0.16, 0.05, 8, darkGold, dx * 0.88, 0.025, dz * 0.88);
+  }
+
+  // Ascent stage cabin
+  pushBox(entries, 0.66, 0.52, 0.62, cabinCol, 0, 1.10, 0);
+  pushBox(entries, 0.38, 0.44, 0.22, cabinCol, 0, 1.08, 0.36); // forward porch/bay
+  pushBox(entries, 0.42, 0.05, 0.20, darkCol, 0, 0.85, 0.52); // porch lip
+  // Twin cockpit windows
+  pushBox(entries, 0.12, 0.12, 0.05, darkCol, -0.14, 1.18, 0.46);
+  pushBox(entries, 0.12, 0.12, 0.05, darkCol, 0.14, 1.18, 0.46);
+  // Top hatch & small comms dish
+  pushCyl(entries, 0.14, 0.14, 0.08, 8, darkCol, 0, 1.40, 0);
+  pushCyl(entries, 0.025, 0.025, 0.28, 6, legCol, 0.22, 1.50, -0.10);
+  pushCyl(entries, 0.16, 0.02, 0.08, 8, cabinCol, 0.22, 1.66, -0.10, Math.PI * 0.35, 0, 0);
+
+  return redshiftMergeColoredGeos(entries);
+}
+
+// Mars Rover — Single LOD
+function worldBuildMarsRoverGeo() {
+  const entries = [];
+  const bodyCol = 0xf1f5f9;
+  const gold = 0xd97706;
+  const wheelCol = 0x1e293b;
+  const metal = 0x64748b;
+  const lensCol = 0x0f172a;
+  const glassCol = 0x38bdf8;
+
+  // 6 wheels (3 per side) + suspension bars
+  for (const sx of [-0.46, 0.46]) {
+    for (const sz of [-0.48, 0.0, 0.48]) {
+      pushCyl(entries, 0.14, 0.14, 0.13, 10, wheelCol, sx, 0.14, sz, 0, 0, Math.PI * 0.5);
+    }
+    pushBox(entries, 0.06, 0.06, 1.0, metal, sx * 0.86, 0.26, 0);
+  }
+
+  // Chassis body + top deck + rear RTG power unit
+  pushBox(entries, 0.68, 0.28, 0.96, bodyCol, 0, 0.44, 0);
+  pushBox(entries, 0.72, 0.06, 1.0, gold, 0, 0.59, 0);
+  pushBox(entries, 0.28, 0.22, 0.32, metal, 0, 0.60, -0.58, 0.35, 0, 0);
+
+  // Camera mast & twin-lens head
+  pushCyl(entries, 0.045, 0.055, 0.58, 8, bodyCol, 0.14, 0.90, 0.28);
+  pushBox(entries, 0.28, 0.16, 0.18, bodyCol, 0.14, 1.22, 0.30);
+  pushCyl(entries, 0.055, 0.055, 0.06, 8, lensCol, 0.07, 1.22, 0.39, Math.PI * 0.5, 0, 0);
+  pushCyl(entries, 0.04, 0.04, 0.06, 8, glassCol, 0.21, 1.22, 0.39, Math.PI * 0.5, 0, 0);
+
+  // High-gain antenna dish
+  pushCyl(entries, 0.02, 0.02, 0.24, 6, metal, -0.20, 0.72, -0.18);
+  pushCyl(entries, 0.16, 0.02, 0.07, 8, bodyCol, -0.20, 0.86, -0.18, Math.PI * 0.25, 0, 0);
+
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 1. Statue of Liberty (New York)
+function worldBuildStatueOfLibertyGeo() {
+  const entries = [];
+  const base = 0x9ca3af;
+  const copper = 0x6ee7b7;
+  const darkCopper = 0x34d399;
+  const gold = 0xfbbf24;
+
+  pushBox(entries, 0.90, 0.24, 0.90, base, 0, 0.12, 0);
+  pushBox(entries, 0.62, 0.68, 0.62, base, 0, 0.58, 0);
+  pushCyl(entries, 0.16, 0.26, 1.05, 8, copper, 0, 1.44, 0); // robe
+  pushCyl(entries, 0.11, 0.11, 0.22, 8, copper, 0, 2.08, 0); // head
+  pushCyl(entries, 0.16, 0.11, 0.08, 7, darkCopper, 0, 2.20, 0); // crown
+  // Raised torch arm
+  pushBox(entries, 0.07, 0.54, 0.07, copper, 0.22, 2.16, 0.04, 0, 0, -0.22);
+  pushCyl(entries, 0.08, 0.04, 0.14, 6, gold, 0.30, 2.46, 0.04);
+  // Tablet arm
+  pushBox(entries, 0.14, 0.22, 0.06, darkCopper, -0.20, 1.78, 0.10, 0, 0.3, 0.2);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 2. Christ the Redeemer (Rio de Janeiro)
+function worldBuildChristRedeemerGeo() {
+  const entries = [];
+  const stone = 0xe5e7eb;
+  const base = 0x78716c;
+
+  pushBox(entries, 0.68, 0.42, 0.68, base, 0, 0.21, 0);
+  pushCyl(entries, 0.14, 0.22, 1.25, 8, stone, 0, 1.04, 0); // body/robe
+  pushBox(entries, 1.45, 0.14, 0.14, stone, 0, 1.54, 0); // outstretched arms
+  pushCyl(entries, 0.11, 0.11, 0.22, 8, stone, 0, 1.78, 0); // head
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 3. Big Ben (London)
+function worldBuildBigBenGeo() {
+  const entries = [];
+  const stone = 0xd6c7a1;
+  const roof = 0x334155;
+  const clock = 0xfef3c7;
+
+  pushBox(entries, 0.58, 2.10, 0.58, stone, 0, 1.05, 0);
+  pushBox(entries, 0.64, 0.10, 0.64, roof, 0, 1.72, 0);
+  // Clock faces
+  pushBox(entries, 0.34, 0.34, 0.62, clock, 0, 1.92, 0);
+  pushBox(entries, 0.62, 0.34, 0.34, clock, 0, 1.92, 0);
+  pushBox(entries, 0.64, 0.12, 0.64, roof, 0, 2.14, 0);
+  pushCyl(entries, 0.04, 0.36, 0.72, 4, roof, 0, 2.54, 0, 0, Math.PI * 0.25, 0);
+  pushCyl(entries, 0.015, 0.025, 0.28, 6, 0xf59e0b, 0, 2.98, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 4. Great Pyramids (Giza, Egypt)
+function worldBuildPyramidsGeo() {
+  const entries = [];
+  const sand = 0xd4a96a;
+  const darkSand = 0xb88b4a;
+
+  pushCyl(entries, 0.02, 0.92, 1.12, 4, sand, -0.35, 0.56, 0.10, 0, Math.PI * 0.25, 0);
+  pushCyl(entries, 0.02, 0.68, 0.86, 4, darkSand, 0.52, 0.43, -0.25, 0, Math.PI * 0.25, 0);
+  pushCyl(entries, 0.02, 0.36, 0.46, 4, sand, 0.22, 0.23, 0.58, 0, Math.PI * 0.25, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 5. Colosseum (Rome)
+function worldBuildColosseumGeo() {
+  const entries = [];
+  const stone = 0xd6c3a5;
+  const dark = 0x57534e;
+  const inner = 0x9a8c73;
+
+  const segs = 12;
+  for (let i = 0; i < segs; i++) {
+    const a = (i * Math.PI * 2) / segs;
+    const h = i < 7 ? 0.68 : 0.44; // iconic broken wall
+    const rx = Math.cos(a) * 0.92;
+    const rz = Math.sin(a) * 0.74;
+    pushBox(entries, 0.44, h, 0.20, stone, rx, h * 0.5, rz, 0, -a + Math.PI * 0.5, 0);
+    pushBox(entries, 0.20, 0.22, 0.24, dark, rx, 0.16, rz, 0, -a + Math.PI * 0.5, 0);
+  }
+  pushCyl(entries, 0.74, 0.74, 0.10, 12, inner, 0, 0.05, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 6. Great Wall of China
+function worldBuildGreatWallGeo() {
+  const entries = [];
+  const stone = 0xa8a29e;
+  const top = 0x78716c;
+
+  pushBox(entries, 2.60, 0.52, 0.36, stone, 0, 0.26, 0);
+  pushBox(entries, 2.62, 0.08, 0.40, top, 0, 0.54, 0);
+  // Crenellations
+  for (let x = -1.1; x <= 1.1; x += 0.36) {
+    pushBox(entries, 0.16, 0.12, 0.08, stone, x, 0.62, 0.16);
+    pushBox(entries, 0.16, 0.12, 0.08, stone, x, 0.62, -0.16);
+  }
+  // Watchtower
+  pushBox(entries, 0.62, 0.92, 0.56, stone, -0.45, 0.46, 0);
+  pushBox(entries, 0.68, 0.10, 0.62, top, -0.45, 0.95, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 7. Sydney Opera House (Sydney)
+function worldBuildSydneyOperaGeo() {
+  const entries = [];
+  const base = 0x94a3b8;
+  const shell = 0xf8fafc;
+
+  pushBox(entries, 2.10, 0.20, 1.10, base, 0, 0.10, 0);
+  const shells = [
+    { x: -0.60, h: 0.72, w: 0.52, z: 0.0 },
+    { x: -0.18, h: 0.98, w: 0.58, z: 0.04 },
+    { x:  0.26, h: 0.64, w: 0.48, z: -0.04 },
+    { x:  0.66, h: 0.52, w: 0.42, z: 0.06 },
+  ];
+  for (const s of shells) {
+    pushCyl(entries, 0.03, s.w * 0.6, s.h, 5, shell, s.x, 0.20 + s.h * 0.5, s.z, 0, 0, -0.28);
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 8. Eiffel Tower (Paris)
+function worldBuildEiffelTowerGeo() {
+  const entries = [];
+  const iron = 0x7c5a44;
+
+  // 4 splayed legs
+  for (const sx of [-0.42, 0.42]) {
+    for (const sz of [-0.42, 0.42]) {
+      pushBox(entries, 0.14, 1.10, 0.14, iron, sx, 0.52, sz, sz * 0.62, 0, -sx * 0.62);
+    }
+  }
+  // 2 decks + upper spire + needle
+  pushBox(entries, 0.78, 0.10, 0.78, iron, 0, 0.96, 0);
+  pushCyl(entries, 0.18, 0.34, 0.92, 4, iron, 0, 1.46, 0, 0, Math.PI * 0.25, 0);
+  pushBox(entries, 0.34, 0.08, 0.34, iron, 0, 1.92, 0);
+  pushCyl(entries, 0.04, 0.14, 0.88, 4, iron, 0, 2.38, 0, 0, Math.PI * 0.25, 0);
+  pushCyl(entries, 0.015, 0.03, 0.36, 6, iron, 0, 2.98, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 9. Taj Mahal (India)
+function worldBuildTajMahalGeo() {
+  const entries = [];
+  const marble = 0xf8fafc;
+  const trim = 0xe2e8f0;
+  const arch = 0x64748b;
+
+  pushBox(entries, 1.90, 0.14, 1.90, trim, 0, 0.07, 0);
+  // Main mausoleum + front arch
+  pushBox(entries, 1.05, 0.72, 1.05, marble, 0, 0.50, 0);
+  pushBox(entries, 0.36, 0.46, 1.08, arch, 0, 0.40, 0);
+  // Central onion dome + finial
+  pushCyl(entries, 0.26, 0.30, 0.28, 10, marble, 0, 0.98, 0);
+  pushCyl(entries, 0.02, 0.28, 0.42, 10, marble, 0, 1.32, 0);
+  pushCyl(entries, 0.015, 0.025, 0.20, 6, 0xfbbf24, 0, 1.62, 0);
+  // 4 corner minarets
+  for (const sx of [-0.78, 0.78]) {
+    for (const sz of [-0.78, 0.78]) {
+      pushCyl(entries, 0.055, 0.08, 1.02, 8, marble, sx, 0.65, sz);
+      pushCyl(entries, 0.02, 0.07, 0.16, 8, marble, sx, 1.24, sz);
+    }
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 10. Torii Gate (Japan)
+function worldBuildToriiGateGeo() {
+  const entries = [];
+  const red = 0xdc2626;
+  const dark = 0x1e293b;
+
+  pushCyl(entries, 0.09, 0.11, 1.48, 8, red, -0.58, 0.74, 0);
+  pushCyl(entries, 0.09, 0.11, 1.48, 8, red,  0.58, 0.74, 0);
+  pushCyl(entries, 0.13, 0.14, 0.18, 8, dark, -0.58, 0.09, 0);
+  pushCyl(entries, 0.13, 0.14, 0.18, 8, dark,  0.58, 0.09, 0);
+  // Lower beam (nuki) & top lintel (kasagi)
+  pushBox(entries, 1.56, 0.12, 0.14, red, 0, 1.18, 0);
+  pushBox(entries, 1.92, 0.16, 0.20, red, 0, 1.52, 0);
+  pushBox(entries, 2.02, 0.07, 0.24, dark, 0, 1.62, 0);
+  // Center plaque
+  pushBox(entries, 0.16, 0.24, 0.10, dark, 0, 1.35, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 11. Stonehenge (England)
+function worldBuildStonehengeGeo() {
+  const entries = [];
+  const stone = 0x9ca3af;
+  const dark = 0x6b7280;
+
+  const count = 6;
+  for (let i = 0; i < count; i++) {
+    const a = (i * Math.PI * 2) / count;
+    const x = Math.cos(a) * 0.78;
+    const z = Math.sin(a) * 0.78;
+    pushBox(entries, 0.22, 0.78, 0.16, i % 2 === 0 ? stone : dark, x, 0.39, z, 0, -a + Math.PI * 0.5, 0);
+    if (i < 4) {
+      const a2 = ((i + 0.5) * Math.PI * 2) / count;
+      pushBox(entries, 0.68, 0.14, 0.20, stone, Math.cos(a2) * 0.78, 0.84, Math.sin(a2) * 0.78, 0, -a2 + Math.PI * 0.5, 0);
+    }
+  }
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 12. Parthenon (Athens)
+function worldBuildParthenonGeo() {
+  const entries = [];
+  const marble = 0xe7e5e4;
+  const trim = 0xd6d3d1;
+
+  pushBox(entries, 1.75, 0.18, 1.05, trim, 0, 0.09, 0);
+  // Columns along front & back edges
+  for (let x = -0.72; x <= 0.73; x += 0.36) {
+    pushCyl(entries, 0.06, 0.07, 0.78, 8, marble, x, 0.57, 0.42);
+    pushCyl(entries, 0.06, 0.07, 0.78, 8, marble, x, 0.57, -0.42);
+  }
+  // Inner cella & entablature
+  pushBox(entries, 1.15, 0.68, 0.52, trim, 0, 0.52, 0);
+  pushBox(entries, 1.72, 0.14, 1.02, marble, 0, 1.03, 0);
+  // Low triangular pediment roof
+  pushBox(entries, 1.72, 0.16, 0.62, trim, 0, 1.15, 0.18, 0.32, 0, 0);
+  pushBox(entries, 1.72, 0.16, 0.62, trim, 0, 1.15, -0.18, -0.32, 0, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 13. Machu Picchu (Peru)
+function worldBuildMachuPicchuGeo() {
+  const entries = [];
+  const grass = 0x4d7c0f;
+  const stone = 0x9ca3af;
+  const peak = 0x57534e;
+
+  // Stepped terraces
+  pushBox(entries, 1.70, 0.24, 1.20, grass, 0, 0.12, 0);
+  pushBox(entries, 1.30, 0.24, 0.90, stone, -0.12, 0.36, 0.06);
+  pushBox(entries, 0.92, 0.24, 0.64, grass, -0.22, 0.60, 0.08);
+  // Huayna Picchu peak behind
+  pushCyl(entries, 0.16, 0.52, 1.35, 6, peak, 0.48, 0.78, -0.22);
+  // Tiny stone huts
+  pushBox(entries, 0.26, 0.18, 0.22, stone, -0.28, 0.81, 0.10);
+  pushBox(entries, 0.22, 0.16, 0.20, stone, 0.0, 0.57, 0.16);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 14. Burj Khalifa (Dubai)
+function worldBuildBurjKhalifaGeo() {
+  const entries = [];
+  const glass = 0x93c5fd;
+  const silver = 0xe2e8f0;
+
+  pushCyl(entries, 0.36, 0.46, 0.70, 6, glass, 0, 0.35, 0);
+  pushCyl(entries, 0.26, 0.34, 0.65, 6, silver, 0, 1.02, 0);
+  pushCyl(entries, 0.18, 0.24, 0.62, 6, glass, 0, 1.66, 0);
+  pushCyl(entries, 0.11, 0.16, 0.58, 6, silver, 0, 2.26, 0);
+  pushCyl(entries, 0.05, 0.09, 0.50, 6, glass, 0, 2.80, 0);
+  pushCyl(entries, 0.015, 0.03, 0.46, 6, silver, 0, 3.28, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 15. Empire State Building (New York)
+function worldBuildEmpireStateGeo() {
+  const entries = [];
+  const limestone = 0xd1d5db;
+  const accent = 0x9ca3af;
+
+  pushBox(entries, 0.92, 0.48, 0.64, accent, 0, 0.24, 0);
+  pushBox(entries, 0.66, 0.86, 0.52, limestone, 0, 0.91, 0);
+  pushBox(entries, 0.46, 0.84, 0.40, limestone, 0, 1.76, 0);
+  pushBox(entries, 0.30, 0.36, 0.28, accent, 0, 2.36, 0);
+  pushCyl(entries, 0.02, 0.07, 0.58, 8, 0xe5e7eb, 0, 2.83, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 16. Mount Everest (Nepal / Tibet)
+function worldBuildMountEverestGeo() {
+  const entries = [];
+  const rock = 0x57534e;
+  const darkRock = 0x44403c;
+  const snow = 0xf8fafc;
+  const ice = 0xe2e8f0;
+
+  // Broad dark rock base ridges
+  pushCyl(entries, 0.45, 1.35, 0.65, 6, darkRock, 0, 0.325, 0);
+  pushCyl(entries, 0.25, 0.85, 0.55, 5, rock, -0.45, 0.275, 0.20, 0, 0.4, 0.1);
+  pushCyl(entries, 0.20, 0.72, 0.48, 5, rock, 0.48, 0.24, -0.18, 0, -0.5, -0.1);
+  // Steep snow-capped summit pyramid
+  pushCyl(entries, 0.04, 0.62, 1.35, 5, snow, 0, 1.25, 0, 0, 0.2, 0);
+  pushCyl(entries, 0.03, 0.42, 0.95, 4, ice, -0.22, 0.95, 0.10, 0.08, 0.6, 0.12);
+  return redshiftMergeColoredGeos(entries);
+}
+
+// 17. Mount Kilimanjaro (Tanzania)
+function worldBuildMountKilimanjaroGeo() {
+  const entries = [];
+  const grass = 0x4d7c0f;
+  const rock = 0x57534e;
+  const snow = 0xf1f5f9;
+
+  // Wide volcanic slope + green foothill skirt
+  pushCyl(entries, 0.88, 1.35, 0.32, 8, grass, 0, 0.16, 0);
+  pushCyl(entries, 0.54, 0.92, 0.64, 8, rock, 0, 0.62, 0);
+  // Broad flat-topped snow cap (Kibo crater rim)
+  pushCyl(entries, 0.36, 0.56, 0.32, 8, snow, 0, 1.08, 0);
+  pushCyl(entries, 0.22, 0.32, 0.08, 8, rock, 0, 1.24, 0);
+  return redshiftMergeColoredGeos(entries);
+}
+
 // --- redshift/kit/world/index.js ---
 // ============================================================================
 // Redshift World Kit — Stable Public Facade (Flora, Terrain, Trees, Buildings)
@@ -6548,6 +7252,29 @@ const WORLD_PROP_BUILDERS = {
   hall: worldBuildHallGeo,
   niceHouse: worldBuildNiceHouseGeo,
   lab: worldBuildLabGeo,
+  goldenGateHigh: worldBuildGoldenGateHighGeo,
+  goldenGateLow: worldBuildGoldenGateLowGeo,
+  retroRocketHigh: worldBuildRetroRocketHighGeo,
+  retroRocketLow: worldBuildRetroRocketLowGeo,
+  lunarLander: worldBuildLunarLanderGeo,
+  marsRover: worldBuildMarsRoverGeo,
+  statueOfLiberty: worldBuildStatueOfLibertyGeo,
+  christRedeemer: worldBuildChristRedeemerGeo,
+  bigBen: worldBuildBigBenGeo,
+  pyramids: worldBuildPyramidsGeo,
+  colosseum: worldBuildColosseumGeo,
+  greatWall: worldBuildGreatWallGeo,
+  sydneyOpera: worldBuildSydneyOperaGeo,
+  eiffelTower: worldBuildEiffelTowerGeo,
+  tajMahal: worldBuildTajMahalGeo,
+  toriiGate: worldBuildToriiGateGeo,
+  stonehenge: worldBuildStonehengeGeo,
+  parthenon: worldBuildParthenonGeo,
+  machuPicchu: worldBuildMachuPicchuGeo,
+  burjKhalifa: worldBuildBurjKhalifaGeo,
+  empireState: worldBuildEmpireStateGeo,
+  mountEverest: worldBuildMountEverestGeo,
+  mountKilimanjaro: worldBuildMountKilimanjaroGeo,
 };
 function createWorldMaterial(disposables) {
   const mat = new THREE.MeshStandardMaterial({
@@ -12949,9 +13676,9 @@ class HavenScene {
       version: APP_VERSION,
       buildTime: APP_BUILD_TIME,
       background: '#523c0c', // dark goldenrod
-      cameraPos: [0, 20, 20],
-      cameraTarget: [0, 0.8, 0],
-      groundSize: 16,
+      cameraPos: [0, 26, 30],
+      cameraTarget: [0, 0.8, -1.0],
+      groundSize: 28,
       embedText: '3D world props',
     });
 
@@ -13030,6 +13757,35 @@ class HavenScene {
       { type: 'hall',      x: -4.5, z: -5.5 },
       { type: 'niceHouse', x: -0.5, z: -5.5 },
       { type: 'lab',       x:  3.5, z: -5.5 },
+
+      // Row 6 (z = +8.5): Landmarks & Space Props (separate models for inspection)
+      { type: 'goldenGateHigh',  x: -5.5, z: 8.5 },
+      { type: 'goldenGateLow',   x: -0.5, z: 8.5 },
+      { type: 'retroRocketHigh', x:  3.0, z: 8.5 },
+      { type: 'retroRocketLow',  x:  4.8, z: 8.5 },
+      { type: 'lunarLander',     x:  6.8, z: 8.5 },
+      { type: 'marsRover',       x:  8.8, z: 8.5 },
+
+      // Row 7 (z = -8.8): World Landmarks (Part 1)
+      { type: 'statueOfLiberty', x: -8.5, z: -8.8 },
+      { type: 'christRedeemer',  x: -6.0, z: -8.8 },
+      { type: 'bigBen',          x: -3.5, z: -8.8 },
+      { type: 'pyramids',        x: -1.0, z: -8.8 },
+      { type: 'colosseum',       x:  1.6, z: -8.8 },
+      { type: 'greatWall',       x:  4.8, z: -8.8 },
+      { type: 'sydneyOpera',     x:  8.2, z: -8.8 },
+
+      // Row 8 (z = -11.8): World Landmarks (Part 2)
+      { type: 'eiffelTower',     x: -8.2, z: -11.8 },
+      { type: 'tajMahal',        x: -5.6, z: -11.8 },
+      { type: 'toriiGate',       x: -2.9, z: -11.8 },
+      { type: 'stonehenge',      x: -0.3, z: -11.8 },
+      { type: 'parthenon',       x:  2.4, z: -11.8 },
+      { type: 'machuPicchu',     x:  5.0, z: -11.8 },
+      { type: 'burjKhalifa',      x:  7.4, z: -11.8 },
+      { type: 'empireState',      x:  9.5, z: -11.8 },
+      { type: 'mountEverest',     x: -11.0, z: -10.3 },
+      { type: 'mountKilimanjaro', x:  11.2, z: -10.3 },
     ];
 
     this._propCount = props.length;
@@ -13039,6 +13795,7 @@ class HavenScene {
       const mesh = new THREE.Mesh(geo, sharedMat);
       mesh.position.set(item.x, 0, item.z);
       this.rs.scene.add(mesh);
+      this.rs.addLodObject(mesh);
     }
   }
 
@@ -18368,6 +19125,27 @@ const MOSS_BODIES = {
       dotGlow: false,
       phased: true,
     },
+    landmarks: [
+      { asset: 'gg_lod', lat: 37.82, lon: -122.48, rotation: 90, snapToCenter: true },
+      { asset: 'rocket_lod', lat: 28.39, lon: -80.60, rotation: 0, snapToCenter: true },
+      { asset: 'statueOfLiberty', lat: 40.69, lon: -74.04, rotation: 0, snapToCenter: true },
+      { asset: 'christRedeemer', lat: -22.95, lon: -43.21, rotation: 0, snapToCenter: true },
+      { asset: 'bigBen', lat: 51.50, lon: -0.12, rotation: 0, snapToCenter: true },
+      { asset: 'pyramids', lat: 29.98, lon: 31.13, rotation: 0, snapToCenter: true },
+      { asset: 'colosseum', lat: 41.89, lon: 12.49, rotation: 0, snapToCenter: true },
+      { asset: 'greatWall', lat: 40.36, lon: 116.02, rotation: 0, snapToCenter: true },
+      { asset: 'sydneyOpera', lat: -33.86, lon: 151.22, rotation: 0, snapToCenter: true },
+      { asset: 'eiffelTower', lat: 48.86, lon: 2.29, rotation: 0, snapToCenter: true },
+      { asset: 'tajMahal', lat: 27.18, lon: 78.04, rotation: 0, snapToCenter: true },
+      { asset: 'toriiGate', lat: 34.30, lon: 132.32, rotation: 0, snapToCenter: true },
+      { asset: 'stonehenge', lat: 51.18, lon: -1.83, rotation: 0, snapToCenter: true },
+      { asset: 'parthenon', lat: 37.97, lon: 23.73, rotation: 0, snapToCenter: true },
+      { asset: 'machuPicchu', lat: -13.16, lon: -72.55, rotation: 0, snapToCenter: true },
+      { asset: 'burjKhalifa', lat: 25.20, lon: 55.27, rotation: 0, snapToCenter: true },
+      { asset: 'empireState', lat: 40.75, lon: -73.99, rotation: 0, snapToCenter: true },
+      { asset: 'mountEverest', lat: 27.99, lon: 86.93, rotation: 0, snapToCenter: true },
+      { asset: 'mountKilimanjaro', lat: -3.07, lon: 37.36, rotation: 0, snapToCenter: true },
+    ],
   },
   moon: {
     label: 'Moon',
@@ -18386,6 +19164,9 @@ const MOSS_BODIES = {
     edgeOpacity: 0.25,
     edgeScale: 1.0,
     secondary: 'none',
+    landmarks: [
+      { asset: 'lunarLander', lat: 0.67, lon: 23.47, rotation: 0, snapToCenter: true },
+    ],
   },
   mars: {
     label: 'Mars',
@@ -18404,6 +19185,9 @@ const MOSS_BODIES = {
     edgeOpacity: 0.26,
     edgeScale: 1.0,
     secondary: 'none',
+    landmarks: [
+      { asset: 'marsRover', lat: 18.38, lon: 77.58, rotation: 0, snapToCenter: true },
+    ],
   },
   phobos: {
     label: 'Phobos',
@@ -18984,6 +19768,7 @@ class MossMenu {
     this._buildDetailSection();
     this._buildLightSection();
     this._buildSecondarySection();
+    this._buildToolsSection();
     this._buildTopMenuControls();
     this._buildLodBar();
     this._bindPressFeedback();
@@ -19530,6 +20315,23 @@ class MossMenu {
     });
   }
 
+  _buildToolsSection() {
+    const lodBarBtn = document.createElement('button');
+    lodBarBtn.type = 'button';
+    lodBarBtn.className = 'pd-etch-btn pd-etch-toggle';
+    lodBarBtn.textContent = 'LOD Bar';
+    lodBarBtn.addEventListener('click', () => {
+      this._onChange({ lodBarOn: !this._state.lodBarOn });
+    });
+    this._lodBarBtn = lodBarBtn;
+
+    this._toolsSection = this._createSection('Tools', {
+      min: [],
+      max: [lodBarBtn],
+      expanded: false,
+    });
+  }
+
   sync(state) {
     this._state = { ...this._state, ...state };
     const s = this._state;
@@ -19537,6 +20339,7 @@ class MossMenu {
 
     if (this._pickerBtn) this._pickerBtn.classList.toggle('is-on', s.camMode === 'picker');
     if (this._backfillBtn) this._backfillBtn.classList.toggle('is-on', Boolean(s.backfillOn));
+    if (this._lodBarBtn) this._lodBarBtn.classList.toggle('is-on', Boolean(s.lodBarOn));
 
     if (this._objectSection && def) this._objectSection.setTitle(def.label);
     if (this._objectSelect && s.bodyName !== undefined) this._objectSelect.value = s.bodyName;
@@ -19643,6 +20446,8 @@ class MossMenu {
 
 
 
+
+
 const MOSS_SUN_LIGHT_POS = [30, 30, 30];
 const MOSS_SUN_DIR = new THREE.Vector3(
   MOSS_SUN_LIGHT_POS[0],
@@ -19719,20 +20524,110 @@ class MossScene {
     this._cloudSunsetOn = true;
     this._ringShadowOn = true;
 
-    const initialMenusVisible = Boolean(ctx.saved && ctx.saved.menusVisible);
+    this._menusVisible = Boolean(ctx.saved && ctx.saved.menusVisible);
+    this._lodBarOn = Boolean(ctx.saved && ctx.saved.lodBarVisible);
     this._menu = new MossMenu(this.rs, {
       bodies: MOSS_BODIES,
-      initialMenusVisible,
+      initialMenusVisible: this._menusVisible,
       onMenusToggle: (visible) => {
-        if (this.ctx && this.ctx.pulsar && this.ctx.pulsar.save) {
-          this.ctx.pulsar.save({ menusVisible: Boolean(visible) });
-        }
+        this._menusVisible = Boolean(visible);
+        this._savePrefs();
       },
       onChange: (patch) => this._handleMenuChange(patch),
       onAction: (action, value) => this._handleMenuAction(action, value),
     });
 
+    this._registerMossAssets();
     this._mountBody('earth');
+  }
+
+  _registerMossAssets() {
+    if (hasAsset('earth')) return;
+
+    // 1. Primitive LOD0 planetary bodies & their _lod bundles
+    for (const [key, def] of Object.entries(MOSS_BODIES)) {
+      registerAsset(key, (opts = {}) => new MossBody(def, {
+        sunDir: MOSS_SUN_DIR,
+        ...opts,
+      }));
+      if (def.lod) {
+        registerAsset(`${key}_lod`, (opts = {}) => {
+          const body = spawnAsset(key, opts);
+          return this._buildPlanetLod(body, def);
+        });
+      }
+    }
+
+    // 2. Landmark & space prop primitives (registered, not mounted yet)
+    const propNames = [
+      'goldenGateHigh',
+      'goldenGateLow',
+      'retroRocketHigh',
+      'retroRocketLow',
+      'lunarLander',
+      'marsRover',
+      'statueOfLiberty',
+      'christRedeemer',
+      'bigBen',
+      'pyramids',
+      'colosseum',
+      'greatWall',
+      'sydneyOpera',
+      'eiffelTower',
+      'tajMahal',
+      'toriiGate',
+      'stonehenge',
+      'parthenon',
+      'machuPicchu',
+      'burjKhalifa',
+      'empireState',
+      'mountEverest',
+      'mountKilimanjaro',
+    ];
+    for (const name of propNames) {
+      registerAsset(name, (opts = {}) => {
+        const geo = worldBuildPropGeo(name, opts);
+        const mat = opts.material || createWorldMaterial();
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.assetDispose = () => {
+          geo.dispose();
+          if (!opts.material) mat.dispose();
+        };
+        return mesh;
+      });
+    }
+
+    // 3. Landmark LOD bundles (registered, not mounted yet)
+    registerAsset('gg_lod', (opts = {}) => {
+      const lod0 = spawnAsset('goldenGateHigh', opts);
+      const lod1 = spawnAsset('goldenGateLow', opts);
+      return new LodGroup({
+        lod0,
+        lod1,
+        boundingRadius: opts.boundingRadius !== undefined ? opts.boundingRadius : 2.3,
+        thresholds: { lod1Px: 70, blend: 0.3, ...(opts.thresholds || {}) },
+      });
+    });
+
+    registerAsset('rocket_lod', (opts = {}) => {
+      const lod0 = spawnAsset('retroRocketHigh', opts);
+      const lod1 = spawnAsset('retroRocketLow', opts);
+      return new LodGroup({
+        lod0,
+        lod1,
+        boundingRadius: opts.boundingRadius !== undefined ? opts.boundingRadius : 1.7,
+        thresholds: { lod1Px: 55, blend: 0.3, ...(opts.thresholds || {}) },
+      });
+    });
+  }
+
+  _savePrefs() {
+    if (this.ctx && this.ctx.pulsar && this.ctx.pulsar.save) {
+      this.ctx.pulsar.save({
+        menusVisible: Boolean(this._menusVisible),
+        lodBarVisible: Boolean(this._lodBarOn),
+      });
+    }
   }
 
   _handleMenuChange(patch) {
@@ -19754,6 +20649,13 @@ class MossScene {
     if ('sunsetOn' in patch) this._sunsetOn = Boolean(patch.sunsetOn);
     if ('cloudSunsetOn' in patch) this._cloudSunsetOn = Boolean(patch.cloudSunsetOn);
     if ('ringShadowOn' in patch) this._ringShadowOn = Boolean(patch.ringShadowOn);
+    if ('lodBarOn' in patch) {
+      this._lodBarOn = Boolean(patch.lodBarOn);
+      this._savePrefs();
+      if (this._menu) {
+        this._menu.setLodBar({ visible: Boolean(this._activeLod && this._lodBarOn) });
+      }
+    }
     this._syncAllUi();
   }
 
@@ -19766,6 +20668,8 @@ class MossScene {
       this._cloudSunsetOn = true;
       this._ringShadowOn = true;
       this._lodAuto = true;
+      this._lodBarOn = false;
+      this._savePrefs();
       this.rs.setLodOverride(null);
       const curName = this._currentBodyName;
       const def = MOSS_BODIES[curName];
@@ -19822,6 +20726,7 @@ class MossScene {
       sunsetOn: this._sunsetOn,
       cloudSunsetOn: this._cloudSunsetOn,
       ringShadowOn: this._ringShadowOn,
+      lodBarOn: this._lodBarOn,
     };
   }
 
@@ -19988,7 +20893,111 @@ class MossScene {
     });
   }
 
+  _latLonToDir(latDeg, lonDeg) {
+    const latRad = (latDeg * Math.PI) / 180;
+    const lonRad = (lonDeg * Math.PI) / 180;
+    const cosLat = Math.cos(latRad);
+    return new THREE.Vector3(
+      cosLat * Math.sin(lonRad),
+      Math.sin(latRad),
+      cosLat * Math.cos(lonRad)
+    ).normalize();
+  }
+
+  _landmarkBasisQuat(normal, rotationDeg = 0) {
+    const up = normal.clone().normalize();
+    // +Z points due North along local tangent plane; fall back to prime meridian at poles
+    const refNorth = Math.abs(up.y) > 0.99
+      ? new THREE.Vector3(0, 0, 1)
+      : new THREE.Vector3(0, 1, 0);
+    const north = refNorth.clone().addScaledVector(up, -refNorth.dot(up)).normalize();
+    const xAxis = new THREE.Vector3().crossVectors(up, north).normalize();
+    const m = new THREE.Matrix4().makeBasis(xAxis, up, north);
+    const q = new THREE.Quaternion().setFromRotationMatrix(m);
+    if (rotationDeg) {
+      const qRot = new THREE.Quaternion().setFromAxisAngle(up, (-rotationDeg * Math.PI) / 180);
+      q.premultiply(qRot);
+    }
+    return q;
+  }
+
+  _mountLandmarks(body, def) {
+    this._mountedLandmarks = [];
+    if (!def.landmarks || !def.landmarks.length || !body || !body.faces) return;
+    const hexDiam = this._uniformHexDiameter(this._currentLevel, def.radius);
+    // Treat each hex diameter as a 2-meter ruler, then apply optional scale
+    const baseScale = hexDiam / 2.0;
+    const usedFaces = new Set();
+
+    for (const item of def.landmarks) {
+      let dir;
+      if (item.lat !== undefined && item.lon !== undefined) {
+        dir = this._latLonToDir(item.lat, item.lon);
+      } else if (item.dir) {
+        dir = new THREE.Vector3(item.dir[0], item.dir[1], item.dir[2]).normalize();
+      } else {
+        continue;
+      }
+
+      const face = this._findNearestFace(body.faces, dir);
+      if (!face) continue;
+      if (item.snapToCenter !== false) {
+        if (usedFaces.has(face.id)) continue;
+        usedFaces.add(face.id);
+      }
+
+      const normal = new THREE.Vector3(face.normal[0], face.normal[1], face.normal[2]).normalize();
+      const center = new THREE.Vector3(face.center[0], face.center[1], face.center[2]);
+      let pos = center;
+      if (item.snapToCenter === false) {
+        const denom = dir.dot(normal);
+        const t = Math.abs(denom) > 1e-5 ? center.dot(normal) / denom : center.length();
+        pos = dir.clone().multiplyScalar(t);
+      }
+
+      const obj = spawnAsset(item.asset);
+      const isLodGroup = Boolean(obj && obj.root && typeof obj.update === 'function');
+      const node = isLodGroup ? obj.root : obj;
+      const scale = baseScale * (item.scale !== undefined ? item.scale : 1.0);
+      node.position.copy(pos);
+      node.quaternion.copy(this._landmarkBasisQuat(normal, item.rotation || 0));
+      node.scale.setScalar(scale);
+      body.mesh.add(node);
+
+      if (isLodGroup) {
+        obj.useOverride = false;
+        this.rs.addLod(obj);
+      } else {
+        this.rs.addLodObject(obj, item.lodMode);
+      }
+      this._mountedLandmarks.push({ obj, node, isLodGroup });
+    }
+  }
+
   _clearActiveBody() {
+    if (this._mountedLandmarks && this._mountedLandmarks.length) {
+      for (const entry of this._mountedLandmarks) {
+        if (entry.isLodGroup) {
+          this.rs.removeLod(entry.obj);
+          if (entry.obj.lod0 && entry.obj.lod0.userData && entry.obj.lod0.userData.assetDispose) {
+            entry.obj.lod0.userData.assetDispose();
+          }
+          if (entry.obj.lod1 && entry.obj.lod1.userData && entry.obj.lod1.userData.assetDispose) {
+            entry.obj.lod1.userData.assetDispose();
+          }
+          if (entry.obj.dispose) entry.obj.dispose();
+        } else {
+          this.rs.removeLodObject(entry.obj);
+          if (entry.obj.userData && entry.obj.userData.assetDispose) {
+            entry.obj.userData.assetDispose();
+          }
+        }
+        if (entry.node && entry.node.parent) {
+          entry.node.parent.remove(entry.node);
+        }
+      }
+      this._mountedLandmarks = [];
+    }
     if (this._activeLod) {
       this.rs.removeLod(this._activeLod);
       this.rs.scene.remove(this._activeLod.root);
@@ -20083,6 +21092,7 @@ class MossScene {
     this._currentBodyName = name;
     this._currentLevel = effectiveLevel;
     this._activeBody = body;
+    this._mountLandmarks(body, def);
 
     const lodGroup = this._buildPlanetLod(body, def);
     if (lodGroup) {
@@ -20091,7 +21101,7 @@ class MossScene {
       this.rs.scene.add(lodGroup.root);
       if (this._menu) {
         this._menu.setLodBar({
-          visible: true,
+          visible: Boolean(this._lodBarOn),
           maxLod: lodGroup.maxLod,
           bands: lodGroup.bands,
           auto: this._lodAuto,

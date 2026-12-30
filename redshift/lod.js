@@ -9,6 +9,66 @@ function lodSmoothstep(a, b, x) {
   return t * t * (3 - 2 * t);
 }
 
+export const LOD_MODE = {
+  ALWAYS: 'always',
+  POP: 'pop',
+  FADE: 'fade',
+};
+
+export const REDSHIFT_DEFAULT_LOD = {
+  defaultMode: LOD_MODE.POP,
+  popPx: 10,
+  fadeStartPx: 16,
+  fadeEndPx: 6,
+};
+
+const _lodObjPos = new THREE.Vector3();
+const _lodObjScale = new THREE.Vector3();
+
+function lodGetBoundingRadius(obj) {
+  if (obj.userData && typeof obj.userData.lodRadius === 'number') {
+    return obj.userData.lodRadius;
+  }
+  if (obj.geometry) {
+    if (!obj.geometry.boundingSphere) obj.geometry.computeBoundingSphere();
+    if (obj.geometry.boundingSphere) {
+      obj.getWorldScale(_lodObjScale);
+      const maxS = Math.max(_lodObjScale.x, _lodObjScale.y, _lodObjScale.z);
+      return obj.geometry.boundingSphere.radius * maxS;
+    }
+  }
+  return 1.0;
+}
+
+export function lodUpdateObjectDefault(obj, camera, viewportHeight, defaults = REDSHIFT_DEFAULT_LOD, overrideT = null) {
+  if (!obj) return;
+  const mode = (obj.userData && obj.userData.lodMode) || defaults.defaultMode || LOD_MODE.POP;
+  if (mode === LOD_MODE.ALWAYS) {
+    obj.visible = true;
+    return;
+  }
+
+  obj.getWorldPosition(_lodObjPos);
+  const dist = Math.max(0.001, camera.position.distanceTo(_lodObjPos));
+  const fovRad = ((camera.fov || 50) * Math.PI) / 180;
+  const pxPerUnit = Math.max(1, viewportHeight) / (2 * dist * Math.tan(fovRad * 0.5));
+  const px = lodGetBoundingRadius(obj) * 2 * pxPerUnit;
+
+  if (mode === LOD_MODE.FADE) {
+    const startPx = defaults.fadeStartPx !== undefined ? defaults.fadeStartPx : 16;
+    const endPx = defaults.fadeEndPx !== undefined ? defaults.fadeEndPx : 6;
+    const a = overrideT !== null && overrideT !== undefined
+      ? 1 - lodSmoothstep(0.35, 0.9, overrideT)
+      : lodSmoothstep(endPx, startPx, px);
+    lodApplyAlpha(obj, a);
+    return;
+  }
+
+  // Default: POP
+  const popPx = defaults.popPx !== undefined ? defaults.popPx : 10;
+  obj.visible = overrideT !== null && overrideT !== undefined ? overrideT < 0.99 : px >= popPx;
+}
+
 function lodMakeDotTexture(glow = false) {
   const size = 64;
   const canvas = document.createElement('canvas');

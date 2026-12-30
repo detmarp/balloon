@@ -99,6 +99,27 @@ export const MOSS_BODIES = {
       dotGlow: false,
       phased: true,
     },
+    landmarks: [
+      { asset: 'gg_lod', lat: 37.82, lon: -122.48, rotation: 90, snapToCenter: true },
+      { asset: 'rocket_lod', lat: 28.39, lon: -80.60, rotation: 0, snapToCenter: true },
+      { asset: 'statueOfLiberty', lat: 40.69, lon: -74.04, rotation: 0, snapToCenter: true },
+      { asset: 'christRedeemer', lat: -22.95, lon: -43.21, rotation: 0, snapToCenter: true },
+      { asset: 'bigBen', lat: 51.50, lon: -0.12, rotation: 0, snapToCenter: true },
+      { asset: 'pyramids', lat: 29.98, lon: 31.13, rotation: 0, snapToCenter: true },
+      { asset: 'colosseum', lat: 41.89, lon: 12.49, rotation: 0, snapToCenter: true },
+      { asset: 'greatWall', lat: 40.36, lon: 116.02, rotation: 0, snapToCenter: true },
+      { asset: 'sydneyOpera', lat: -33.86, lon: 151.22, rotation: 0, snapToCenter: true },
+      { asset: 'eiffelTower', lat: 48.86, lon: 2.29, rotation: 0, snapToCenter: true },
+      { asset: 'tajMahal', lat: 27.18, lon: 78.04, rotation: 0, snapToCenter: true },
+      { asset: 'toriiGate', lat: 34.30, lon: 132.32, rotation: 0, snapToCenter: true },
+      { asset: 'stonehenge', lat: 51.18, lon: -1.83, rotation: 0, snapToCenter: true },
+      { asset: 'parthenon', lat: 37.97, lon: 23.73, rotation: 0, snapToCenter: true },
+      { asset: 'machuPicchu', lat: -13.16, lon: -72.55, rotation: 0, snapToCenter: true },
+      { asset: 'burjKhalifa', lat: 25.20, lon: 55.27, rotation: 0, snapToCenter: true },
+      { asset: 'empireState', lat: 40.75, lon: -73.99, rotation: 0, snapToCenter: true },
+      { asset: 'mountEverest', lat: 27.99, lon: 86.93, rotation: 0, snapToCenter: true },
+      { asset: 'mountKilimanjaro', lat: -3.07, lon: 37.36, rotation: 0, snapToCenter: true },
+    ],
   },
   moon: {
     label: 'Moon',
@@ -117,6 +138,9 @@ export const MOSS_BODIES = {
     edgeOpacity: 0.25,
     edgeScale: 1.0,
     secondary: 'none',
+    landmarks: [
+      { asset: 'lunarLander', lat: 0.67, lon: 23.47, rotation: 0, snapToCenter: true },
+    ],
   },
   mars: {
     label: 'Mars',
@@ -135,6 +159,9 @@ export const MOSS_BODIES = {
     edgeOpacity: 0.26,
     edgeScale: 1.0,
     secondary: 'none',
+    landmarks: [
+      { asset: 'marsRover', lat: 18.38, lon: 77.58, rotation: 0, snapToCenter: true },
+    ],
   },
   phobos: {
     label: 'Phobos',

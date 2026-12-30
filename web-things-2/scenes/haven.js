@@ -18,9 +18,9 @@ export class HavenScene {
       version: APP_VERSION,
       buildTime: APP_BUILD_TIME,
       background: '#523c0c', // dark goldenrod
-      cameraPos: [0, 20, 20],
-      cameraTarget: [0, 0.8, 0],
-      groundSize: 16,
+      cameraPos: [0, 26, 30],
+      cameraTarget: [0, 0.8, -1.0],
+      groundSize: 28,
       embedText: '3D world props',
     });
 
@@ -99,6 +99,35 @@ export class HavenScene {
       { type: 'hall',      x: -4.5, z: -5.5 },
       { type: 'niceHouse', x: -0.5, z: -5.5 },
       { type: 'lab',       x:  3.5, z: -5.5 },
+
+      // Row 6 (z = +8.5): Landmarks & Space Props (separate models for inspection)
+      { type: 'goldenGateHigh',  x: -5.5, z: 8.5 },
+      { type: 'goldenGateLow',   x: -0.5, z: 8.5 },
+      { type: 'retroRocketHigh', x:  3.0, z: 8.5 },
+      { type: 'retroRocketLow',  x:  4.8, z: 8.5 },
+      { type: 'lunarLander',     x:  6.8, z: 8.5 },
+      { type: 'marsRover',       x:  8.8, z: 8.5 },
+
+      // Row 7 (z = -8.8): World Landmarks (Part 1)
+      { type: 'statueOfLiberty', x: -8.5, z: -8.8 },
+      { type: 'christRedeemer',  x: -6.0, z: -8.8 },
+      { type: 'bigBen',          x: -3.5, z: -8.8 },
+      { type: 'pyramids',        x: -1.0, z: -8.8 },
+      { type: 'colosseum',       x:  1.6, z: -8.8 },
+      { type: 'greatWall',       x:  4.8, z: -8.8 },
+      { type: 'sydneyOpera',     x:  8.2, z: -8.8 },
+
+      // Row 8 (z = -11.8): World Landmarks (Part 2)
+      { type: 'eiffelTower',     x: -8.2, z: -11.8 },
+      { type: 'tajMahal',        x: -5.6, z: -11.8 },
+      { type: 'toriiGate',       x: -2.9, z: -11.8 },
+      { type: 'stonehenge',      x: -0.3, z: -11.8 },
+      { type: 'parthenon',       x:  2.4, z: -11.8 },
+      { type: 'machuPicchu',     x:  5.0, z: -11.8 },
+      { type: 'burjKhalifa',      x:  7.4, z: -11.8 },
+      { type: 'empireState',      x:  9.5, z: -11.8 },
+      { type: 'mountEverest',     x: -11.0, z: -10.3 },
+      { type: 'mountKilimanjaro', x:  11.2, z: -10.3 },
     ];
 
     this._propCount = props.length;
@@ -108,6 +137,7 @@ export class HavenScene {
       const mesh = new THREE.Mesh(geo, sharedMat);
       mesh.position.set(item.x, 0, item.z);
       this.rs.scene.add(mesh);
+      this.rs.addLodObject(mesh);
     }
   }
 
