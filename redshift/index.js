@@ -204,6 +204,8 @@ export class Redshift {
 
     this._lastW = 0;
     this._lastH = 0;
+    this._lodGroups = [];
+    this._lodOverride = null;
 
     const showHud = options.hud !== undefined ? options.hud : true;
     if (isApp && showHud) {
@@ -218,7 +220,7 @@ export class Redshift {
       hud.addEventListener(
         'touchstart',
         (ev) => {
-          if (ev.target && ev.target.closest && ev.target.closest('select, [data-hud-scroll]')) {
+          if (ev.target && ev.target.closest && ev.target.closest('select, input[type="range"], [data-hud-scroll]')) {
             activeTouchBtn = null;
             return;
           }
@@ -235,7 +237,7 @@ export class Redshift {
       hud.addEventListener(
         'touchend',
         (ev) => {
-          if (ev.target && ev.target.closest && ev.target.closest('select, [data-hud-scroll]')) {
+          if (ev.target && ev.target.closest && ev.target.closest('select, input[type="range"], [data-hud-scroll]')) {
             activeTouchBtn = null;
             return;
           }
@@ -331,6 +333,22 @@ export class Redshift {
       this.controlsEl.appendChild(el);
     }
     return el;
+  }
+
+  addLod(group) {
+    if (group && !this._lodGroups.includes(group)) {
+      this._lodGroups.push(group);
+    }
+    return group;
+  }
+
+  removeLod(group) {
+    const idx = this._lodGroups.indexOf(group);
+    if (idx !== -1) this._lodGroups.splice(idx, 1);
+  }
+
+  setLodOverride(t) {
+    this._lodOverride = (t === null || t === undefined) ? null : Number(t);
   }
 
   resetLook() {
@@ -546,6 +564,13 @@ export class Redshift {
           this._updatePovCamera(touch, dt);
         } else {
           this._updateManualCamera(touch, dt);
+        }
+      }
+
+      if (this._lodGroups && this._lodGroups.length > 0) {
+        const vh = Math.max(1, (this.q && this.q.logicalHeight) || this._lastH || 1);
+        for (let i = 0; i < this._lodGroups.length; i++) {
+          this._lodGroups[i].update(this.camera, vh, this._lodOverride);
         }
       }
 

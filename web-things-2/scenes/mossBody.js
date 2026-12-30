@@ -13,6 +13,67 @@ import {
 } from './mossShaders.js';
 
 export const MOSS_BODIES = {
+  sun: {
+    label: 'Sun',
+    level: 20,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 0,
+    base: 'solid',
+    detail: 'swirl',
+    light: 'emissive',
+    edges: true,
+    sunset: false,
+    solidColor: '#ffaa22',
+    bandFreq: 14.0,
+    edgeColor: '#7a1d05',
+    edgeOpacity: 0.35,
+    edgeScale: 1.0,
+    secondary: 'none',
+    lod: {
+      unlit: true,
+      lod1Color: '#ffd24d',
+      dotColor: '#ffe07a',
+      dotSizePx: 14,
+      dotGlow: true,
+    },
+  },
+  mercury: {
+    label: 'Mercury',
+    level: 14,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 180,
+    base: 'solid',
+    detail: 'craters',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#8c877f',
+    bandFreq: 14.0,
+    edgeColor: '#4b4844',
+    edgeOpacity: 0.28,
+    edgeScale: 1.0,
+    secondary: 'none',
+  },
+  venus: {
+    label: 'Venus',
+    level: 16,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 240,
+    base: 'bands',
+    detail: 'mottle',
+    light: 'lit',
+    edges: false,
+    sunset: true,
+    solidColor: '#d9b97e',
+    bandFreq: 6.0,
+    edgeColor: '#856b3d',
+    edgeOpacity: 0.25,
+    edgeScale: 1.0,
+    secondary: 'none',
+  },
   earth: {
     label: 'Earth',
     level: 25,
@@ -30,6 +91,14 @@ export const MOSS_BODIES = {
     edgeOpacity: 0.55,
     edgeScale: 1.0008,
     secondary: 'clouds',
+    lod: {
+      unlit: false,
+      lod1Color: '#3b82f6',
+      dotColor: '#93c5fd',
+      dotSizePx: 7,
+      dotGlow: false,
+      phased: true,
+    },
   },
   moon: {
     label: 'Moon',
@@ -49,6 +118,164 @@ export const MOSS_BODIES = {
     edgeScale: 1.0,
     secondary: 'none',
   },
+  mars: {
+    label: 'Mars',
+    level: 18,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 65,
+    base: 'solid',
+    detail: 'mottle',
+    light: 'lit',
+    edges: true,
+    sunset: true,
+    solidColor: '#c0623b',
+    bandFreq: 14.0,
+    edgeColor: '#69321b',
+    edgeOpacity: 0.26,
+    edgeScale: 1.0,
+    secondary: 'none',
+  },
+  phobos: {
+    label: 'Phobos',
+    level: 10,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 90,
+    base: 'solid',
+    detail: 'craters',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#786e65',
+    bandFreq: 14.0,
+    edgeColor: '#3d3732',
+    edgeOpacity: 0.32,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: {
+      stretch: [1.18, 0.86, 0.96],
+      lumpAmp: 0.09,
+      lumpFreq: 2.3,
+      lumpSeed: 1.7,
+      indents: [{ dir: [0.82, 0.25, 0.51], radius: 0.58, depth: 0.22 }],
+    },
+    lod: {
+      unlit: false,
+      lod1Color: '#786e65',
+      dot: false,
+    },
+  },
+  deimos: {
+    label: 'Deimos',
+    level: 9,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 120,
+    base: 'solid',
+    detail: 'craters',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#8d8074',
+    bandFreq: 14.0,
+    edgeColor: '#453e38',
+    edgeOpacity: 0.32,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: {
+      stretch: [1.14, 0.88, 0.98],
+      lumpAmp: 0.07,
+      lumpFreq: 2.0,
+      lumpSeed: 4.3,
+      indents: [{ dir: [-0.6, 0.4, 0.69], radius: 0.42, depth: 0.14 }],
+    },
+    lod: {
+      lod1: false,
+      dotColor: '#b8aa9d',
+      dotSizePx: 6,
+      dotGlow: false,
+      phased: true,
+    },
+  },
+  asteroid1: {
+    label: 'Asteroid 1',
+    level: 8,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 70,
+    base: 'solid',
+    detail: 'craters',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#6d6963',
+    bandFreq: 14.0,
+    edgeColor: '#363430',
+    edgeOpacity: 0.36,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: {
+      stretch: [1.28, 0.82, 0.92],
+      lumpAmp: 0.16,
+      lumpFreq: 2.6,
+      lumpSeed: 7.1,
+      indents: [
+        { dir: [0.3, -0.7, 0.64], radius: 0.48, depth: 0.18 },
+        { dir: [-0.8, 0.1, -0.58], radius: 0.4, depth: 0.14 },
+      ],
+    },
+    lod: {
+      lod1: false,
+      dot: false,
+      fadeOut: true,
+    },
+  },
+  asteroid2: {
+    label: 'Asteroid 2',
+    level: 9,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 85,
+    base: 'solid',
+    detail: 'mottle',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#5e5b56',
+    bandFreq: 14.0,
+    edgeColor: '#2e2c29',
+    edgeOpacity: 0.36,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: {
+      stretch: [1.45, 0.78, 0.78],
+      waistPinch: 0.46,
+      waistWidth: 0.36,
+      lumpAmp: 0.08,
+      lumpFreq: 2.8,
+      lumpSeed: 11.2,
+    },
+  },
+  jupiter: {
+    label: 'Jupiter',
+    level: 18,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 30,
+    base: 'bands',
+    detail: 'none',
+    light: 'lit',
+    edges: false,
+    sunset: false,
+    solidColor: '#c9a67d',
+    bandFreq: 18.0,
+    edgeColor: '#6b553d',
+    edgeOpacity: 0.24,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: { squishY: 0.935 },
+  },
   saturn: {
     label: 'Saturn',
     level: 16,
@@ -67,21 +294,59 @@ export const MOSS_BODIES = {
     edgeScale: 1.0,
     secondary: 'rings',
   },
-  sun: {
-    label: 'Sun',
-    level: 20,
+  uranus: {
+    label: 'Uranus',
+    level: 15,
     radius: 10.0,
     cameraRadius: null,
-    spinSeconds: 0,
+    spinSeconds: 50,
+    base: 'bands',
+    detail: 'none',
+    light: 'lit',
+    edges: false,
+    sunset: false,
+    solidColor: '#8FD3E0',
+    bandFreq: 5.0,
+    edgeColor: '#3f7682',
+    edgeOpacity: 0.24,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: { squishY: 0.975 },
+  },
+  neptune: {
+    label: 'Neptune',
+    level: 15,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 48,
+    base: 'bands',
+    detail: 'mottle',
+    light: 'lit',
+    edges: false,
+    sunset: false,
+    solidColor: '#3F6FD4',
+    bandFreq: 9.0,
+    edgeColor: '#213a73',
+    edgeOpacity: 0.24,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: { squishY: 0.98 },
+  },
+  pluto: {
+    label: 'Pluto',
+    level: 12,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 150,
     base: 'solid',
-    detail: 'swirl',
-    light: 'emissive',
+    detail: 'mottle',
+    light: 'lit',
     edges: true,
     sunset: false,
-    solidColor: '#ffaa22',
+    solidColor: '#b59d88',
     bandFreq: 14.0,
-    edgeColor: '#7a1d05',
-    edgeOpacity: 0.35,
+    edgeColor: '#5c4d40',
+    edgeOpacity: 0.28,
     edgeScale: 1.0,
     secondary: 'none',
   },
@@ -109,6 +374,62 @@ export const MOSS_RING_DEF = {
 const MOSS_BASE_ID = { biomes: 0, bands: 1, solid: 2 };
 const MOSS_DETAIL_ID = { none: 0, mottle: 1, craters: 2, swirl: 3 };
 const MOSS_LIGHT_ID = { lit: 0, hardCut: 1, emissive: 2 };
+
+function mossMakeDeformFn(shape) {
+  if (!shape) return null;
+  const squishY = shape.squishY !== undefined ? shape.squishY : 1.0;
+  const [sx, sy, sz] = shape.stretch || [1, 1, 1];
+  const lumpAmp = shape.lumpAmp || 0;
+  const lumpFreq = shape.lumpFreq || 2.4;
+  const seed = shape.lumpSeed || 0;
+  const waistPinch = shape.waistPinch || 0;
+  const waistWidth = shape.waistWidth || 0.35;
+  const indents = (shape.indents || []).map((ind) => {
+    const l = Math.hypot(ind.dir[0], ind.dir[1], ind.dir[2]) || 1;
+    return {
+      dx: ind.dir[0] / l,
+      dy: ind.dir[1] / l,
+      dz: ind.dir[2] / l,
+      r2: Math.max(0.01, (ind.radius || 0.4) * (ind.radius || 0.4)),
+      depth: ind.depth || 0.15,
+    };
+  });
+
+  return (x, y, z, radius) => {
+    const len = Math.hypot(x, y, z) || 1;
+    const ux = x / len;
+    const uy = y / len;
+    const uz = z / len;
+    let rScale = 1.0;
+
+    if (lumpAmp !== 0) {
+      const n1 = Math.sin(ux * lumpFreq + seed) * Math.cos(uy * lumpFreq * 1.15 - seed * 0.7) * Math.sin(uz * lumpFreq * 0.9 + seed * 1.3);
+      const n2 = Math.cos(ux * lumpFreq * 1.9 - seed * 0.4 + uz * lumpFreq * 1.3) * Math.sin(uy * lumpFreq * 1.7 + seed);
+      rScale += lumpAmp * (0.68 * n1 + 0.32 * n2);
+    }
+
+    if (waistPinch !== 0) {
+      const w = (ux * ux) / Math.max(0.02, waistWidth * waistWidth);
+      rScale *= 1.0 - waistPinch * Math.exp(-w);
+    }
+
+    for (let i = 0; i < indents.length; i++) {
+      const ind = indents[i];
+      const dot = ux * ind.dx + uy * ind.dy + uz * ind.dz;
+      if (dot > 0) {
+        const d2 = 2.0 * (1.0 - dot);
+        rScale -= ind.depth * Math.exp(-d2 / ind.r2);
+      }
+    }
+
+    rScale = Math.max(0.25, rScale);
+    return [
+      ux * radius * rScale * sx,
+      uy * radius * rScale * sy * squishY,
+      uz * radius * rScale * sz,
+    ];
+  };
+}
 
 export class MossBody {
   constructor(def, options = {}) {
@@ -145,7 +466,8 @@ export class MossBody {
     this.ringMat = null;
     this._secFollowsSpin = true;
 
-    const built = mossBuildSphere(this.level, def.radius);
+    const deformFn = mossMakeDeformFn(def.shape);
+    const built = mossBuildSphere(this.level, def.radius, deformFn ? { deformFn } : {});
     this.faces = built.faces;
     this._disposables.push(built.geometry, built.edgesGeo);
 
@@ -176,6 +498,7 @@ export class MossBody {
 
     this._attachSecondary(this.state.secondary);
     this._applyState();
+    this.root.userData.setLodAlpha = (a) => this.setLodAlpha(a);
   }
 
   _clearSecondary() {
@@ -296,6 +619,37 @@ export class MossBody {
       const period = this.def.spinSeconds > 0 ? this.def.spinSeconds : 60;
       const target = this._secFollowsSpin ? this.root : this.mesh;
       target.rotation.y += dt * ((Math.PI * 2) / period);
+    }
+  }
+
+  setLodAlpha(alpha) {
+    const a = Math.max(0, Math.min(1, alpha));
+    const ss = (lo, hi, x) => {
+      const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo)));
+      return t * t * (3 - 2 * t);
+    };
+    const surfA = ss(0.0, 0.7, a);
+    const edgeA = ss(0.7, 1.0, a);
+    const cloudA = ss(0.3, 0.8, a);
+
+    if (this.mainMat && this.mainMat.uniforms && this.mainMat.uniforms.uAlpha) {
+      this.mainMat.uniforms.uAlpha.value = surfA;
+      const needTransparent = surfA < 0.999;
+      if (this.mainMat.transparent !== needTransparent) {
+        this.mainMat.transparent = needTransparent;
+        this.mainMat.depthWrite = !needTransparent;
+      }
+    }
+    if (this.edgesLines && this.edgesLines.material) {
+      const baseOp = this.def.edgeOpacity !== undefined ? this.def.edgeOpacity : 0.4;
+      this.edgesLines.material.opacity = baseOp * edgeA;
+      this.edgesLines.visible = Boolean(this.state.edgesOn) && edgeA > 0.002;
+    }
+    if (this.cloudMat && this.cloudMat.uniforms && this.cloudMat.uniforms.uAlpha) {
+      this.cloudMat.uniforms.uAlpha.value = cloudA;
+    }
+    if (this.ringMat && this.ringMat.uniforms && this.ringMat.uniforms.uAlpha) {
+      this.ringMat.uniforms.uAlpha.value = a;
     }
   }
 

@@ -103,6 +103,9 @@ export function mossBuildSphere(level, radius, options = {}) {
   const faces = new Array(verts.length);
   let ptr = 0;
   const dualCount = dualVerts.length;
+  const geomVerts = options.deformFn
+    ? dualVerts.map((p) => options.deformFn(p[0], p[1], p[2], radius))
+    : dualVerts;
 
   const sampleBiome = (nx, ny, nz) => {
     const clampedY = ny < -1 ? -1 : ny > 1 ? 1 : ny;
@@ -151,15 +154,15 @@ export function mossBuildSphere(level, radius, options = {}) {
 
     let cx = 0, cy = 0, cz = 0;
     for (let i = 0; i < n; i++) {
-      const p = dualVerts[ordered[i]];
+      const p = geomVerts[ordered[i]];
       cx += p[0]; cy += p[1]; cz += p[2];
     }
     cx /= n; cy /= n; cz /= n;
 
     let nx = 0, ny = 0, nz = 0;
     for (let i = 0; i < n; i++) {
-      const a = dualVerts[ordered[i]];
-      const b = dualVerts[ordered[(i + 1) % n]];
+      const a = geomVerts[ordered[i]];
+      const b = geomVerts[ordered[(i + 1) % n]];
       const ax = a[0] - cx, ay = a[1] - cy, az = a[2] - cz;
       const bx = b[0] - cx, by = b[1] - cy, bz = b[2] - cz;
       nx += ay * bz - az * by;
@@ -177,8 +180,8 @@ export function mossBuildSphere(level, radius, options = {}) {
     for (let i = 0; i < n; i++) {
       const aIdx = ordered[i];
       const bIdx = ordered[(i + 1) % n];
-      const a = dualVerts[aIdx];
-      const b = dualVerts[bIdx];
+      const a = geomVerts[aIdx];
+      const b = geomVerts[bIdx];
 
       posArr[ptr]     = cx;   posArr[ptr + 1] = cy;   posArr[ptr + 2] = cz;
       posArr[ptr + 3] = a[0]; posArr[ptr + 4] = a[1]; posArr[ptr + 5] = a[2];

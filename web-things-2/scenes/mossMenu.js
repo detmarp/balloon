@@ -33,14 +33,15 @@ const MOSS_LIGHT_LABELS = MOSS_LABEL_MAP(MOSS_LIGHT_OPTS);
 const MOSS_SEC_LABELS = MOSS_LABEL_MAP(MOSS_SEC_OPTS);
 
 export class MossMenu {
-  constructor(rs, { bodies, onChange, onAction }) {
+  constructor(rs, { bodies, initialMenusVisible = false, onMenusToggle, onChange, onAction }) {
     this.rs = rs;
     this._bodies = bodies || {};
+    this._onMenusToggle = onMenusToggle || (() => {});
     this._onChange = onChange || (() => {});
     this._onAction = onAction || (() => {});
     this._state = {};
     this._sections = [];
-    this._menusVisible = true;
+    this._menusVisible = Boolean(initialMenusVisible);
     this._lastCamInfo = '';
     this._unbindPress = null;
 
@@ -56,6 +57,7 @@ export class MossMenu {
     this._buildLightSection();
     this._buildSecondarySection();
     this._buildTopMenuControls();
+    this._buildLodBar();
     this._bindPressFeedback();
   }
 
@@ -70,16 +72,171 @@ export class MossMenu {
 
     const menuBtn = document.createElement('button');
     menuBtn.type = 'button';
-    menuBtn.className = 'pd-etch-btn pd-etch-step-btn pd-etch-toggle pd-moss-menu-btn is-on';
+    menuBtn.className = 'pd-etch-btn pd-etch-step-btn pd-etch-toggle pd-moss-menu-btn';
     menuBtn.textContent = '☰';
     menuBtn.setAttribute('aria-label', 'Toggle menus');
+    hud.classList.toggle('pd-moss-menus-hidden', !this._menusVisible);
+    menuBtn.classList.toggle('is-on', this._menusVisible);
     menuBtn.addEventListener('click', () => {
       this._menusVisible = !this._menusVisible;
       hud.classList.toggle('pd-moss-menus-hidden', !this._menusVisible);
       menuBtn.classList.toggle('is-on', this._menusVisible);
+      this._onMenusToggle(this._menusVisible);
     });
+    const bodies = this._bodies;
+    const keys = Object.keys(bodies);
+
+    const compactBar = document.createElement('div');
+    compactBar.className = 'pd-moss-compact-bar';
+
+    const stepRow = document.createElement('div');
+    stepRow.className = 'pd-etch-stepper';
+
+    const stepObject = (delta) => {
+      if (!keys.length) return;
+      const idx = Math.max(0, keys.indexOf(this._state.bodyName));
+      const nextIdx = (idx + delta + keys.length) % keys.length;
+      this._onAction('selectBody', keys[nextIdx]);
+    };
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    prevBtn.textContent = '<';
+    prevBtn.addEventListener('click', () => stepObject(-1));
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    nextBtn.textContent = '>';
+    nextBtn.addEventListener('click', () => stepObject(1));
+
+    const compactPicker = this._makePicker('Body', keys.map((k) => [k, bodies[k].label]), (v) => {
+      this._onAction('selectBody', v);
+    });
+    this._compactPicker = compactPicker;
+
+    stepRow.append(prevBtn, compactPicker.wrap, nextBtn);
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'pd-etch-btn pd-moss-compact-reset';
+    resetBtn.textContent = 'Reset';
+    resetBtn.addEventListener('click', () => this._onAction('resetAll'));
+
+    compactBar.append(stepRow, resetBtn);
+    nav.appendChild(compactBar);
+    this._compactBar = compactBar;
+
     nav.appendChild(menuBtn);
     this._menuToggleBtn = menuBtn;
+  }
+
+  _buildLodBar() {
+    if (!this.rs || !this.rs.hudEl) return;
+    const bar = document.createElement('div');
+    bar.className = 'pd-moss-lod-bar';
+
+    const autoBtn = document.createElement('button');
+    autoBtn.type = 'button';
+    autoBtn.className = 'pd-etch-btn pd-etch-toggle pd-moss-lod-auto is-on';
+    autoBtn.textContent = 'Auto';
+    autoBtn.addEventListener('click', () => this._onAction('toggleLodAuto'));
+
+    const trackWrap = document.createElement('div');
+    trackWrap.className = 'pd-moss-lod-track';
+
+    const barsEl = document.createElement('div');
+    barsEl.className = 'pd-moss-lod-bars';
+
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.className = 'pd-moss-lod-slider';
+    slider.min = '0';
+    slider.max = '2';
+    slider.step = '0.01';
+    slider.value = '0';
+    slider.setAttribute('aria-label', 'LOD level');
+    slider.addEventListener('input', () => {
+      this._onAction('setLodOverride', parseFloat(slider.value));
+    });
+
+    trackWrap.append(barsEl, slider);
+
+    const valEl = document.createElement('div');
+    valEl.className = 'pd-moss-lod-val';
+    valEl.textContent = 'LOD 0.00';
+
+    bar.append(autoBtn, trackWrap, valEl);
+    this.rs.hudEl.appendChild(bar);
+    this._lodBar = bar;
+    this._lodAutoBtn = autoBtn;
+    this._lodBarsEl = barsEl;
+    this._lodSlider = slider;
+    this._lodValEl = valEl;
+    this._lastLodText = '';
+    this._lastBandsKey = '';
+  }
+
+  _renderLodBars(maxLod, bands) {
+    if (!this._lodBarsEl || !bands || maxLod <= 0) return;
+    const key = `${maxLod}:${JSON.stringify(bands)}`;
+    if (key === this._lastBandsKey) return;
+    this._lastBandsKey = key;
+    this._lodBarsEl.textContent = '';
+
+    const addBar = (lane, start, end, dots, colorClass) => {
+      const seg = document.createElement('div');
+      seg.className = `pd-moss-lod-seg ${colorClass}`;
+      const leftPct = (start / maxLod) * 100;
+      const widthPct = ((end - start) / maxLod) * 100;
+      seg.style.top = lane === 0 ? '3px' : '11px';
+      seg.style.left = `${leftPct}%`;
+      seg.style.width = `${widthPct}%`;
+      this._lodBarsEl.appendChild(seg);
+
+      for (let i = 0; i < dots.length; i++) {
+        const dot = document.createElement('span');
+        dot.className = `pd-moss-lod-dot ${colorClass}`;
+        dot.style.top = lane === 0 ? '3px' : '11px';
+        dot.style.left = `${(dots[i] / maxLod) * 100}%`;
+        this._lodBarsEl.appendChild(dot);
+      }
+    };
+
+    if (bands.out0) {
+      addBar(0, 0, bands.out0[1], [0, bands.out0[0], bands.out0[1]], 'is-l0');
+    }
+    if (maxLod === 1 && bands.in1) {
+      addBar(1, bands.in1[0], maxLod, [bands.in1[0], bands.in1[1], maxLod], 'is-l1');
+    } else if (maxLod >= 2 && bands.in1 && bands.out1) {
+      addBar(
+        1,
+        bands.in1[0],
+        bands.out1[1],
+        [bands.in1[0], bands.in1[1], bands.out1[0], bands.out1[1]],
+        'is-l1'
+      );
+      if (bands.in2) {
+        addBar(0, bands.in2[0], maxLod, [bands.in2[0], bands.in2[1], maxLod], 'is-l2');
+      }
+    }
+  }
+
+  setLodBar({ visible, maxLod, bands, t, auto, px } = {}) {
+    if (!this._lodBar) return;
+    if (visible !== undefined) this._lodBar.classList.toggle('is-visible', Boolean(visible));
+    if (maxLod !== undefined) this._lodSlider.max = String(maxLod);
+    if (bands !== undefined && maxLod !== undefined) this._renderLodBars(maxLod, bands);
+    if (auto !== undefined) this._lodAutoBtn.classList.toggle('is-on', Boolean(auto));
+    if (t !== undefined) {
+      if (auto) this._lodSlider.value = String(t.toFixed(2));
+      const label = px !== undefined ? `LOD ${t.toFixed(2)}` : `LOD ${t.toFixed(2)}`;
+      if (label !== this._lastLodText) {
+        this._lastLodText = label;
+        this._lodValEl.textContent = label;
+      }
+    }
   }
 
   _bindPressFeedback() {
@@ -117,7 +274,10 @@ export class MossMenu {
     wrap.style.fontSize = '14px';
     wrap.style.minWidth = '112px';
     wrap.style.textAlign = 'center';
-    wrap.textContent = `${label} ↕`;
+
+    const labelEl = document.createElement('span');
+    labelEl.textContent = `${label} ↕`;
+    wrap.appendChild(labelEl);
 
     const select = document.createElement('select');
     select.className = 'pd-moss-select';
@@ -137,7 +297,11 @@ export class MossMenu {
     }
     select.addEventListener('change', () => onSelect(select.value));
     wrap.appendChild(select);
-    return { wrap, select };
+    return {
+      wrap,
+      select,
+      setLabel: (text) => { labelEl.textContent = `${text} ↕`; },
+    };
   }
 
   _makeNote(text) {
@@ -235,9 +399,7 @@ export class MossMenu {
 
   _buildObjectSection() {
     const bodies = this._bodies;
-    const keys = Object.keys(bodies).sort((a, b) =>
-      bodies[a].label.localeCompare(bodies[b].label)
-    );
+    const keys = Object.keys(bodies);
 
     const stepRow = document.createElement('div');
     stepRow.className = 'pd-etch-stepper';
@@ -450,6 +612,10 @@ export class MossMenu {
 
     if (this._objectSection && def) this._objectSection.setTitle(def.label);
     if (this._objectSelect && s.bodyName !== undefined) this._objectSelect.value = s.bodyName;
+    if (this._compactPicker) {
+      if (s.bodyName !== undefined) this._compactPicker.select.value = s.bodyName;
+      if (def) this._compactPicker.setLabel(def.label);
+    }
     if (this._baseSelect && s.base !== undefined) this._baseSelect.value = s.base;
     if (this._detailSelect && s.detail !== undefined) this._detailSelect.value = s.detail;
     if (this._lightSelect && s.light !== undefined) this._lightSelect.value = s.light;

@@ -68,6 +68,7 @@ export function mossCreateSurfaceMaterial({
       uRingInner: { value: ringInner },
       uRingOuter: { value: ringOuter },
       uRingShadow: { value: 0 },
+      uAlpha: { value: 1.0 },
     },
     polygonOffset: true,
     polygonOffsetFactor: 1,
@@ -111,6 +112,7 @@ export function mossCreateSurfaceMaterial({
       uniform float uRingInner;
       uniform float uRingOuter;
       uniform float uRingShadow;
+      uniform float uAlpha;
 
       varying vec3 vColor;
       varying vec3 vC;
@@ -163,8 +165,7 @@ export function mossCreateSurfaceMaterial({
         vec3 albedo = vColor;
         if (uBaseMode == 1) {
           float b = 0.5 + 0.5 * sin(pDir.y * uBandFreq);
-          vec3 cBand = vec3(0.84 + 0.08 * b, 0.72 + 0.09 * b, 0.50 + 0.08 * b);
-          albedo = cBand * cBand; // approx linear
+          albedo = uSolidColor * (0.86 + 0.28 * b);
         } else if (uBaseMode == 2) {
           albedo = uSolidColor;
         }
@@ -242,7 +243,7 @@ export function mossCreateSurfaceMaterial({
           lit = mix(lit, lit * 0.78 + sunsetTint * 0.22, band * 0.45);
         }
 
-        gl_FragColor = vec4(lit, 1.0);
+        gl_FragColor = vec4(lit, uAlpha);
         #include <colorspace_fragment>
       }
     `,
@@ -266,6 +267,7 @@ export function mossCreateCloudMaterial({
       uDrift: { value: new THREE.Vector3(driftSpeed[0], driftSpeed[1], driftSpeed[2]) },
       uOpacity: { value: opacity },
       uSunset: { value: sunset ? 1.0 : 0.0 },
+      uAlpha: { value: 1.0 },
     },
     vertexShader: `
       attribute vec3 color;
@@ -285,6 +287,7 @@ export function mossCreateCloudMaterial({
       uniform vec3 uDrift;
       uniform float uOpacity;
       uniform float uSunset;
+      uniform float uAlpha;
       varying float vCover;
       varying vec3 vDir;
       varying vec3 vWorldN;
@@ -300,7 +303,7 @@ export function mossCreateCloudMaterial({
         float band = smoothstep(-0.12, 0.01, ndotl) * (1.0 - smoothstep(0.01, 0.16, ndotl));
         vec3 sunsetCol = vec3(1.0, 0.52, 0.18) * max(lit, 0.45);
         col = mix(col, sunsetCol, band * 0.65 * uSunset);
-        gl_FragColor = vec4(col, a * uOpacity);
+        gl_FragColor = vec4(col, a * uOpacity * uAlpha);
         #include <colorspace_fragment>
       }
     `,
@@ -327,6 +330,7 @@ export function mossCreateRingMaterial({
       uBackfill: { value: backfill ? backfill.clone() : new THREE.Color() },
       uPlanetRadius: { value: planetRadius },
       uRingShadow: { value: ringShadow ? 1.0 : 0.0 },
+      uAlpha: { value: 1.0 },
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -344,6 +348,7 @@ export function mossCreateRingMaterial({
       uniform vec3 uBackfill;
       uniform float uPlanetRadius;
       uniform float uRingShadow;
+      uniform float uAlpha;
       varying vec3 vWorldPos;
       void main() {
         vec3 L = normalize(uSunDir);
@@ -356,7 +361,7 @@ export function mossCreateRingMaterial({
           }
         }
         vec3 lit = uColor * (uAmbient + vec3(0.75) * sunMask + uBackfill * 0.55);
-        gl_FragColor = vec4(lit, uOpacity);
+        gl_FragColor = vec4(lit, uOpacity * uAlpha);
         #include <colorspace_fragment>
       }
     `,

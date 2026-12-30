@@ -13,8 +13,8 @@ return {ACESFilmicToneMapping:et,AddEquation:y,AddOperation:J,AdditiveAnimationB
 })();
 
 // --- web-things-2/version.js ---
-const APP_VERSION = 'v225';
-const APP_BUILD_TIME = 1798584342837;
+const APP_VERSION = 'v243';
+const APP_BUILD_TIME = 1798591598893;
 
 // --- pulsar/index.js ---
 const MIN_DT = 0.005;
@@ -1669,6 +1669,8 @@ class Redshift {
 
     this._lastW = 0;
     this._lastH = 0;
+    this._lodGroups = [];
+    this._lodOverride = null;
 
     const showHud = options.hud !== undefined ? options.hud : true;
     if (isApp && showHud) {
@@ -1683,7 +1685,7 @@ class Redshift {
       hud.addEventListener(
         'touchstart',
         (ev) => {
-          if (ev.target && ev.target.closest && ev.target.closest('select, [data-hud-scroll]')) {
+          if (ev.target && ev.target.closest && ev.target.closest('select, input[type="range"], [data-hud-scroll]')) {
             activeTouchBtn = null;
             return;
           }
@@ -1700,7 +1702,7 @@ class Redshift {
       hud.addEventListener(
         'touchend',
         (ev) => {
-          if (ev.target && ev.target.closest && ev.target.closest('select, [data-hud-scroll]')) {
+          if (ev.target && ev.target.closest && ev.target.closest('select, input[type="range"], [data-hud-scroll]')) {
             activeTouchBtn = null;
             return;
           }
@@ -1796,6 +1798,22 @@ class Redshift {
       this.controlsEl.appendChild(el);
     }
     return el;
+  }
+
+  addLod(group) {
+    if (group && !this._lodGroups.includes(group)) {
+      this._lodGroups.push(group);
+    }
+    return group;
+  }
+
+  removeLod(group) {
+    const idx = this._lodGroups.indexOf(group);
+    if (idx !== -1) this._lodGroups.splice(idx, 1);
+  }
+
+  setLodOverride(t) {
+    this._lodOverride = (t === null || t === undefined) ? null : Number(t);
   }
 
   resetLook() {
@@ -2014,6 +2032,13 @@ class Redshift {
         }
       }
 
+      if (this._lodGroups && this._lodGroups.length > 0) {
+        const vh = Math.max(1, (this.q && this.q.logicalHeight) || this._lastH || 1);
+        for (let i = 0; i < this._lodGroups.length; i++) {
+          this._lodGroups[i].update(this.camera, vh, this._lodOverride);
+        }
+      }
+
       this.renderer.render(this.scene, this.camera);
 
       if (this.infoEl) {
@@ -2075,6 +2100,313 @@ class Redshift {
     if (this.q) {
       this.q.destroy();
       this.q = null;
+    }
+  }
+}
+
+// --- redshift/lod.js ---
+// ============================================================================
+// Redshift LOD — Lightweight 3-slot Level of Detail group (lod0, lod1, dot)
+// Supports automatic screen-pixel sizing or a manual override t in [0, maxLod].
+// ============================================================================
+
+function lodSmoothstep(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+function lodMakeDotTexture(glow = false) {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const half = size * 0.5;
+  if (glow) {
+    const g = ctx.createRadialGradient(half, half, 0, half, half, half);
+    g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+    g.addColorStop(0.60, 'rgba(255,255,255,0.98)');
+    g.addColorStop(0.76, 'rgba(255,255,255,0.52)');
+    g.addColorStop(0.90, 'rgba(255,255,255,0.14)');
+    g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  } else {
+    const g = ctx.createRadialGradient(half, half, half * 0.55, half, half, half * 0.92);
+    g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
+    g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.92, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+function makeLodDot({
+  color = '#ffffff',
+  sizePx = 6,
+  glow = false,
+  matchRadius = false,
+  phased = false,
+  sunDir = null,
+} = {}) {
+  if (phased && !glow) {
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uColor: { value: new THREE.Color(color) },
+        uSunViewDir: { value: new THREE.Vector3(0.577, 0.577, 0.577) },
+        uOpacity: { value: 1.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform vec3 uSunViewDir;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r2 = dot(p, p);
+          if (r2 > 1.0) discard;
+          float edge = 1.0 - smoothstep(0.84, 1.0, sqrt(r2));
+          vec3 n = vec3(p, sqrt(max(0.0, 1.0 - r2)));
+          float ndotl = dot(n, normalize(uSunViewDir));
+          float lit = clamp(smoothstep(-0.08, 0.25, ndotl) * 0.92 + 0.08, 0.0, 1.0);
+          gl_FragColor = vec4(uColor * lit, edge * uOpacity);
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.lodDotSizePx = sizePx;
+    mesh.userData.lodMatchRadius = Boolean(matchRadius);
+    mesh.userData.lodRadiusScale = 1.0;
+    mesh.userData.lodPhased = true;
+    mesh.userData.lodSunDir = sunDir ? sunDir.clone().normalize() : new THREE.Vector3(1, 1, 1).normalize();
+    mesh.userData.lodDispose = () => {
+      geo.dispose();
+      mat.dispose();
+    };
+    return mesh;
+  }
+
+  const map = lodMakeDotTexture(glow);
+  const mat = new THREE.SpriteMaterial({
+    map,
+    color: new THREE.Color(color),
+    transparent: true,
+    depthWrite: false,
+    opacity: 1.0,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.userData.lodDotSizePx = sizePx;
+  sprite.userData.lodMatchRadius = Boolean(matchRadius);
+  sprite.userData.lodRadiusScale = glow ? 1.48 : 1.0;
+  sprite.userData.lodDispose = () => {
+    map.dispose();
+    mat.dispose();
+  };
+  return sprite;
+}
+
+function lodApplyAlpha(obj, alpha) {
+  if (!obj) return;
+  const a = Math.max(0, Math.min(1, alpha));
+  obj.visible = a > 0.002;
+  if (!obj.visible) return;
+  if (obj.userData && typeof obj.userData.setLodAlpha === 'function') {
+    obj.userData.setLodAlpha(a);
+    return;
+  }
+  obj.traverse((child) => {
+    const mat = child.material;
+    if (!mat) return;
+    const mats = Array.isArray(mat) ? mat : [mat];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (m.uniforms && m.uniforms.uOpacity) {
+        m.uniforms.uOpacity.value = a;
+        continue;
+      }
+      if (m.userData._lodBaseOpacity === undefined) {
+        m.userData._lodBaseOpacity = m.opacity !== undefined ? m.opacity : 1.0;
+      }
+      if (a >= 0.999 && !(child.isSprite)) {
+        m.transparent = false;
+        m.opacity = m.userData._lodBaseOpacity;
+        m.depthWrite = true;
+      } else {
+        if (!m.transparent) m.transparent = true;
+        m.opacity = m.userData._lodBaseOpacity * a;
+        m.depthWrite = a >= 0.999 && !(child.isSprite);
+      }
+    }
+  });
+}
+class LodGroup {
+  constructor({
+    lod0,
+    lod1 = null,
+    dot = null,
+    boundingRadius = 10,
+    thresholds = {},
+  } = {}) {
+    this.root = new THREE.Group();
+    this.lod0 = lod0 || null;
+    this.lod1 = lod1 || null;
+    this.dot = dot || null;
+    this.boundingRadius = boundingRadius;
+    this.lod1Px = thresholds.lod1Px !== undefined ? thresholds.lod1Px : 90;
+    this.dotPx = thresholds.dotPx !== undefined ? thresholds.dotPx : 18;
+    this.blend = thresholds.blend !== undefined ? thresholds.blend : 0.3;
+    this.fadeOut = Boolean(thresholds.fadeOut);
+    this.second = this.lod1 || this.dot || null;
+    this.maxLod = (this.lod1 && this.dot) ? 2 : ((this.second || this.fadeOut) ? 1 : 0);
+    this.bands = this._initBands(thresholds.bands);
+    this.currentT = 0;
+    this.lastPx = 0;
+    this._worldPos = new THREE.Vector3();
+    this._sunViewDir = new THREE.Vector3();
+
+    if (this.dot) {
+      this.dot.renderOrder = -1;
+      this.root.add(this.dot);
+    }
+    if (this.lod1) {
+      this.lod1.traverse((child) => { child.renderOrder = 1; });
+      this.root.add(this.lod1);
+    }
+    if (this.lod0) {
+      this.lod0.traverse((child) => { child.renderOrder = 2; });
+      this.root.add(this.lod0);
+    }
+    this.applyT(0);
+  }
+
+  _initBands(custom) {
+    if (this.maxLod === 0) {
+      return { out0: null, in1: null, out1: null, in2: null };
+    }
+    if (this.maxLod === 1) {
+      if (!this.second && this.fadeOut) {
+        return {
+          out0: (custom && custom.out0) || [0.35, 0.9],
+          in1: null,
+          out1: null,
+          in2: null,
+        };
+      }
+      return {
+        in1: (custom && custom.in1) || [0.22, 0.38],
+        out0: (custom && custom.out0) || [0.38, 0.78],
+        out1: null,
+        in2: null,
+      };
+    }
+    return {
+      in1: (custom && custom.in1) || [0.22, 0.38],
+      out0: (custom && custom.out0) || [0.38, 0.78],
+      in2: (custom && custom.in2) || [1.22, 1.38],
+      out1: (custom && custom.out1) || [1.38, 1.78],
+    };
+  }
+
+  _computePx(camera, viewportHeight) {
+    this.root.getWorldPosition(this._worldPos);
+    const dist = Math.max(0.001, camera.position.distanceTo(this._worldPos));
+    const fovRad = ((camera.fov || 50) * Math.PI) / 180;
+    const pxPerUnit = viewportHeight / (2 * dist * Math.tan(fovRad * 0.5));
+    return { px: this.boundingRadius * 2 * pxPerUnit, pxPerUnit };
+  }
+
+  _pxToT(px) {
+    if (this.maxLod === 0) return 0;
+    if (this.maxLod === 1) {
+      const thresh = this.lod1 ? this.lod1Px : this.dotPx;
+      if (px >= thresh) return 0;
+      return lodSmoothstep(thresh, Math.max(2, thresh * 0.5), px);
+    }
+    if (px >= this.lod1Px) return 0;
+    if (px >= this.dotPx) {
+      const span = Math.max(1, this.lod1Px - this.dotPx);
+      return Math.min(1, Math.max(0, (this.lod1Px - px) / span));
+    }
+    const low = Math.max(2, this.dotPx * 0.45);
+    return 1 + lodSmoothstep(this.dotPx, low, px);
+  }
+
+  applyT(rawT) {
+    const t = Math.max(0, Math.min(this.maxLod, rawT));
+    this.currentT = t;
+
+    if (this.maxLod === 0) {
+      lodApplyAlpha(this.lod0, 1);
+      return;
+    }
+
+    const b = this.bands;
+    const a0 = 1 - lodSmoothstep(b.out0[0], b.out0[1], t);
+
+    if (this.maxLod === 1) {
+      lodApplyAlpha(this.lod0, a0);
+      if (this.second && b.in1) {
+        lodApplyAlpha(this.second, lodSmoothstep(b.in1[0], b.in1[1], t));
+      }
+      return;
+    }
+
+    const a1In = lodSmoothstep(b.in1[0], b.in1[1], t);
+    const a1Out = 1 - lodSmoothstep(b.out1[0], b.out1[1], t);
+    const a2 = lodSmoothstep(b.in2[0], b.in2[1], t);
+    lodApplyAlpha(this.lod0, a0);
+    lodApplyAlpha(this.lod1, a1In * a1Out);
+    lodApplyAlpha(this.dot, a2);
+  }
+
+  update(camera, viewportHeight, overrideT = null) {
+    const { px, pxPerUnit } = this._computePx(camera, Math.max(1, viewportHeight));
+    this.lastPx = px;
+    if (this.dot && pxPerUnit > 1e-6) {
+      const sizePx = (this.dot.userData && this.dot.userData.lodDotSizePx) || 6;
+      const radScale = (this.dot.userData && this.dot.userData.lodRadiusScale) || 1.0;
+      const minWorld = sizePx / pxPerUnit;
+      const worldSize = (this.dot.userData && this.dot.userData.lodMatchRadius)
+        ? Math.max(this.boundingRadius * 2 * radScale, minWorld)
+        : minWorld;
+      this.dot.scale.set(worldSize, worldSize, 1);
+      if (this.dot.userData && this.dot.userData.lodPhased) {
+        this.dot.quaternion.copy(camera.quaternion);
+        this._sunViewDir.copy(this.dot.userData.lodSunDir).transformDirection(camera.matrixWorldInverse);
+        this.dot.material.uniforms.uSunViewDir.value.copy(this._sunViewDir);
+      }
+    }
+    const t = overrideT !== null && overrideT !== undefined ? overrideT : this._pxToT(px);
+    this.applyT(t);
+    return t;
+  }
+
+  dispose() {
+    if (this.dot && this.dot.userData && typeof this.dot.userData.lodDispose === 'function') {
+      this.dot.userData.lodDispose();
+    }
+    if (this.lod1) {
+      this.lod1.traverse((child) => {
+        if (child.geometry) child.geometry.dispose();
+        if (child.material) {
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of mats) m.dispose();
+        }
+      });
     }
   }
 }
@@ -17429,6 +17761,9 @@ function mossBuildSphere(level, radius, options = {}) {
   const faces = new Array(verts.length);
   let ptr = 0;
   const dualCount = dualVerts.length;
+  const geomVerts = options.deformFn
+    ? dualVerts.map((p) => options.deformFn(p[0], p[1], p[2], radius))
+    : dualVerts;
 
   const sampleBiome = (nx, ny, nz) => {
     const clampedY = ny < -1 ? -1 : ny > 1 ? 1 : ny;
@@ -17477,15 +17812,15 @@ function mossBuildSphere(level, radius, options = {}) {
 
     let cx = 0, cy = 0, cz = 0;
     for (let i = 0; i < n; i++) {
-      const p = dualVerts[ordered[i]];
+      const p = geomVerts[ordered[i]];
       cx += p[0]; cy += p[1]; cz += p[2];
     }
     cx /= n; cy /= n; cz /= n;
 
     let nx = 0, ny = 0, nz = 0;
     for (let i = 0; i < n; i++) {
-      const a = dualVerts[ordered[i]];
-      const b = dualVerts[ordered[(i + 1) % n]];
+      const a = geomVerts[ordered[i]];
+      const b = geomVerts[ordered[(i + 1) % n]];
       const ax = a[0] - cx, ay = a[1] - cy, az = a[2] - cz;
       const bx = b[0] - cx, by = b[1] - cy, bz = b[2] - cz;
       nx += ay * bz - az * by;
@@ -17503,8 +17838,8 @@ function mossBuildSphere(level, radius, options = {}) {
     for (let i = 0; i < n; i++) {
       const aIdx = ordered[i];
       const bIdx = ordered[(i + 1) % n];
-      const a = dualVerts[aIdx];
-      const b = dualVerts[bIdx];
+      const a = geomVerts[aIdx];
+      const b = geomVerts[bIdx];
 
       posArr[ptr]     = cx;   posArr[ptr + 1] = cy;   posArr[ptr + 2] = cz;
       posArr[ptr + 3] = a[0]; posArr[ptr + 4] = a[1]; posArr[ptr + 5] = a[2];
@@ -17641,6 +17976,7 @@ function mossCreateSurfaceMaterial({
       uRingInner: { value: ringInner },
       uRingOuter: { value: ringOuter },
       uRingShadow: { value: 0 },
+      uAlpha: { value: 1.0 },
     },
     polygonOffset: true,
     polygonOffsetFactor: 1,
@@ -17684,6 +18020,7 @@ function mossCreateSurfaceMaterial({
       uniform float uRingInner;
       uniform float uRingOuter;
       uniform float uRingShadow;
+      uniform float uAlpha;
 
       varying vec3 vColor;
       varying vec3 vC;
@@ -17736,8 +18073,7 @@ function mossCreateSurfaceMaterial({
         vec3 albedo = vColor;
         if (uBaseMode == 1) {
           float b = 0.5 + 0.5 * sin(pDir.y * uBandFreq);
-          vec3 cBand = vec3(0.84 + 0.08 * b, 0.72 + 0.09 * b, 0.50 + 0.08 * b);
-          albedo = cBand * cBand; // approx linear
+          albedo = uSolidColor * (0.86 + 0.28 * b);
         } else if (uBaseMode == 2) {
           albedo = uSolidColor;
         }
@@ -17815,7 +18151,7 @@ function mossCreateSurfaceMaterial({
           lit = mix(lit, lit * 0.78 + sunsetTint * 0.22, band * 0.45);
         }
 
-        gl_FragColor = vec4(lit, 1.0);
+        gl_FragColor = vec4(lit, uAlpha);
         #include <colorspace_fragment>
       }
     `,
@@ -17838,6 +18174,7 @@ function mossCreateCloudMaterial({
       uDrift: { value: new THREE.Vector3(driftSpeed[0], driftSpeed[1], driftSpeed[2]) },
       uOpacity: { value: opacity },
       uSunset: { value: sunset ? 1.0 : 0.0 },
+      uAlpha: { value: 1.0 },
     },
     vertexShader: `
       attribute vec3 color;
@@ -17857,6 +18194,7 @@ function mossCreateCloudMaterial({
       uniform vec3 uDrift;
       uniform float uOpacity;
       uniform float uSunset;
+      uniform float uAlpha;
       varying float vCover;
       varying vec3 vDir;
       varying vec3 vWorldN;
@@ -17872,7 +18210,7 @@ function mossCreateCloudMaterial({
         float band = smoothstep(-0.12, 0.01, ndotl) * (1.0 - smoothstep(0.01, 0.16, ndotl));
         vec3 sunsetCol = vec3(1.0, 0.52, 0.18) * max(lit, 0.45);
         col = mix(col, sunsetCol, band * 0.65 * uSunset);
-        gl_FragColor = vec4(col, a * uOpacity);
+        gl_FragColor = vec4(col, a * uOpacity * uAlpha);
         #include <colorspace_fragment>
       }
     `,
@@ -17898,6 +18236,7 @@ function mossCreateRingMaterial({
       uBackfill: { value: backfill ? backfill.clone() : new THREE.Color() },
       uPlanetRadius: { value: planetRadius },
       uRingShadow: { value: ringShadow ? 1.0 : 0.0 },
+      uAlpha: { value: 1.0 },
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -17915,6 +18254,7 @@ function mossCreateRingMaterial({
       uniform vec3 uBackfill;
       uniform float uPlanetRadius;
       uniform float uRingShadow;
+      uniform float uAlpha;
       varying vec3 vWorldPos;
       void main() {
         vec3 L = normalize(uSunDir);
@@ -17927,7 +18267,7 @@ function mossCreateRingMaterial({
           }
         }
         vec3 lit = uColor * (uAmbient + vec3(0.75) * sunMask + uBackfill * 0.55);
-        gl_FragColor = vec4(lit, uOpacity);
+        gl_FragColor = vec4(lit, uOpacity * uAlpha);
         #include <colorspace_fragment>
       }
     `,
@@ -17942,6 +18282,67 @@ function mossCreateRingMaterial({
 //   scene.add(body.root);
 // ============================================================================
 const MOSS_BODIES = {
+  sun: {
+    label: 'Sun',
+    level: 20,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 0,
+    base: 'solid',
+    detail: 'swirl',
+    light: 'emissive',
+    edges: true,
+    sunset: false,
+    solidColor: '#ffaa22',
+    bandFreq: 14.0,
+    edgeColor: '#7a1d05',
+    edgeOpacity: 0.35,
+    edgeScale: 1.0,
+    secondary: 'none',
+    lod: {
+      unlit: true,
+      lod1Color: '#ffd24d',
+      dotColor: '#ffe07a',
+      dotSizePx: 14,
+      dotGlow: true,
+    },
+  },
+  mercury: {
+    label: 'Mercury',
+    level: 14,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 180,
+    base: 'solid',
+    detail: 'craters',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#8c877f',
+    bandFreq: 14.0,
+    edgeColor: '#4b4844',
+    edgeOpacity: 0.28,
+    edgeScale: 1.0,
+    secondary: 'none',
+  },
+  venus: {
+    label: 'Venus',
+    level: 16,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 240,
+    base: 'bands',
+    detail: 'mottle',
+    light: 'lit',
+    edges: false,
+    sunset: true,
+    solidColor: '#d9b97e',
+    bandFreq: 6.0,
+    edgeColor: '#856b3d',
+    edgeOpacity: 0.25,
+    edgeScale: 1.0,
+    secondary: 'none',
+  },
   earth: {
     label: 'Earth',
     level: 25,
@@ -17959,6 +18360,14 @@ const MOSS_BODIES = {
     edgeOpacity: 0.55,
     edgeScale: 1.0008,
     secondary: 'clouds',
+    lod: {
+      unlit: false,
+      lod1Color: '#3b82f6',
+      dotColor: '#93c5fd',
+      dotSizePx: 7,
+      dotGlow: false,
+      phased: true,
+    },
   },
   moon: {
     label: 'Moon',
@@ -17978,6 +18387,164 @@ const MOSS_BODIES = {
     edgeScale: 1.0,
     secondary: 'none',
   },
+  mars: {
+    label: 'Mars',
+    level: 18,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 65,
+    base: 'solid',
+    detail: 'mottle',
+    light: 'lit',
+    edges: true,
+    sunset: true,
+    solidColor: '#c0623b',
+    bandFreq: 14.0,
+    edgeColor: '#69321b',
+    edgeOpacity: 0.26,
+    edgeScale: 1.0,
+    secondary: 'none',
+  },
+  phobos: {
+    label: 'Phobos',
+    level: 10,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 90,
+    base: 'solid',
+    detail: 'craters',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#786e65',
+    bandFreq: 14.0,
+    edgeColor: '#3d3732',
+    edgeOpacity: 0.32,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: {
+      stretch: [1.18, 0.86, 0.96],
+      lumpAmp: 0.09,
+      lumpFreq: 2.3,
+      lumpSeed: 1.7,
+      indents: [{ dir: [0.82, 0.25, 0.51], radius: 0.58, depth: 0.22 }],
+    },
+    lod: {
+      unlit: false,
+      lod1Color: '#786e65',
+      dot: false,
+    },
+  },
+  deimos: {
+    label: 'Deimos',
+    level: 9,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 120,
+    base: 'solid',
+    detail: 'craters',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#8d8074',
+    bandFreq: 14.0,
+    edgeColor: '#453e38',
+    edgeOpacity: 0.32,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: {
+      stretch: [1.14, 0.88, 0.98],
+      lumpAmp: 0.07,
+      lumpFreq: 2.0,
+      lumpSeed: 4.3,
+      indents: [{ dir: [-0.6, 0.4, 0.69], radius: 0.42, depth: 0.14 }],
+    },
+    lod: {
+      lod1: false,
+      dotColor: '#b8aa9d',
+      dotSizePx: 6,
+      dotGlow: false,
+      phased: true,
+    },
+  },
+  asteroid1: {
+    label: 'Asteroid 1',
+    level: 8,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 70,
+    base: 'solid',
+    detail: 'craters',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#6d6963',
+    bandFreq: 14.0,
+    edgeColor: '#363430',
+    edgeOpacity: 0.36,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: {
+      stretch: [1.28, 0.82, 0.92],
+      lumpAmp: 0.16,
+      lumpFreq: 2.6,
+      lumpSeed: 7.1,
+      indents: [
+        { dir: [0.3, -0.7, 0.64], radius: 0.48, depth: 0.18 },
+        { dir: [-0.8, 0.1, -0.58], radius: 0.4, depth: 0.14 },
+      ],
+    },
+    lod: {
+      lod1: false,
+      dot: false,
+      fadeOut: true,
+    },
+  },
+  asteroid2: {
+    label: 'Asteroid 2',
+    level: 9,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 85,
+    base: 'solid',
+    detail: 'mottle',
+    light: 'hardCut',
+    edges: true,
+    sunset: false,
+    solidColor: '#5e5b56',
+    bandFreq: 14.0,
+    edgeColor: '#2e2c29',
+    edgeOpacity: 0.36,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: {
+      stretch: [1.45, 0.78, 0.78],
+      waistPinch: 0.46,
+      waistWidth: 0.36,
+      lumpAmp: 0.08,
+      lumpFreq: 2.8,
+      lumpSeed: 11.2,
+    },
+  },
+  jupiter: {
+    label: 'Jupiter',
+    level: 18,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 30,
+    base: 'bands',
+    detail: 'none',
+    light: 'lit',
+    edges: false,
+    sunset: false,
+    solidColor: '#c9a67d',
+    bandFreq: 18.0,
+    edgeColor: '#6b553d',
+    edgeOpacity: 0.24,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: { squishY: 0.935 },
+  },
   saturn: {
     label: 'Saturn',
     level: 16,
@@ -17996,21 +18563,59 @@ const MOSS_BODIES = {
     edgeScale: 1.0,
     secondary: 'rings',
   },
-  sun: {
-    label: 'Sun',
-    level: 20,
+  uranus: {
+    label: 'Uranus',
+    level: 15,
     radius: 10.0,
     cameraRadius: null,
-    spinSeconds: 0,
+    spinSeconds: 50,
+    base: 'bands',
+    detail: 'none',
+    light: 'lit',
+    edges: false,
+    sunset: false,
+    solidColor: '#8FD3E0',
+    bandFreq: 5.0,
+    edgeColor: '#3f7682',
+    edgeOpacity: 0.24,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: { squishY: 0.975 },
+  },
+  neptune: {
+    label: 'Neptune',
+    level: 15,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 48,
+    base: 'bands',
+    detail: 'mottle',
+    light: 'lit',
+    edges: false,
+    sunset: false,
+    solidColor: '#3F6FD4',
+    bandFreq: 9.0,
+    edgeColor: '#213a73',
+    edgeOpacity: 0.24,
+    edgeScale: 1.0,
+    secondary: 'none',
+    shape: { squishY: 0.98 },
+  },
+  pluto: {
+    label: 'Pluto',
+    level: 12,
+    radius: 10.0,
+    cameraRadius: null,
+    spinSeconds: 150,
     base: 'solid',
-    detail: 'swirl',
-    light: 'emissive',
+    detail: 'mottle',
+    light: 'lit',
     edges: true,
     sunset: false,
-    solidColor: '#ffaa22',
+    solidColor: '#b59d88',
     bandFreq: 14.0,
-    edgeColor: '#7a1d05',
-    edgeOpacity: 0.35,
+    edgeColor: '#5c4d40',
+    edgeOpacity: 0.28,
     edgeScale: 1.0,
     secondary: 'none',
   },
@@ -18036,6 +18641,62 @@ const MOSS_RING_DEF = {
 const MOSS_BASE_ID = { biomes: 0, bands: 1, solid: 2 };
 const MOSS_DETAIL_ID = { none: 0, mottle: 1, craters: 2, swirl: 3 };
 const MOSS_LIGHT_ID = { lit: 0, hardCut: 1, emissive: 2 };
+
+function mossMakeDeformFn(shape) {
+  if (!shape) return null;
+  const squishY = shape.squishY !== undefined ? shape.squishY : 1.0;
+  const [sx, sy, sz] = shape.stretch || [1, 1, 1];
+  const lumpAmp = shape.lumpAmp || 0;
+  const lumpFreq = shape.lumpFreq || 2.4;
+  const seed = shape.lumpSeed || 0;
+  const waistPinch = shape.waistPinch || 0;
+  const waistWidth = shape.waistWidth || 0.35;
+  const indents = (shape.indents || []).map((ind) => {
+    const l = Math.hypot(ind.dir[0], ind.dir[1], ind.dir[2]) || 1;
+    return {
+      dx: ind.dir[0] / l,
+      dy: ind.dir[1] / l,
+      dz: ind.dir[2] / l,
+      r2: Math.max(0.01, (ind.radius || 0.4) * (ind.radius || 0.4)),
+      depth: ind.depth || 0.15,
+    };
+  });
+
+  return (x, y, z, radius) => {
+    const len = Math.hypot(x, y, z) || 1;
+    const ux = x / len;
+    const uy = y / len;
+    const uz = z / len;
+    let rScale = 1.0;
+
+    if (lumpAmp !== 0) {
+      const n1 = Math.sin(ux * lumpFreq + seed) * Math.cos(uy * lumpFreq * 1.15 - seed * 0.7) * Math.sin(uz * lumpFreq * 0.9 + seed * 1.3);
+      const n2 = Math.cos(ux * lumpFreq * 1.9 - seed * 0.4 + uz * lumpFreq * 1.3) * Math.sin(uy * lumpFreq * 1.7 + seed);
+      rScale += lumpAmp * (0.68 * n1 + 0.32 * n2);
+    }
+
+    if (waistPinch !== 0) {
+      const w = (ux * ux) / Math.max(0.02, waistWidth * waistWidth);
+      rScale *= 1.0 - waistPinch * Math.exp(-w);
+    }
+
+    for (let i = 0; i < indents.length; i++) {
+      const ind = indents[i];
+      const dot = ux * ind.dx + uy * ind.dy + uz * ind.dz;
+      if (dot > 0) {
+        const d2 = 2.0 * (1.0 - dot);
+        rScale -= ind.depth * Math.exp(-d2 / ind.r2);
+      }
+    }
+
+    rScale = Math.max(0.25, rScale);
+    return [
+      ux * radius * rScale * sx,
+      uy * radius * rScale * sy * squishY,
+      uz * radius * rScale * sz,
+    ];
+  };
+}
 class MossBody {
   constructor(def, options = {}) {
     this.def = def;
@@ -18071,7 +18732,8 @@ class MossBody {
     this.ringMat = null;
     this._secFollowsSpin = true;
 
-    const built = mossBuildSphere(this.level, def.radius);
+    const deformFn = mossMakeDeformFn(def.shape);
+    const built = mossBuildSphere(this.level, def.radius, deformFn ? { deformFn } : {});
     this.faces = built.faces;
     this._disposables.push(built.geometry, built.edgesGeo);
 
@@ -18102,6 +18764,7 @@ class MossBody {
 
     this._attachSecondary(this.state.secondary);
     this._applyState();
+    this.root.userData.setLodAlpha = (a) => this.setLodAlpha(a);
   }
 
   _clearSecondary() {
@@ -18225,6 +18888,37 @@ class MossBody {
     }
   }
 
+  setLodAlpha(alpha) {
+    const a = Math.max(0, Math.min(1, alpha));
+    const ss = (lo, hi, x) => {
+      const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo)));
+      return t * t * (3 - 2 * t);
+    };
+    const surfA = ss(0.0, 0.7, a);
+    const edgeA = ss(0.7, 1.0, a);
+    const cloudA = ss(0.3, 0.8, a);
+
+    if (this.mainMat && this.mainMat.uniforms && this.mainMat.uniforms.uAlpha) {
+      this.mainMat.uniforms.uAlpha.value = surfA;
+      const needTransparent = surfA < 0.999;
+      if (this.mainMat.transparent !== needTransparent) {
+        this.mainMat.transparent = needTransparent;
+        this.mainMat.depthWrite = !needTransparent;
+      }
+    }
+    if (this.edgesLines && this.edgesLines.material) {
+      const baseOp = this.def.edgeOpacity !== undefined ? this.def.edgeOpacity : 0.4;
+      this.edgesLines.material.opacity = baseOp * edgeA;
+      this.edgesLines.visible = Boolean(this.state.edgesOn) && edgeA > 0.002;
+    }
+    if (this.cloudMat && this.cloudMat.uniforms && this.cloudMat.uniforms.uAlpha) {
+      this.cloudMat.uniforms.uAlpha.value = cloudA;
+    }
+    if (this.ringMat && this.ringMat.uniforms && this.ringMat.uniforms.uAlpha) {
+      this.ringMat.uniforms.uAlpha.value = a;
+    }
+  }
+
   dispose() {
     this._clearSecondary();
     for (const d of this._disposables) d.dispose();
@@ -18267,14 +18961,15 @@ const MOSS_DETAIL_LABELS = MOSS_LABEL_MAP(MOSS_DETAIL_OPTS);
 const MOSS_LIGHT_LABELS = MOSS_LABEL_MAP(MOSS_LIGHT_OPTS);
 const MOSS_SEC_LABELS = MOSS_LABEL_MAP(MOSS_SEC_OPTS);
 class MossMenu {
-  constructor(rs, { bodies, onChange, onAction }) {
+  constructor(rs, { bodies, initialMenusVisible = false, onMenusToggle, onChange, onAction }) {
     this.rs = rs;
     this._bodies = bodies || {};
+    this._onMenusToggle = onMenusToggle || (() => {});
     this._onChange = onChange || (() => {});
     this._onAction = onAction || (() => {});
     this._state = {};
     this._sections = [];
-    this._menusVisible = true;
+    this._menusVisible = Boolean(initialMenusVisible);
     this._lastCamInfo = '';
     this._unbindPress = null;
 
@@ -18290,6 +18985,7 @@ class MossMenu {
     this._buildLightSection();
     this._buildSecondarySection();
     this._buildTopMenuControls();
+    this._buildLodBar();
     this._bindPressFeedback();
   }
 
@@ -18304,16 +19000,171 @@ class MossMenu {
 
     const menuBtn = document.createElement('button');
     menuBtn.type = 'button';
-    menuBtn.className = 'pd-etch-btn pd-etch-step-btn pd-etch-toggle pd-moss-menu-btn is-on';
+    menuBtn.className = 'pd-etch-btn pd-etch-step-btn pd-etch-toggle pd-moss-menu-btn';
     menuBtn.textContent = '☰';
     menuBtn.setAttribute('aria-label', 'Toggle menus');
+    hud.classList.toggle('pd-moss-menus-hidden', !this._menusVisible);
+    menuBtn.classList.toggle('is-on', this._menusVisible);
     menuBtn.addEventListener('click', () => {
       this._menusVisible = !this._menusVisible;
       hud.classList.toggle('pd-moss-menus-hidden', !this._menusVisible);
       menuBtn.classList.toggle('is-on', this._menusVisible);
+      this._onMenusToggle(this._menusVisible);
     });
+    const bodies = this._bodies;
+    const keys = Object.keys(bodies);
+
+    const compactBar = document.createElement('div');
+    compactBar.className = 'pd-moss-compact-bar';
+
+    const stepRow = document.createElement('div');
+    stepRow.className = 'pd-etch-stepper';
+
+    const stepObject = (delta) => {
+      if (!keys.length) return;
+      const idx = Math.max(0, keys.indexOf(this._state.bodyName));
+      const nextIdx = (idx + delta + keys.length) % keys.length;
+      this._onAction('selectBody', keys[nextIdx]);
+    };
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    prevBtn.textContent = '<';
+    prevBtn.addEventListener('click', () => stepObject(-1));
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'pd-etch-btn pd-etch-step-btn';
+    nextBtn.textContent = '>';
+    nextBtn.addEventListener('click', () => stepObject(1));
+
+    const compactPicker = this._makePicker('Body', keys.map((k) => [k, bodies[k].label]), (v) => {
+      this._onAction('selectBody', v);
+    });
+    this._compactPicker = compactPicker;
+
+    stepRow.append(prevBtn, compactPicker.wrap, nextBtn);
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'pd-etch-btn pd-moss-compact-reset';
+    resetBtn.textContent = 'Reset';
+    resetBtn.addEventListener('click', () => this._onAction('resetAll'));
+
+    compactBar.append(stepRow, resetBtn);
+    nav.appendChild(compactBar);
+    this._compactBar = compactBar;
+
     nav.appendChild(menuBtn);
     this._menuToggleBtn = menuBtn;
+  }
+
+  _buildLodBar() {
+    if (!this.rs || !this.rs.hudEl) return;
+    const bar = document.createElement('div');
+    bar.className = 'pd-moss-lod-bar';
+
+    const autoBtn = document.createElement('button');
+    autoBtn.type = 'button';
+    autoBtn.className = 'pd-etch-btn pd-etch-toggle pd-moss-lod-auto is-on';
+    autoBtn.textContent = 'Auto';
+    autoBtn.addEventListener('click', () => this._onAction('toggleLodAuto'));
+
+    const trackWrap = document.createElement('div');
+    trackWrap.className = 'pd-moss-lod-track';
+
+    const barsEl = document.createElement('div');
+    barsEl.className = 'pd-moss-lod-bars';
+
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.className = 'pd-moss-lod-slider';
+    slider.min = '0';
+    slider.max = '2';
+    slider.step = '0.01';
+    slider.value = '0';
+    slider.setAttribute('aria-label', 'LOD level');
+    slider.addEventListener('input', () => {
+      this._onAction('setLodOverride', parseFloat(slider.value));
+    });
+
+    trackWrap.append(barsEl, slider);
+
+    const valEl = document.createElement('div');
+    valEl.className = 'pd-moss-lod-val';
+    valEl.textContent = 'LOD 0.00';
+
+    bar.append(autoBtn, trackWrap, valEl);
+    this.rs.hudEl.appendChild(bar);
+    this._lodBar = bar;
+    this._lodAutoBtn = autoBtn;
+    this._lodBarsEl = barsEl;
+    this._lodSlider = slider;
+    this._lodValEl = valEl;
+    this._lastLodText = '';
+    this._lastBandsKey = '';
+  }
+
+  _renderLodBars(maxLod, bands) {
+    if (!this._lodBarsEl || !bands || maxLod <= 0) return;
+    const key = `${maxLod}:${JSON.stringify(bands)}`;
+    if (key === this._lastBandsKey) return;
+    this._lastBandsKey = key;
+    this._lodBarsEl.textContent = '';
+
+    const addBar = (lane, start, end, dots, colorClass) => {
+      const seg = document.createElement('div');
+      seg.className = `pd-moss-lod-seg ${colorClass}`;
+      const leftPct = (start / maxLod) * 100;
+      const widthPct = ((end - start) / maxLod) * 100;
+      seg.style.top = lane === 0 ? '3px' : '11px';
+      seg.style.left = `${leftPct}%`;
+      seg.style.width = `${widthPct}%`;
+      this._lodBarsEl.appendChild(seg);
+
+      for (let i = 0; i < dots.length; i++) {
+        const dot = document.createElement('span');
+        dot.className = `pd-moss-lod-dot ${colorClass}`;
+        dot.style.top = lane === 0 ? '3px' : '11px';
+        dot.style.left = `${(dots[i] / maxLod) * 100}%`;
+        this._lodBarsEl.appendChild(dot);
+      }
+    };
+
+    if (bands.out0) {
+      addBar(0, 0, bands.out0[1], [0, bands.out0[0], bands.out0[1]], 'is-l0');
+    }
+    if (maxLod === 1 && bands.in1) {
+      addBar(1, bands.in1[0], maxLod, [bands.in1[0], bands.in1[1], maxLod], 'is-l1');
+    } else if (maxLod >= 2 && bands.in1 && bands.out1) {
+      addBar(
+        1,
+        bands.in1[0],
+        bands.out1[1],
+        [bands.in1[0], bands.in1[1], bands.out1[0], bands.out1[1]],
+        'is-l1'
+      );
+      if (bands.in2) {
+        addBar(0, bands.in2[0], maxLod, [bands.in2[0], bands.in2[1], maxLod], 'is-l2');
+      }
+    }
+  }
+
+  setLodBar({ visible, maxLod, bands, t, auto, px } = {}) {
+    if (!this._lodBar) return;
+    if (visible !== undefined) this._lodBar.classList.toggle('is-visible', Boolean(visible));
+    if (maxLod !== undefined) this._lodSlider.max = String(maxLod);
+    if (bands !== undefined && maxLod !== undefined) this._renderLodBars(maxLod, bands);
+    if (auto !== undefined) this._lodAutoBtn.classList.toggle('is-on', Boolean(auto));
+    if (t !== undefined) {
+      if (auto) this._lodSlider.value = String(t.toFixed(2));
+      const label = px !== undefined ? `LOD ${t.toFixed(2)}` : `LOD ${t.toFixed(2)}`;
+      if (label !== this._lastLodText) {
+        this._lastLodText = label;
+        this._lodValEl.textContent = label;
+      }
+    }
   }
 
   _bindPressFeedback() {
@@ -18351,7 +19202,10 @@ class MossMenu {
     wrap.style.fontSize = '14px';
     wrap.style.minWidth = '112px';
     wrap.style.textAlign = 'center';
-    wrap.textContent = `${label} ↕`;
+
+    const labelEl = document.createElement('span');
+    labelEl.textContent = `${label} ↕`;
+    wrap.appendChild(labelEl);
 
     const select = document.createElement('select');
     select.className = 'pd-moss-select';
@@ -18371,7 +19225,11 @@ class MossMenu {
     }
     select.addEventListener('change', () => onSelect(select.value));
     wrap.appendChild(select);
-    return { wrap, select };
+    return {
+      wrap,
+      select,
+      setLabel: (text) => { labelEl.textContent = `${text} ↕`; },
+    };
   }
 
   _makeNote(text) {
@@ -18469,9 +19327,7 @@ class MossMenu {
 
   _buildObjectSection() {
     const bodies = this._bodies;
-    const keys = Object.keys(bodies).sort((a, b) =>
-      bodies[a].label.localeCompare(bodies[b].label)
-    );
+    const keys = Object.keys(bodies);
 
     const stepRow = document.createElement('div');
     stepRow.className = 'pd-etch-stepper';
@@ -18684,6 +19540,10 @@ class MossMenu {
 
     if (this._objectSection && def) this._objectSection.setTitle(def.label);
     if (this._objectSelect && s.bodyName !== undefined) this._objectSelect.value = s.bodyName;
+    if (this._compactPicker) {
+      if (s.bodyName !== undefined) this._compactPicker.select.value = s.bodyName;
+      if (def) this._compactPicker.setLabel(def.label);
+    }
     if (this._baseSelect && s.base !== undefined) this._baseSelect.value = s.base;
     if (this._detailSelect && s.detail !== undefined) this._detailSelect.value = s.detail;
     if (this._lightSelect && s.light !== undefined) this._lightSelect.value = s.light;
@@ -18782,6 +19642,7 @@ class MossMenu {
 
 
 
+
 const MOSS_SUN_LIGHT_POS = [30, 30, 30];
 const MOSS_SUN_DIR = new THREE.Vector3(
   MOSS_SUN_LIGHT_POS[0],
@@ -18799,9 +19660,9 @@ class MossScene {
       cameraTarget: [0, 0, 0],
       fovAxis: 'minor',
       near: 0.2,
-      far: 2000,
-      minRadius: 3.0,
-      maxRadius: 200,
+      far: 5000,
+      minRadius: 10.5,
+      maxRadius: 2500,
       defaultLighting: false,
       defaultGround: false,
       showResetButtons: false,
@@ -18824,6 +19685,8 @@ class MossScene {
 
     this._time = 0;
     this._activeBody = null;
+    this._activeLod = null;
+    this._lodAuto = true;
     this._camMode = 'free'; // 'free' | 'picker' | 'standing'
     this._selectedHexDir = new THREE.Vector3(0, 1, 0);
     this._raycaster = new THREE.Raycaster();
@@ -18856,8 +19719,15 @@ class MossScene {
     this._cloudSunsetOn = true;
     this._ringShadowOn = true;
 
+    const initialMenusVisible = Boolean(ctx.saved && ctx.saved.menusVisible);
     this._menu = new MossMenu(this.rs, {
       bodies: MOSS_BODIES,
+      initialMenusVisible,
+      onMenusToggle: (visible) => {
+        if (this.ctx && this.ctx.pulsar && this.ctx.pulsar.save) {
+          this.ctx.pulsar.save({ menusVisible: Boolean(visible) });
+        }
+      },
       onChange: (patch) => this._handleMenuChange(patch),
       onAction: (action, value) => this._handleMenuAction(action, value),
     });
@@ -18888,7 +19758,39 @@ class MossScene {
   }
 
   _handleMenuAction(action, value) {
-    if (action === 'resetCamera') {
+    if (action === 'resetAll') {
+      this._backfillOn = false;
+      this.backfillLight.visible = false;
+      this.ambientLight.color.setHex(MOSS_AMBIENT_OFF.color);
+      this.ambientLight.intensity = MOSS_AMBIENT_OFF.intensity;
+      this._cloudSunsetOn = true;
+      this._ringShadowOn = true;
+      this._lodAuto = true;
+      this.rs.setLodOverride(null);
+      const curName = this._currentBodyName;
+      const def = MOSS_BODIES[curName];
+      this._mountBody(curName);
+      this.rs.resetCamera();
+      if (def && def.cameraRadius !== null) {
+        this.rs.desiredRadius = def.cameraRadius;
+      }
+    } else if (action === 'toggleLodAuto') {
+      this._lodAuto = !this._lodAuto;
+      if (this._lodAuto) {
+        this.rs.setLodOverride(null);
+      } else if (this._activeLod) {
+        this.rs.setLodOverride(this._activeLod.currentT);
+      }
+      if (this._menu && this._activeLod) {
+        this._menu.setLodBar({ auto: this._lodAuto, t: this._activeLod.currentT });
+      }
+    } else if (action === 'setLodOverride') {
+      this._lodAuto = false;
+      this.rs.setLodOverride(value);
+      if (this._menu && this._activeLod) {
+        this._menu.setLodBar({ auto: false, t: value });
+      }
+    } else if (action === 'resetCamera') {
       this._setCameraMode('free');
       this.rs.resetCamera();
     } else if (action === 'togglePicker') {
@@ -19086,6 +19988,51 @@ class MossScene {
     });
   }
 
+  _clearActiveBody() {
+    if (this._activeLod) {
+      this.rs.removeLod(this._activeLod);
+      this.rs.scene.remove(this._activeLod.root);
+      this._activeLod.dispose();
+      this._activeLod = null;
+    } else if (this._activeBody) {
+      this.rs.scene.remove(this._activeBody.root);
+    }
+    if (this._activeBody) {
+      this._activeBody.dispose();
+      this._activeBody = null;
+    }
+  }
+
+  _buildPlanetLod(body, def) {
+    const cfg = def.lod;
+    if (!cfg) return null;
+    let lod1 = null;
+    if (cfg.lod1 !== false) {
+      const lod1Geo = new THREE.SphereGeometry(def.radius * 0.999, 18, 12);
+      const lod1Mat = cfg.unlit
+        ? new THREE.MeshBasicMaterial({ color: cfg.lod1Color || def.solidColor, transparent: true })
+        : new THREE.MeshLambertMaterial({ color: cfg.lod1Color || def.solidColor, transparent: true });
+      lod1 = new THREE.Mesh(lod1Geo, lod1Mat);
+    }
+    const dot = cfg.dot === false
+      ? null
+      : makeLodDot({
+          color: cfg.dotColor || def.solidColor,
+          sizePx: cfg.dotSizePx || 7,
+          glow: Boolean(cfg.dotGlow),
+          matchRadius: cfg.matchRadius !== false,
+          phased: Boolean(cfg.phased),
+          sunDir: MOSS_SUN_DIR,
+        });
+    return new LodGroup({
+      lod0: body.root,
+      lod1,
+      dot,
+      boundingRadius: def.radius,
+      thresholds: { lod1Px: 140, dotPx: 22, blend: 0.32, fadeOut: Boolean(cfg.fadeOut) },
+    });
+  }
+
   _mountBody(name, levelOverride = null, keepState = false) {
     const def = MOSS_BODIES[name];
     if (!def) return;
@@ -19093,11 +20040,7 @@ class MossScene {
     const prevRotY = keepState && this._activeBody ? this._activeBody.root.rotation.y : 0;
     const prevMeshRotY = keepState && this._activeBody ? this._activeBody.mesh.rotation.y : 0;
 
-    if (this._activeBody) {
-      this.rs.scene.remove(this._activeBody.root);
-      this._activeBody.dispose();
-      this._activeBody = null;
-    }
+    this._clearActiveBody();
 
     if (!keepState) {
       this._base = def.base;
@@ -19140,7 +20083,26 @@ class MossScene {
     this._currentBodyName = name;
     this._currentLevel = effectiveLevel;
     this._activeBody = body;
-    this.rs.scene.add(body.root);
+
+    const lodGroup = this._buildPlanetLod(body, def);
+    if (lodGroup) {
+      this._activeLod = lodGroup;
+      this.rs.addLod(lodGroup);
+      this.rs.scene.add(lodGroup.root);
+      if (this._menu) {
+        this._menu.setLodBar({
+          visible: true,
+          maxLod: lodGroup.maxLod,
+          bands: lodGroup.bands,
+          auto: this._lodAuto,
+          t: this._lodAuto ? lodGroup.currentT : (this.rs._lodOverride || 0),
+        });
+      }
+    } else {
+      this.rs.scene.add(body.root);
+      if (this._menu) this._menu.setLodBar({ visible: false });
+    }
+
     this._syncAllUi();
 
     if (keepState && this._camMode === 'standing') {
@@ -19167,6 +20129,13 @@ class MossScene {
         }
         if (this._menu) {
           this._menu.setCameraInfo(this.rs.camera.position, this.rs.lookAtTarget);
+          if (this._activeLod) {
+            this._menu.setLodBar({
+              t: this._activeLod.currentT,
+              auto: this._lodAuto,
+              px: this._activeLod.lastPx,
+            });
+          }
         }
       },
     });
@@ -19177,11 +20146,7 @@ class MossScene {
       this._menu.destroy();
       this._menu = null;
     }
-    if (this._activeBody) {
-      this.rs.scene.remove(this._activeBody.root);
-      this._activeBody.dispose();
-      this._activeBody = null;
-    }
+    this._clearActiveBody();
     if (this.rs) {
       this.rs.destroy();
       this.rs = null;

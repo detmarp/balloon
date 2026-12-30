@@ -5,6 +5,7 @@
 // ============================================================================
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { Redshift } from '../../redshift/index.js';
+import { LodGroup, makeLodDot } from '../../redshift/lod.js';
 import { MOSS_BODIES, MossBody } from './mossBody.js';
 import { MossMenu } from './mossMenu.js';
 
@@ -26,9 +27,9 @@ export class MossScene {
       cameraTarget: [0, 0, 0],
       fovAxis: 'minor',
       near: 0.2,
-      far: 2000,
-      minRadius: 3.0,
-      maxRadius: 200,
+      far: 5000,
+      minRadius: 10.5,
+      maxRadius: 2500,
       defaultLighting: false,
       defaultGround: false,
       showResetButtons: false,
@@ -51,6 +52,8 @@ export class MossScene {
 
     this._time = 0;
     this._activeBody = null;
+    this._activeLod = null;
+    this._lodAuto = true;
     this._camMode = 'free'; // 'free' | 'picker' | 'standing'
     this._selectedHexDir = new THREE.Vector3(0, 1, 0);
     this._raycaster = new THREE.Raycaster();
@@ -83,8 +86,15 @@ export class MossScene {
     this._cloudSunsetOn = true;
     this._ringShadowOn = true;
 
+    const initialMenusVisible = Boolean(ctx.saved && ctx.saved.menusVisible);
     this._menu = new MossMenu(this.rs, {
       bodies: MOSS_BODIES,
+      initialMenusVisible,
+      onMenusToggle: (visible) => {
+        if (this.ctx && this.ctx.pulsar && this.ctx.pulsar.save) {
+          this.ctx.pulsar.save({ menusVisible: Boolean(visible) });
+        }
+      },
       onChange: (patch) => this._handleMenuChange(patch),
       onAction: (action, value) => this._handleMenuAction(action, value),
     });
@@ -115,7 +125,39 @@ export class MossScene {
   }
 
   _handleMenuAction(action, value) {
-    if (action === 'resetCamera') {
+    if (action === 'resetAll') {
+      this._backfillOn = false;
+      this.backfillLight.visible = false;
+      this.ambientLight.color.setHex(MOSS_AMBIENT_OFF.color);
+      this.ambientLight.intensity = MOSS_AMBIENT_OFF.intensity;
+      this._cloudSunsetOn = true;
+      this._ringShadowOn = true;
+      this._lodAuto = true;
+      this.rs.setLodOverride(null);
+      const curName = this._currentBodyName;
+      const def = MOSS_BODIES[curName];
+      this._mountBody(curName);
+      this.rs.resetCamera();
+      if (def && def.cameraRadius !== null) {
+        this.rs.desiredRadius = def.cameraRadius;
+      }
+    } else if (action === 'toggleLodAuto') {
+      this._lodAuto = !this._lodAuto;
+      if (this._lodAuto) {
+        this.rs.setLodOverride(null);
+      } else if (this._activeLod) {
+        this.rs.setLodOverride(this._activeLod.currentT);
+      }
+      if (this._menu && this._activeLod) {
+        this._menu.setLodBar({ auto: this._lodAuto, t: this._activeLod.currentT });
+      }
+    } else if (action === 'setLodOverride') {
+      this._lodAuto = false;
+      this.rs.setLodOverride(value);
+      if (this._menu && this._activeLod) {
+        this._menu.setLodBar({ auto: false, t: value });
+      }
+    } else if (action === 'resetCamera') {
       this._setCameraMode('free');
       this.rs.resetCamera();
     } else if (action === 'togglePicker') {
@@ -313,6 +355,51 @@ export class MossScene {
     });
   }
 
+  _clearActiveBody() {
+    if (this._activeLod) {
+      this.rs.removeLod(this._activeLod);
+      this.rs.scene.remove(this._activeLod.root);
+      this._activeLod.dispose();
+      this._activeLod = null;
+    } else if (this._activeBody) {
+      this.rs.scene.remove(this._activeBody.root);
+    }
+    if (this._activeBody) {
+      this._activeBody.dispose();
+      this._activeBody = null;
+    }
+  }
+
+  _buildPlanetLod(body, def) {
+    const cfg = def.lod;
+    if (!cfg) return null;
+    let lod1 = null;
+    if (cfg.lod1 !== false) {
+      const lod1Geo = new THREE.SphereGeometry(def.radius * 0.999, 18, 12);
+      const lod1Mat = cfg.unlit
+        ? new THREE.MeshBasicMaterial({ color: cfg.lod1Color || def.solidColor, transparent: true })
+        : new THREE.MeshLambertMaterial({ color: cfg.lod1Color || def.solidColor, transparent: true });
+      lod1 = new THREE.Mesh(lod1Geo, lod1Mat);
+    }
+    const dot = cfg.dot === false
+      ? null
+      : makeLodDot({
+          color: cfg.dotColor || def.solidColor,
+          sizePx: cfg.dotSizePx || 7,
+          glow: Boolean(cfg.dotGlow),
+          matchRadius: cfg.matchRadius !== false,
+          phased: Boolean(cfg.phased),
+          sunDir: MOSS_SUN_DIR,
+        });
+    return new LodGroup({
+      lod0: body.root,
+      lod1,
+      dot,
+      boundingRadius: def.radius,
+      thresholds: { lod1Px: 140, dotPx: 22, blend: 0.32, fadeOut: Boolean(cfg.fadeOut) },
+    });
+  }
+
   _mountBody(name, levelOverride = null, keepState = false) {
     const def = MOSS_BODIES[name];
     if (!def) return;
@@ -320,11 +407,7 @@ export class MossScene {
     const prevRotY = keepState && this._activeBody ? this._activeBody.root.rotation.y : 0;
     const prevMeshRotY = keepState && this._activeBody ? this._activeBody.mesh.rotation.y : 0;
 
-    if (this._activeBody) {
-      this.rs.scene.remove(this._activeBody.root);
-      this._activeBody.dispose();
-      this._activeBody = null;
-    }
+    this._clearActiveBody();
 
     if (!keepState) {
       this._base = def.base;
@@ -367,7 +450,26 @@ export class MossScene {
     this._currentBodyName = name;
     this._currentLevel = effectiveLevel;
     this._activeBody = body;
-    this.rs.scene.add(body.root);
+
+    const lodGroup = this._buildPlanetLod(body, def);
+    if (lodGroup) {
+      this._activeLod = lodGroup;
+      this.rs.addLod(lodGroup);
+      this.rs.scene.add(lodGroup.root);
+      if (this._menu) {
+        this._menu.setLodBar({
+          visible: true,
+          maxLod: lodGroup.maxLod,
+          bands: lodGroup.bands,
+          auto: this._lodAuto,
+          t: this._lodAuto ? lodGroup.currentT : (this.rs._lodOverride || 0),
+        });
+      }
+    } else {
+      this.rs.scene.add(body.root);
+      if (this._menu) this._menu.setLodBar({ visible: false });
+    }
+
     this._syncAllUi();
 
     if (keepState && this._camMode === 'standing') {
@@ -394,6 +496,13 @@ export class MossScene {
         }
         if (this._menu) {
           this._menu.setCameraInfo(this.rs.camera.position, this.rs.lookAtTarget);
+          if (this._activeLod) {
+            this._menu.setLodBar({
+              t: this._activeLod.currentT,
+              auto: this._lodAuto,
+              px: this._activeLod.lastPx,
+            });
+          }
         }
       },
     });
@@ -404,11 +513,7 @@ export class MossScene {
       this._menu.destroy();
       this._menu = null;
     }
-    if (this._activeBody) {
-      this.rs.scene.remove(this._activeBody.root);
-      this._activeBody.dispose();
-      this._activeBody = null;
-    }
+    this._clearActiveBody();
     if (this.rs) {
       this.rs.destroy();
       this.rs = null;
