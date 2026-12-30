@@ -62,7 +62,7 @@ export function renderAvatarSvg(index) {
     mouth = `<path d="M40 70 Q51 73 61 66" fill="none" stroke="#1e293b" stroke-width="3.2" stroke-linecap="round"/>`;
   }
 
-  return `<svg viewBox="0 0 100 100" style="display:block;width:100%;height:100%;" aria-label="${a.name}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" style="display:block;width:100%;height:100%;" aria-label="${a.name}">
     <rect width="100" height="100" rx="16" fill="${a.bg}"/>
     <circle cx="50" cy="54" r="29" fill="${a.skin}" stroke="#1e293b" stroke-width="2.5"/>
     ${hair}

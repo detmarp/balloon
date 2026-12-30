@@ -254,13 +254,27 @@ export class LoveLetterGame {
       return;
     }
 
-    const discardOwner = `discard${playerIndex}`;
-    yield* this._moveCard(cmd.cardIndex, discardOwner, 'faceup');
-    yield {
-      type: 'play_card',
-      cardIndex: cmd.cardIndex,
-      playerIndex,
-    };
+    if (card.suit === 'handmaid') {
+      yield* this._moveCard(cmd.cardIndex, `shown${playerIndex}`, 'faceup');
+      this.core.players[playerIndex].protected = true;
+      yield {
+        type: 'play_card',
+        cardIndex: cmd.cardIndex,
+        playerIndex,
+      };
+      yield {
+        type: 'protect',
+        playerIndex,
+      };
+    } else {
+      const discardOwner = `discard${playerIndex}`;
+      yield* this._moveCard(cmd.cardIndex, discardOwner, 'faceup');
+      yield {
+        type: 'play_card',
+        cardIndex: cmd.cardIndex,
+        playerIndex,
+      };
+    }
 
     // Guard effect: target an eligible opponent and guess a non-Guard rank (2-8)
     if (card.suit === 'guard') {
@@ -282,6 +296,60 @@ export class LoveLetterGame {
               type: 'no',
               targetIndex: cmd.targetIndex,
               guessRank,
+            };
+          }
+        }
+      }
+    }
+
+    // Priest effect: placeholder reveal action (does NOT change card visibility in core)
+    if (card.suit === 'priest') {
+      const eligible = this.getEligibleTargets(playerIndex);
+      if (eligible.length > 0 && eligible.includes(cmd.targetIndex)) {
+        const targetHeld = this.deck.cardsByOwner(`player${cmd.targetIndex}`);
+        yield {
+          type: 'reveal',
+          playerIndex: cmd.targetIndex,
+          cardIndex: targetHeld[0] ? targetHeld[0].index : null,
+          byPlayer: playerIndex,
+        };
+      }
+    }
+
+    // Baron effect: reveal target card, compare remaining hands; lower is knocked out, tie emits continue
+    if (card.suit === 'baron') {
+      const eligible = this.getEligibleTargets(playerIndex);
+      if (eligible.length > 0 && eligible.includes(cmd.targetIndex)) {
+        const myHeld = this.deck.cardsByOwner(`player${playerIndex}`);
+        const targetHeld = this.deck.cardsByOwner(`player${cmd.targetIndex}`);
+        const myCard = myHeld[0] || null;
+        const targetCard = targetHeld[0] || null;
+
+        yield {
+          type: 'reveal',
+          playerIndex: cmd.targetIndex,
+          cardIndex: targetCard ? targetCard.index : null,
+          byPlayer: playerIndex,
+        };
+
+        if (myCard && targetCard) {
+          if (myCard.rank < targetCard.rank) {
+            yield* this._moveCard(myCard.index, `discard${playerIndex}`, 'faceup');
+            this.core.players[playerIndex].eliminated = true;
+            yield {
+              type: 'knocked_out',
+              playerIndex,
+            };
+          } else if (targetCard.rank < myCard.rank) {
+            yield* this._moveCard(targetCard.index, `discard${cmd.targetIndex}`, 'faceup');
+            this.core.players[cmd.targetIndex].eliminated = true;
+            yield {
+              type: 'knocked_out',
+              playerIndex: cmd.targetIndex,
+            };
+          } else {
+            yield {
+              type: 'continue',
             };
           }
         }
@@ -345,6 +413,14 @@ export class LoveLetterGame {
     while (this.core.players[nextPlayer].eliminated) {
       nextPlayer = (nextPlayer + 1) % count;
     }
+
+    // Clear Handmaid protection before the protected player's next turn starts
+    const shownCards = this.deck.cardsByOwner(`shown${nextPlayer}`);
+    for (const sc of shownCards) {
+      yield* this._moveCard(sc.index, `discard${nextPlayer}`, 'faceup');
+    }
+    this.core.players[nextPlayer].protected = false;
+
     this.core.turnIndex = nextPlayer;
     yield {
       type: 'turn_start',

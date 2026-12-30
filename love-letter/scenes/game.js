@@ -5,6 +5,8 @@ import { getAvatarMeta, renderAvatarSvg } from '../avatars.js';
 
 const SEAT_W = 360;
 const SEAT_H = 260;
+const AVATAR_SIZE = 68;
+const SEAT_PAD = 12;
 const DECK_W = 112;
 const DECK_H = 158;
 const DECK_CX = 400;
@@ -15,8 +17,20 @@ const MINI_W = 44;
 const MINI_H = 58;
 const MINI_STEP = 22;
 const DRAG_THRESHOLD = 12;
-const MAX_ACTION_LOG = 18;
-const SHOW_ACTION_LOG = false;
+const MAX_ACTION_LOG = 16;
+const SHOW_ACTION_LOG = true;
+
+const GUESS_RANKS = [
+  { rank: 2, label: '2 Pr' },
+  { rank: 3, label: '3 Ba' },
+  { rank: 4, label: '4 Hm' },
+  { rank: 5, label: '5 Pn' },
+  { rank: 6, label: '6 Ki' },
+  { rank: 7, label: '7 Co' },
+  { rank: 8, label: '8 Ps' },
+];
+
+const BACK_BTN = { x: 20, y: 20, w: 96, h: 48 };
 
 function easeInOut(t) {
   const c = Math.max(0, Math.min(1, t));
@@ -25,6 +39,10 @@ function easeInOut(t) {
 
 function lerp(a, b, t) {
   return a + (b - a) * t;
+}
+
+function pointInRect(px, py, r) {
+  return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
 }
 
 function roundRect(g, x, y, w, h, r) {
@@ -85,7 +103,7 @@ function drawCardFace(g, w, h, suit, rank, isMini, highlight) {
     g.lineWidth = 3.5;
     g.strokeStyle = '#22c55e';
   } else if (highlight === 'shown') {
-    g.lineWidth = 3;
+    g.lineWidth = 3.5;
     g.strokeStyle = '#38bdf8';
   } else {
     g.lineWidth = isMini ? 2 : 3;
@@ -138,7 +156,6 @@ function drawCardBack(g, w, h, isDeckTop = false, deckCount = 0) {
   g.strokeStyle = '#fde68a';
   g.stroke();
 
-  // Inner ornate border
   roundRect(g, -w / 2 + 7, -h / 2 + 7, w - 14, h - 14, Math.max(4, r - 4));
   g.lineWidth = 1.5;
   g.strokeStyle = 'rgba(253, 230, 138, 0.55)';
@@ -171,16 +188,47 @@ export class GameScene {
     this._busy = false;
     this._cleanupFns = [];
     this.selectedCardIndex = null;
+    this.selectedTargetIndex = null;
+    this.selectedGuessRank = null;
     this._actionSeq = 0;
     this._actionHistory = [];
-    this._sprites = new Map(); // cardIndex -> sprite
-    this._tempSprites = []; // shuffle flyers etc.
+    this._sprites = new Map();
+    this._tempSprites = [];
+    this._avatarImages = new Map();
+    this._revealOkResolve = null;
     this._dragging = null;
-    this._lastCardTap = null;
+    this._actionBtnRect = null;
+    this._actionBtnInfo = null;
+    this._guessBtnRects = [];
 
     this.savedCurrent = loadCurrentGame(ctx.pulsar);
     this.game = this.savedCurrent ? new LoveLetterGame(this.savedCurrent) : null;
 
+    this.seats = [];
+    this.seatRects = new Map();
+    this.innerRects = new Map();
+    this.avatars = [];
+
+    if (this.game) {
+      const count = this.game.setup.players;
+      this.avatars = (this.savedCurrent && Array.isArray(this.savedCurrent.avatars))
+        ? this.savedCurrent.avatars
+        : Array.from({ length: count }, (_, i) => i);
+
+      this.seats = getSeatLayouts(count);
+      for (const seat of this.seats) {
+        this.seatRects.set(seat.id, { x: seat.x, y: seat.y, w: seat.w, h: seat.h });
+        const isRight = seat.corner === 'tr';
+        const innerX = isRight ? seat.x + SEAT_PAD : seat.x + SEAT_PAD + AVATAR_SIZE + 12;
+        const innerW = seat.w - (SEAT_PAD * 2 + AVATAR_SIZE + 12);
+        const innerY = seat.y + SEAT_PAD + 34;
+        const innerH = seat.h - (SEAT_PAD * 2 + 34);
+        this.innerRects.set(seat.id, { x: innerX, y: innerY, w: innerW, h: innerH });
+      }
+      this._preloadAvatars();
+    }
+
+    // Pure canvas stage — game UI lives on canvas; only the debug Action Log is pass-through HTML
     this.stage = createStage(ctx, {
       fill: '#475569',
       border: '#94a3b8',
@@ -188,30 +236,6 @@ export class GameScene {
       onDraw: (g, now) => this._drawCanvas(g, now),
     });
 
-    const table = document.createElement('div');
-    table.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
-    this.table = table;
-
-    // Minimal Back button floating at top-left
-    const backBtn = document.createElement('button');
-    backBtn.type = 'button';
-    backBtn.textContent = 'Back';
-    backBtn.style.cssText = [
-      'position:absolute',
-      'left:calc(20 * var(--u))',
-      'top:calc(20 * var(--u))',
-      'pointer-events:auto',
-      'padding:calc(10 * var(--u)) calc(22 * var(--u))',
-      'font-size:calc(22 * var(--u))',
-      'cursor:pointer',
-      'z-index:10',
-    ].join(';');
-    backBtn.addEventListener('click', () => {
-      ctx.pulsar.goto('menu');
-    });
-    table.appendChild(backBtn);
-
-    // Pass-through action history panel shifted to the right side of the screen
     const logPanel = document.createElement('div');
     logPanel.style.cssText = [
       'position:fixed',
@@ -240,186 +264,26 @@ export class GameScene {
     this.logList = logList;
     ctx.el.appendChild(logPanel);
 
-    this.seatRects = new Map();
-    this.innerRects = new Map();
-    this.seatEls = new Map();
-    this.seatAvatarEls = new Map();
-    this.seatMarkers = new Map();
-    this.seatTokenEls = new Map();
-    this.seatOutEls = new Map();
-
     if (this.game) {
-      const count = this.game.setup.players;
-      this.avatars = (this.savedCurrent && Array.isArray(this.savedCurrent.avatars))
-        ? this.savedCurrent.avatars
-        : Array.from({ length: count }, (_, i) => i);
-
-      const seats = getSeatLayouts(count);
-      const avatarSize = 68;
-      const pad = 12;
-
-      for (const seat of seats) {
-        this.seatRects.set(seat.id, { x: seat.x, y: seat.y, w: seat.w, h: seat.h });
-
-        const rect = document.createElement('div');
-        rect.style.cssText = [
-          'position:absolute',
-          `left:calc(${seat.x} * var(--u))`,
-          `top:calc(${seat.y} * var(--u))`,
-          `width:calc(${seat.w} * var(--u))`,
-          `height:calc(${seat.h} * var(--u))`,
-          'border:calc(3 * var(--u)) solid rgba(226,232,240,0.45)',
-          'border-radius:calc(18 * var(--u))',
-          'background:rgba(15,23,42,0.28)',
-          'box-sizing:border-box',
-        ].join(';');
-        this.seatEls.set(seat.id, rect);
-
-        const isRight = seat.corner === 'tr';
-        const avatarIndex = this.avatars[seat.id] ?? seat.id;
-
-        const avatarEl = document.createElement('div');
-        avatarEl.innerHTML = renderAvatarSvg(avatarIndex);
-        avatarEl.style.cssText = [
-          'position:absolute',
-          isRight ? `right:calc(${pad} * var(--u))` : `left:calc(${pad} * var(--u))`,
-          `top:calc(${pad} * var(--u))`,
-          `width:calc(${avatarSize} * var(--u))`,
-          `height:calc(${avatarSize} * var(--u))`,
-          'border-radius:calc(14 * var(--u))',
-          'border:calc(3 * var(--u)) solid #f8fafc',
-          'box-shadow:0 calc(3 * var(--u)) calc(8 * var(--u)) rgba(0,0,0,0.3)',
-          'overflow:hidden',
-          'box-sizing:border-box',
-        ].join(';');
-        this.seatAvatarEls.set(seat.id, avatarEl);
-
-        const tag = document.createElement('div');
-        tag.textContent = seat.id === 0 ? 'You' : getAvatarMeta(avatarIndex).name;
-        tag.style.cssText = [
-          'position:absolute',
-          isRight
-            ? `right:calc(${pad + avatarSize + 12} * var(--u))`
-            : `left:calc(${pad + avatarSize + 12} * var(--u))`,
-          `top:calc(${pad} * var(--u))`,
-          'display:flex',
-          'align-items:flex-start',
-          'line-height:1',
-          'color:rgba(241,245,249,0.9)',
-          'font-size:calc(24 * var(--u))',
-          'font-weight:700',
-        ].join(';');
-
-        const playArea = document.createElement('div');
-        playArea.style.cssText = [
-          'position:absolute',
-          isRight
-            ? `right:calc(${pad + avatarSize + 12} * var(--u))`
-            : `left:calc(${pad + avatarSize + 12} * var(--u))`,
-          isRight
-            ? `left:calc(${pad} * var(--u))`
-            : `right:calc(${pad} * var(--u))`,
-          `top:calc(${pad + 34} * var(--u))`,
-          `bottom:calc(${pad} * var(--u))`,
-          'border:calc(2 * var(--u)) dashed rgba(226,232,240,0.45)',
-          'border-radius:calc(12 * var(--u))',
-          'background:rgba(15,23,42,0.22)',
-          'box-sizing:border-box',
-        ].join(';');
-
-        const innerX = isRight ? seat.x + pad : seat.x + pad + avatarSize + 12;
-        const innerW = seat.w - (pad * 2 + avatarSize + 12);
-        const innerY = seat.y + pad + 34;
-        const innerH = seat.h - (pad * 2 + 34);
-        this.innerRects.set(seat.id, { x: innerX, y: innerY, w: innerW, h: innerH });
-
-        const chipSize = 36;
-        const chipOffset = pad + (avatarSize - chipSize) / 2;
-        const marker = document.createElement('div');
-        marker.style.cssText = [
-          'position:absolute',
-          isRight
-            ? `right:calc(${chipOffset} * var(--u))`
-            : `left:calc(${chipOffset} * var(--u))`,
-          `top:calc(${pad + avatarSize + 14} * var(--u))`,
-          `width:calc(${chipSize} * var(--u))`,
-          `height:calc(${chipSize} * var(--u))`,
-          'border-radius:50%',
-          'background:radial-gradient(circle at 35% 35%, #fef08a, #facc15 60%, #ca8a04)',
-          'border:calc(3 * var(--u)) solid #fef9c3',
-          'box-shadow:0 calc(3 * var(--u)) calc(8 * var(--u)) rgba(0,0,0,0.4), 0 0 calc(10 * var(--u)) rgba(253,224,71,0.65)',
-          'box-sizing:border-box',
-          'display:none',
-        ].join(';');
-        this.seatMarkers.set(seat.id, marker);
-
-        const tokenEl = document.createElement('div');
-        tokenEl.style.cssText = [
-          'position:absolute',
-          isRight ? `left:calc(${pad} * var(--u))` : `right:calc(${pad} * var(--u))`,
-          `top:calc(${pad} * var(--u))`,
-          'display:flex',
-          'align-items:center',
-          'gap:calc(4 * var(--u))',
-          'font-size:calc(18 * var(--u))',
-          'font-weight:800',
-          'color:#fde047',
-          'text-shadow:0 calc(1 * var(--u)) calc(3 * var(--u)) rgba(0,0,0,0.65)',
-        ].join(';');
-        const pData = this.game.core.players[seat.id];
-        const tCount = pData ? pData.tokens : 0;
-        tokenEl.textContent = tCount > 0 ? `♥ ${tCount}` : '';
-        this.seatTokenEls.set(seat.id, tokenEl);
-
-        const outEl = document.createElement('div');
-        outEl.textContent = 'OUT';
-        outEl.style.cssText = [
-          'position:absolute',
-          isRight ? `left:calc(${pad} * var(--u))` : `right:calc(${pad} * var(--u))`,
-          `top:calc(${pad} * var(--u))`,
-          'display:none',
-          'align-items:center',
-          'font-size:calc(20 * var(--u))',
-          'font-weight:800',
-          'letter-spacing:0.06em',
-          'color:#f87171',
-          'background:rgba(15,23,42,0.8)',
-          'padding:calc(2 * var(--u)) calc(8 * var(--u))',
-          'border-radius:calc(6 * var(--u))',
-          'border:calc(2 * var(--u)) solid #ef4444',
-          'line-height:1.1',
-          'z-index:6',
-        ].join(';');
-        this.seatOutEls.set(seat.id, outEl);
-
-        rect.append(tag, tokenEl, outEl, playArea, avatarEl, marker);
-        table.appendChild(rect);
-      }
-
-      // Transparent HTML hit-zone over the canvas deck so Deal / Draw / Drag work cleanly
-      const deckZone = document.createElement('div');
-      deckZone.style.cssText = [
-        'position:absolute',
-        `left:calc(${DECK_CX - DECK_W / 2} * var(--u))`,
-        `top:calc(${DECK_CY - DECK_H / 2} * var(--u))`,
-        `width:calc(${DECK_W} * var(--u))`,
-        `height:calc(${DECK_H} * var(--u))`,
-        'pointer-events:auto',
-        'touch-action:none',
-        'z-index:5',
-      ].join(';');
-      this.deckZone = deckZone;
-      table.appendChild(deckZone);
-
-      // Seed initial sprites for any cards already outside the deck (restore on reload)
       this._layoutAllSprites(false);
-      this._syncTurnUI();
-      this._bindDrawDrag();
-      this._bindCanvasCardPick();
-      this.stage.requestDraw();
     }
 
-    this.stage.overlay.appendChild(table);
+    this._bindInput();
+    this.stage.requestDraw();
+  }
+
+  _preloadAvatars() {
+    const unique = new Set(this.avatars);
+    for (const idx of unique) {
+      if (this._avatarImages.has(idx)) continue;
+      const svg = renderAvatarSvg(idx);
+      const img = new Image();
+      img.onload = () => {
+        if (!this._destroyed) this.stage.requestDraw();
+      };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      this._avatarImages.set(idx, img);
+    }
   }
 
   _recordAction(action) {
@@ -472,6 +336,30 @@ export class GameScene {
   _canPlay() {
     if (!this.game || this.game.core.phase !== 'playing') return false;
     return this._activeHeld().length >= 2;
+  }
+
+  _isGuardSelected() {
+    if (!this.game || this.selectedCardIndex === null) return false;
+    const card = this.game.deck.getCard(this.selectedCardIndex);
+    return Boolean(card && card.suit === 'guard');
+  }
+
+  _isPriestSelected() {
+    if (!this.game || this.selectedCardIndex === null) return false;
+    const card = this.game.deck.getCard(this.selectedCardIndex);
+    return Boolean(card && card.suit === 'priest');
+  }
+
+  _isBaronSelected() {
+    if (!this.game || this.selectedCardIndex === null) return false;
+    const card = this.game.deck.getCard(this.selectedCardIndex);
+    return Boolean(card && card.suit === 'baron');
+  }
+
+  _isHandmaidSelected() {
+    if (!this.game || this.selectedCardIndex === null) return false;
+    const card = this.game.deck.getCard(this.selectedCardIndex);
+    return Boolean(card && card.suit === 'handmaid');
   }
 
   _getHandTarget(playerIndex, idxInHand, countInHand) {
@@ -566,28 +454,22 @@ export class GameScene {
   _layoutAllSprites(animate = true, duration = 200) {
     if (!this.game) return;
     const count = this.game.setup.players;
-    const activeId = this.game.core.turnIndex;
-    const canPlay = this._canPlay();
 
     for (let p = 0; p < count; p++) {
       const held = this.game.deck.cardsByOwner(`player${p}`);
       held.forEach((c, idx) => {
         const tgt = this._getHandTarget(p, idx, held.length);
-        const highlight = (canPlay && p === activeId)
-          ? (this.selectedCardIndex === c.index ? 'selected' : 'choice')
-          : null;
         const sp = this._ensureSprite(c.index, {
           ...tgt,
           flip: 1,
           z: 5 + idx,
           isMini: false,
-          highlight,
+          highlight: null,
         });
-        sp.highlight = highlight;
         sp.isMini = false;
         sp.z = 5 + idx;
         if (animate) {
-          this._animateSprite(sp, { ...tgt, flip: 1, rot: 0, z: 5 + idx, isMini: false, highlight }, duration);
+          this._animateSprite(sp, { ...tgt, flip: 1, rot: 0, z: 5 + idx, isMini: false }, duration);
         } else {
           sp.x = tgt.x;
           sp.y = tgt.y;
@@ -609,10 +491,9 @@ export class GameScene {
           highlight: null,
         });
         sp.isMini = true;
-        sp.highlight = null;
         sp.z = 10 + idx;
         if (animate) {
-          this._animateSprite(sp, { ...tgt, flip: 1, rot: 0, z: 10 + idx, isMini: true, highlight: null }, duration);
+          this._animateSprite(sp, { ...tgt, flip: 1, rot: 0, z: 10 + idx, isMini: true }, duration);
         } else {
           sp.x = tgt.x;
           sp.y = tgt.y;
@@ -634,10 +515,9 @@ export class GameScene {
           highlight: 'shown',
         });
         sp.isMini = true;
-        sp.highlight = 'shown';
         sp.z = 20 + idx;
         if (animate) {
-          this._animateSprite(sp, { ...tgt, flip: 1, rot: 0, z: 20 + idx, isMini: true, highlight: 'shown' }, duration);
+          this._animateSprite(sp, { ...tgt, flip: 1, rot: 0, z: 20 + idx, isMini: true }, duration);
         } else {
           sp.x = tgt.x;
           sp.y = tgt.y;
@@ -686,13 +566,14 @@ export class GameScene {
     if (sp.rot) g.rotate(sp.rot);
     g.scale(scaleX, 1);
 
-    // Subtle lift shadow
     g.shadowColor = sp.highlight === 'selected'
-      ? 'rgba(74, 222, 128, 0.75)'
+      ? 'rgba(74, 222, 128, 0.8)'
       : sp.highlight === 'choice'
         ? 'rgba(34, 197, 94, 0.45)'
-        : 'rgba(15, 23, 42, 0.4)';
-    g.shadowBlur = sp.highlight ? 14 : 8;
+        : sp.highlight === 'shown'
+          ? 'rgba(56, 189, 248, 0.65)'
+          : 'rgba(15, 23, 42, 0.4)';
+    g.shadowBlur = sp.highlight ? 16 : 8;
     g.shadowOffsetX = 0;
     g.shadowOffsetY = 3;
 
@@ -704,11 +585,357 @@ export class GameScene {
     g.restore();
   }
 
+  _computeActionButton(guardMode, priestMode, baronMode, eligibleTargets) {
+    if (!this.game) return null;
+    if (this._revealOkResolve) {
+      return { id: 'ok', label: 'OK', selected: true };
+    }
+    if (this._busy) return null;
+    if (this.game.core.phase === 'ready') {
+      return { id: 'deal', label: 'Deal', selected: false };
+    }
+    if (this.game.core.phase === 'round_over') {
+      return { id: 'next_round', label: 'Next Round', selected: false };
+    }
+    if (this._canPlay() && this.selectedCardIndex !== null) {
+      if (this._isHandmaidSelected()) {
+        return { id: 'protect', label: 'Protect', selected: true };
+      }
+      if ((!guardMode && !priestMode && !baronMode) || eligibleTargets.length === 0) {
+        return { id: 'discard', label: 'Discard', selected: true };
+      }
+      if (priestMode) {
+        return this.selectedTargetIndex !== null
+          ? { id: 'reveal', label: 'Reveal', selected: true }
+          : null;
+      }
+      if (baronMode) {
+        return this.selectedTargetIndex !== null
+          ? { id: 'compare', label: 'Compare', selected: true }
+          : null;
+      }
+      if (this.selectedTargetIndex !== null && this.selectedGuessRank !== null) {
+        return { id: 'play', label: 'Play', selected: true };
+      }
+      return null;
+    }
+    if (this._canDraw()) {
+      return { id: 'draw', label: 'Draw', selected: false };
+    }
+    return null;
+  }
+
+  _drawSeat(g, seat, state) {
+    const { activeId, needsTarget, eligibleTargets } = state;
+    const p = this.game.core.players[seat.id];
+    const eliminated = Boolean(p && p.eliminated);
+    const active = seat.id === activeId && !eliminated;
+    const isEligible = needsTarget && eligibleTargets.includes(seat.id);
+    const isTargetSelected = isEligible && this.selectedTargetIndex === seat.id;
+    const isRight = seat.corner === 'tr';
+    const avatarIndex = this.avatars[seat.id] ?? seat.id;
+
+    g.save();
+    g.globalAlpha = eliminated ? 0.55 : 1;
+
+    // Outer seat rectangle
+    roundRect(g, seat.x, seat.y, seat.w, seat.h, 18);
+    g.fillStyle = 'rgba(15, 23, 42, 0.30)';
+    g.fill();
+    g.lineWidth = active ? 4 : 3;
+    g.strokeStyle = active ? '#fde047' : 'rgba(226, 232, 240, 0.45)';
+    g.stroke();
+
+    // Inner play area dashed rectangle (drawn BEFORE cards so zero scrimming!)
+    const inner = this.innerRects.get(seat.id);
+    roundRect(g, inner.x, inner.y, inner.w, inner.h, 12);
+    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    g.fill();
+    g.save();
+    g.setLineDash([7, 5]);
+    g.lineWidth = 2;
+    g.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+    g.stroke();
+    g.restore();
+
+    // Player name upper-aligned beside avatar
+    g.fillStyle = 'rgba(241, 245, 249, 0.92)';
+    g.font = '700 24px system-ui, -apple-system, sans-serif';
+    g.textBaseline = 'top';
+    g.textAlign = isRight ? 'right' : 'left';
+    const nameX = isRight
+      ? seat.x + seat.w - (SEAT_PAD + AVATAR_SIZE + 12)
+      : seat.x + SEAT_PAD + AVATAR_SIZE + 12;
+    g.fillText(seat.id === 0 ? 'You' : getAvatarMeta(avatarIndex).name, nameX, seat.y + SEAT_PAD);
+
+    // Token badge opposite avatar/name
+    const isProtected = Boolean(p && p.protected && !eliminated);
+    const tCount = p ? p.tokens : 0;
+    if (tCount > 0 && !eliminated) {
+      g.fillStyle = '#fde047';
+      g.font = '800 19px system-ui, -apple-system, sans-serif';
+      g.textAlign = isRight ? 'left' : 'right';
+      g.textBaseline = 'top';
+      const tokOffset = isProtected ? 114 : 0;
+      const tokX = isRight
+        ? seat.x + SEAT_PAD + tokOffset
+        : seat.x + seat.w - SEAT_PAD - tokOffset;
+      g.fillText(`♥ ${tCount}`, tokX, seat.y + SEAT_PAD + 2);
+    }
+
+    // PROTECTED badge opposite avatar/name when Handmaid is active
+    if (isProtected) {
+      g.save();
+      const bw = 104;
+      const bh = 26;
+      const bx = isRight ? seat.x + SEAT_PAD : seat.x + seat.w - SEAT_PAD - bw;
+      const by = seat.y + SEAT_PAD;
+      roundRect(g, bx, by, bw, bh, 6);
+      g.fillStyle = 'rgba(12, 74, 110, 0.9)';
+      g.fill();
+      g.lineWidth = 2;
+      g.strokeStyle = '#38bdf8';
+      g.stroke();
+      g.fillStyle = '#e0f2fe';
+      g.font = '800 13px system-ui, -apple-system, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('PROTECTED', bx + bw / 2, by + bh / 2 + 1);
+      g.restore();
+    }
+
+    // OUT badge opposite avatar/name when eliminated
+    if (eliminated) {
+      g.save();
+      g.globalAlpha = 1;
+      const bw = 58;
+      const bh = 28;
+      const bx = isRight ? seat.x + SEAT_PAD : seat.x + seat.w - SEAT_PAD - bw;
+      const by = seat.y + SEAT_PAD;
+      roundRect(g, bx, by, bw, bh, 6);
+      g.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      g.fill();
+      g.lineWidth = 2;
+      g.strokeStyle = '#ef4444';
+      g.stroke();
+      g.fillStyle = '#f87171';
+      g.font = '800 18px system-ui, -apple-system, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('OUT', bx + bw / 2, by + bh / 2 + 1);
+      g.restore();
+    }
+
+    // Avatar portrait
+    const ax = isRight ? seat.x + seat.w - SEAT_PAD - AVATAR_SIZE : seat.x + SEAT_PAD;
+    const ay = seat.y + SEAT_PAD;
+
+    // Green target ring around avatar ONLY when eligible
+    if (isEligible) {
+      g.save();
+      g.shadowColor = isTargetSelected ? 'rgba(74, 222, 128, 0.9)' : 'rgba(34, 197, 94, 0.65)';
+      g.shadowBlur = isTargetSelected ? 18 : 10;
+      roundRect(g, ax - 5, ay - 5, AVATAR_SIZE + 10, AVATAR_SIZE + 10, 18);
+      g.lineWidth = isTargetSelected ? 6 : 3.5;
+      g.strokeStyle = isTargetSelected ? '#4ade80' : '#22c55e';
+      g.stroke();
+      g.restore();
+    }
+
+    g.save();
+    roundRect(g, ax, ay, AVATAR_SIZE, AVATAR_SIZE, 14);
+    g.clip();
+    const img = this._avatarImages.get(avatarIndex);
+    if (img && img.complete && img.naturalWidth > 0) {
+      g.drawImage(img, ax, ay, AVATAR_SIZE, AVATAR_SIZE);
+    } else {
+      g.fillStyle = '#334155';
+      g.fillRect(ax, ay, AVATAR_SIZE, AVATAR_SIZE);
+    }
+    g.restore();
+
+    roundRect(g, ax, ay, AVATAR_SIZE, AVATAR_SIZE, 14);
+    g.lineWidth = 3;
+    g.strokeStyle = isEligible ? (isTargetSelected ? '#4ade80' : '#22c55e') : '#f8fafc';
+    g.stroke();
+
+    // Active turn golden circle chip centered under avatar
+    if (active) {
+      const cx = ax + AVATAR_SIZE / 2;
+      const cy = ay + AVATAR_SIZE + 14 + 18;
+      g.save();
+      g.shadowColor = 'rgba(253, 224, 71, 0.7)';
+      g.shadowBlur = 12;
+      g.beginPath();
+      g.arc(cx, cy, 18, 0, Math.PI * 2);
+      const chipGrad = g.createRadialGradient(cx - 5, cy - 5, 2, cx, cy, 18);
+      chipGrad.addColorStop(0, '#fef08a');
+      chipGrad.addColorStop(0.6, '#facc15');
+      chipGrad.addColorStop(1, '#ca8a04');
+      g.fillStyle = chipGrad;
+      g.fill();
+      g.lineWidth = 3;
+      g.strokeStyle = '#fef9c3';
+      g.stroke();
+      g.restore();
+    }
+
+    g.restore();
+  }
+
+  _drawBackButton(g) {
+    const r = BACK_BTN;
+    roundRect(g, r.x, r.y, r.w, r.h, 10);
+    g.fillStyle = 'rgba(241, 245, 249, 0.92)';
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = '#334155';
+    g.stroke();
+    g.fillStyle = '#0f172a';
+    g.font = '700 22px system-ui, -apple-system, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('Back', r.x + r.w / 2, r.y + r.h / 2 + 1);
+  }
+
+  _drawGuessBar(g, show) {
+    this._guessBtnRects = [];
+    if (!show) return;
+
+    const btnW = 74;
+    const btnH = 46;
+    const gap = 8;
+    const padX = 10;
+    const padY = 8;
+    const totalW = GUESS_RANKS.length * btnW + (GUESS_RANKS.length - 1) * gap + padX * 2;
+    const barX = (800 - totalW) / 2;
+    const barY = 524;
+
+    roundRect(g, barX, barY, totalW, btnH + padY * 2, 14);
+    g.fillStyle = 'rgba(15, 23, 42, 0.90)';
+    g.fill();
+
+    GUESS_RANKS.forEach((item, i) => {
+      const bx = barX + padX + i * (btnW + gap);
+      const by = barY + padY;
+      const selected = this.selectedGuessRank === item.rank;
+      this._guessBtnRects.push({ rank: item.rank, x: bx, y: by, w: btnW, h: btnH });
+
+      g.save();
+      roundRect(g, bx, by, btnW, btnH, 10);
+      g.fillStyle = selected ? '#166534' : 'rgba(20, 83, 45, 0.9)';
+      g.fill();
+      g.lineWidth = selected ? 5 : 3;
+      g.strokeStyle = selected ? '#4ade80' : '#22c55e';
+      g.shadowColor = selected ? 'rgba(74, 222, 128, 0.8)' : 'rgba(34, 197, 94, 0.45)';
+      g.shadowBlur = selected ? 14 : 8;
+      g.stroke();
+      g.restore();
+
+      g.fillStyle = '#f0fdf4';
+      g.font = '800 18px system-ui, -apple-system, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(item.label, bx + btnW / 2, by + btnH / 2 + 1);
+    });
+  }
+
+  _drawActionButton(g, info) {
+    this._actionBtnInfo = info;
+    if (!info) {
+      this._actionBtnRect = null;
+      return;
+    }
+
+    g.save();
+    g.font = '800 28px system-ui, -apple-system, sans-serif';
+    const tw = g.measureText(info.label).width;
+    const bw = Math.max(120, tw + 48);
+    const bh = 60;
+    const bx = DECK_CX - bw / 2;
+    const by = DECK_CY - bh / 2;
+    this._actionBtnRect = { x: bx, y: by, w: bw, h: bh };
+
+    const dim = this._dragging && this._dragging.moved && info.id === 'draw';
+    g.globalAlpha = dim ? 0.25 : 1;
+
+    roundRect(g, bx, by, bw, bh, 14);
+    g.fillStyle = 'rgba(20, 83, 45, 0.94)';
+    g.fill();
+    g.lineWidth = info.selected ? 6 : 3.5;
+    g.strokeStyle = info.selected ? '#4ade80' : '#22c55e';
+    g.shadowColor = info.selected ? 'rgba(74, 222, 128, 0.85)' : 'rgba(34, 197, 94, 0.5)';
+    g.shadowBlur = info.selected ? 18 : 10;
+    g.stroke();
+
+    g.shadowBlur = 0;
+    g.fillStyle = '#f0fdf4';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(info.label, DECK_CX, DECK_CY + 1);
+    g.restore();
+  }
+
+  _drawActionLog(g) {
+    if (!SHOW_ACTION_LOG || this._actionHistory.length === 0) return;
+    g.save();
+    const panelW = 246;
+    const x = 800 - panelW - 8;
+    let y = 10;
+
+    g.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    g.textAlign = 'right';
+    g.textBaseline = 'top';
+    g.fillStyle = '#fde68a';
+    g.fillText('Action Log', x + panelW, y);
+    y += 16;
+
+    g.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    g.textAlign = 'left';
+    for (const entry of this._actionHistory) {
+      const txt = `#${entry.seq} ${JSON.stringify(entry.action)}`;
+      const shortTxt = txt.length > 42 ? txt.slice(0, 41) + '…' : txt;
+      g.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      roundRect(g, x, y, panelW, 15, 3);
+      g.fill();
+      g.fillStyle = '#e2e8f0';
+      g.fillText(shortTxt, x + 4, y + 3);
+      y += 17;
+    }
+    g.restore();
+  }
+
   _drawCanvas(g, now) {
-    if (!this.game) return false;
+    if (!this.game) {
+      this._drawBackButton(g);
+      return false;
+    }
+
+    const activeId = this.game.core.turnIndex;
+    const canPlay = !this._busy && this._canPlay();
+    if (!canPlay) {
+      this.selectedCardIndex = null;
+      this.selectedTargetIndex = null;
+      this.selectedGuessRank = null;
+    }
+    const guardMode = canPlay && this._isGuardSelected();
+    const priestMode = canPlay && this._isPriestSelected();
+    const baronMode = canPlay && this._isBaronSelected();
+    const needsTarget = guardMode || priestMode || baronMode;
+    const eligibleTargets = needsTarget ? this.game.getEligibleTargets(activeId) : [];
+    if (needsTarget && eligibleTargets.length === 1) {
+      this.selectedTargetIndex = eligibleTargets[0];
+    }
+
     let animating = false;
 
-    // 1. Draw the deck stack at center
+    // 1. Seats (drawn first so cards are never dimmed by any scrim)
+    const seatState = { activeId, needsTarget, eligibleTargets };
+    for (const seat of this.seats) {
+      this._drawSeat(g, seat, seatState);
+    }
+
+    // 2. Deck stack at center
     const deckCount = this.game.deck.cardsByOwner('deck').length;
     if (deckCount > 0) {
       const layers = Math.min(4, Math.max(1, Math.ceil(deckCount / 4)));
@@ -738,320 +965,163 @@ export class GameScene {
       g.restore();
     }
 
-    // 2. Step and draw temporary shuffle flyers
+    // 3. Step temp flyers (shuffle / drag)
     const stillActive = [];
     for (const sp of this._tempSprites) {
-      if (this._stepSprite(sp, now)) {
-        animating = true;
-      }
-      if (sp.removeAt && now >= sp.removeAt) {
-        continue;
-      }
+      if (this._stepSprite(sp, now)) animating = true;
+      if (sp.removeAt && now >= sp.removeAt) continue;
       stillActive.push(sp);
     }
     this._tempSprites = stillActive;
 
-    // 3. Step and sort persistent card sprites by z
+    // 4. Step & draw card sprites with live highlight state
     const list = [...this._sprites.values()];
     for (const sp of list) {
-      if (this._stepSprite(sp, now)) {
-        animating = true;
+      if (this._stepSprite(sp, now)) animating = true;
+      const card = this.game.deck.getCard(sp.index);
+      if (card) {
+        if (canPlay && card.owner === `player${activeId}`) {
+          sp.highlight = this.selectedCardIndex === sp.index ? 'selected' : 'choice';
+        } else if (card.owner.startsWith('shown')) {
+          sp.highlight = 'shown';
+        } else if (!this._revealOkResolve && !sp.anim) {
+          sp.highlight = null;
+        }
       }
     }
-    list.sort((a, b) => a.z - b.z);
-
-    // Draw shuffle flyers slightly behind flying hand cards unless higher z
     const combined = [...list, ...this._tempSprites].sort((a, b) => a.z - b.z);
     for (const sp of combined) {
       this._drawSprite(g, sp);
     }
 
+    // 5. Back button, Guess bar, and Deck Action button
+    this._drawBackButton(g);
+    this._drawGuessBar(g, guardMode && eligibleTargets.length > 0);
+    const btnInfo = this._computeActionButton(guardMode, priestMode, baronMode, eligibleTargets);
+    this._drawActionButton(g, btnInfo);
+
     return animating;
   }
 
-  _isGuardSelected() {
-    if (!this.game || this.selectedCardIndex === null) return false;
-    const card = this.game.deck.getCard(this.selectedCardIndex);
-    return Boolean(card && card.suit === 'guard');
-  }
+  _bindInput() {
+    const onPointerDown = (e) => {
+      const pt = this._toLogical(e.clientX, e.clientY);
 
-  _syncGuessBar(show) {
-    if (!show) {
-      if (this.guessBar) {
-        this.guessBar.remove();
-        this.guessBar = null;
-      }
-      return;
-    }
-
-    if (!this.guessBar) {
-      const bar = document.createElement('div');
-      bar.style.cssText = [
-        'position:absolute',
-        'left:50%',
-        'top:calc(520 * var(--u))',
-        'transform:translateX(-50%)',
-        'display:flex',
-        'gap:calc(8 * var(--u))',
-        'padding:calc(8 * var(--u)) calc(10 * var(--u))',
-        'border-radius:calc(14 * var(--u))',
-        'background:rgba(15,23,42,0.88)',
-        'pointer-events:auto',
-        'z-index:18',
-      ].join(';');
-      this.guessBar = bar;
-      this.table.appendChild(bar);
-    }
-
-    this.guessBar.innerHTML = '';
-    const ranks = [
-      { rank: 2, label: '2 Pr' },
-      { rank: 3, label: '3 Ba' },
-      { rank: 4, label: '4 Hm' },
-      { rank: 5, label: '5 Pn' },
-      { rank: 6, label: '6 Ki' },
-      { rank: 7, label: '7 Co' },
-      { rank: 8, label: '8 Ps' },
-    ];
-    for (const item of ranks) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = item.label;
-      const selected = this.selectedGuessRank === item.rank;
-      btn.className = selected ? 'll-choice ll-choice--selected' : 'll-choice';
-      btn.style.cssText = [
-        'padding:calc(10 * var(--u)) calc(12 * var(--u))',
-        'font-size:calc(18 * var(--u))',
-        'font-weight:800',
-        'color:#f0fdf4',
-        'background:rgba(20,83,45,0.9)',
-        'border-radius:calc(10 * var(--u))',
-        'white-space:nowrap',
-      ].join(';');
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (this._busy) return;
-        this.selectedGuessRank = item.rank;
-        this._syncTurnUI();
-      });
-      this.guessBar.appendChild(btn);
-    }
-  }
-
-  _syncTurnUI() {
-    if (!this.game) return;
-    const activeId = this.game.core.turnIndex;
-    const canPlay = this._canPlay();
-
-    if (!canPlay) {
-      this.selectedCardIndex = null;
-      this.selectedTargetIndex = null;
-      this.selectedGuessRank = null;
-    }
-
-    const guardMode = canPlay && this._isGuardSelected();
-    const eligibleTargets = guardMode ? this.game.getEligibleTargets(activeId) : [];
-
-    for (const [id, rect] of this.seatEls.entries()) {
-      const p = this.game.core.players[id];
-      const eliminated = Boolean(p && p.eliminated);
-      const active = id === activeId && !eliminated;
-      const isEligible = guardMode && eligibleTargets.includes(id);
-      const isTargetSelected = isEligible && this.selectedTargetIndex === id;
-      const avatarEl = this.seatAvatarEls.get(id);
-      const outEl = this.seatOutEls.get(id);
-
-      rect.style.opacity = eliminated ? '0.45' : '1';
-      rect.classList.remove('ll-choice', 'll-choice--selected');
-      rect.style.borderColor = active ? '#fde047' : 'rgba(226,232,240,0.45)';
-      rect.style.pointerEvents = 'none';
-      rect.style.cursor = 'default';
-      rect.onclick = null;
-
-      if (avatarEl) {
-        avatarEl.classList.remove('ll-choice', 'll-choice--selected');
-        avatarEl.style.border = 'calc(3 * var(--u)) solid #f8fafc';
-        avatarEl.style.outline = 'none';
-        avatarEl.style.boxShadow = '0 calc(3 * var(--u)) calc(8 * var(--u)) rgba(0,0,0,0.3)';
+      // 1. Back button
+      if (pointInRect(pt.x, pt.y, BACK_BTN)) {
+        this.ctx.pulsar.goto('menu');
+        return;
       }
 
-      if (isEligible) {
-        rect.style.pointerEvents = 'auto';
-        rect.style.cursor = 'pointer';
-        rect.onclick = () => {
-          if (this._busy) return;
-          this.selectedTargetIndex = id;
-          this._syncTurnUI();
+      if (!this.game) return;
+
+      // 2. OK button during Priest reveal pause
+      if (this._revealOkResolve && this._actionBtnRect && pointInRect(pt.x, pt.y, this._actionBtnRect)) {
+        const resolve = this._revealOkResolve;
+        this._revealOkResolve = null;
+        resolve();
+        this.stage.requestDraw();
+        return;
+      }
+
+      if (this._busy) return;
+
+      // 3. Guard guess bar buttons (order-independent with target selection)
+      for (const r of this._guessBtnRects) {
+        if (pointInRect(pt.x, pt.y, r)) {
+          this.selectedGuessRank = r.rank;
+          this.stage.requestDraw();
+          return;
+        }
+      }
+
+      // 4. Deck / Action button (Deal / Next Round / Play / Discard / Reveal / Draw tap-or-drag)
+      const deckRect = { x: DECK_CX - DECK_W / 2, y: DECK_CY - DECK_H / 2, w: DECK_W, h: DECK_H };
+      const hitActionBtn = this._actionBtnRect && pointInRect(pt.x, pt.y, this._actionBtnRect);
+      const hitDeck = pointInRect(pt.x, pt.y, deckRect);
+
+      if (hitActionBtn && this._actionBtnInfo) {
+        const id = this._actionBtnInfo.id;
+        if (id === 'deal') {
+          this._runDeal();
+          return;
+        }
+        if (id === 'next_round') {
+          this._runNextRound();
+          return;
+        }
+        if (id === 'discard' || id === 'protect') {
+          this._runPlay(this.selectedCardIndex, null, null);
+          return;
+        }
+        if (id === 'reveal' || id === 'compare') {
+          this._runPlay(this.selectedCardIndex, this.selectedTargetIndex, null);
+          return;
+        }
+        if (id === 'play') {
+          this._runPlay(this.selectedCardIndex, this.selectedTargetIndex, this.selectedGuessRank);
+          return;
+        }
+      }
+
+      if ((hitDeck || (hitActionBtn && this._actionBtnInfo && this._actionBtnInfo.id === 'draw')) && this._canDraw()) {
+        this._dragging = {
+          pointerId: e.pointerId,
+          start: pt,
+          last: pt,
+          moved: false,
+          committed: false,
+          drawnAction: null,
+          sprite: null,
         };
-        if (avatarEl) {
-          avatarEl.classList.add('ll-choice');
-          avatarEl.style.border = '';
-          avatarEl.style.boxShadow = '';
-          avatarEl.style.outline = isTargetSelected
-            ? 'calc(4 * var(--u)) solid #4ade80'
-            : 'calc(2 * var(--u)) solid rgba(34,197,94,0.85)';
-          avatarEl.style.outlineOffset = 'calc(3 * var(--u))';
-          if (isTargetSelected) {
-            avatarEl.classList.add('ll-choice--selected');
+        this.stage.requestDraw();
+        return;
+      }
+
+      // 5. Hand card selection when canPlay
+      if (this._canPlay()) {
+        const activeId = this.game.core.turnIndex;
+        const held = this.game.deck.cardsByOwner(`player${activeId}`);
+        for (let i = held.length - 1; i >= 0; i--) {
+          const sp = this._sprites.get(held[i].index);
+          if (!sp) continue;
+          if (
+            pt.x >= sp.x - sp.w / 2 &&
+            pt.x <= sp.x + sp.w / 2 &&
+            pt.y >= sp.y - sp.h / 2 &&
+            pt.y <= sp.y + sp.h / 2
+          ) {
+            this.selectedCardIndex = held[i].index;
+            this.selectedTargetIndex = null;
+            this.selectedGuessRank = null;
+            this.stage.requestDraw();
+            return;
+          }
+        }
+
+        // 6. Target opponent selection (tap anywhere inside their seat rect)
+        if (this._isGuardSelected() || this._isPriestSelected() || this._isBaronSelected()) {
+          const eligible = this.game.getEligibleTargets(activeId);
+          for (const id of eligible) {
+            const sr = this.seatRects.get(id);
+            if (sr && pointInRect(pt.x, pt.y, sr)) {
+              this.selectedTargetIndex = id;
+              this.stage.requestDraw();
+              return;
+            }
           }
         }
       }
-
-      if (outEl) {
-        outEl.style.display = eliminated ? 'flex' : 'none';
-      }
-
-      const marker = this.seatMarkers.get(id);
-      if (marker) marker.style.display = active ? 'block' : 'none';
-    }
-
-    // Update canvas highlights
-    for (const sp of this._sprites.values()) {
-      const card = this.game.deck.getCard(sp.index);
-      if (!card) continue;
-      if (card.owner === `player${activeId}` && canPlay) {
-        sp.highlight = this.selectedCardIndex === sp.index ? 'selected' : 'choice';
-      } else if (card.owner.startsWith('shown')) {
-        sp.highlight = 'shown';
-      } else {
-        sp.highlight = null;
-      }
-    }
-
-    this._syncGuessBar(guardMode && eligibleTargets.length > 0);
-    this._syncDeckActionButton(guardMode, eligibleTargets);
-    this.stage.requestDraw();
-  }
-
-  _syncDeckActionButton(guardMode = false, eligibleTargets = []) {
-    if (this.actionBtn) {
-      this.actionBtn.remove();
-      this.actionBtn = null;
-    }
-    if (!this.game || !this.deckZone) return;
-
-    if (this.game.core.phase === 'ready') {
-      const dealBtn = document.createElement('button');
-      dealBtn.type = 'button';
-      dealBtn.textContent = 'Deal';
-      dealBtn.className = 'll-deck-btn ll-choice';
-      dealBtn.style.touchAction = 'none';
-      dealBtn.addEventListener('click', () => {
-        this._runDeal(dealBtn);
-      });
-      this.deckZone.appendChild(dealBtn);
-      this.actionBtn = dealBtn;
-    } else if (this.game.core.phase === 'round_over') {
-      const nextBtn = document.createElement('button');
-      nextBtn.type = 'button';
-      nextBtn.textContent = 'Next Round';
-      nextBtn.className = 'll-deck-btn ll-choice';
-      nextBtn.style.touchAction = 'none';
-      nextBtn.addEventListener('click', () => {
-        this._runNextRound(nextBtn);
-      });
-      this.deckZone.appendChild(nextBtn);
-      this.actionBtn = nextBtn;
-    } else if (this._canPlay() && this.selectedCardIndex !== null) {
-      if (!guardMode || eligibleTargets.length === 0) {
-        const discardBtn = document.createElement('button');
-        discardBtn.type = 'button';
-        discardBtn.textContent = 'Discard';
-        discardBtn.className = 'll-deck-btn ll-choice ll-choice--selected';
-        discardBtn.style.touchAction = 'none';
-        discardBtn.addEventListener('click', () => {
-          this._runPlay(this.selectedCardIndex, null, null);
-        });
-        this.deckZone.appendChild(discardBtn);
-        this.actionBtn = discardBtn;
-      } else if (this.selectedTargetIndex === null || this.selectedGuessRank === null) {
-        // Waiting for both target player and guessed card rank
-      } else {
-        const playBtn = document.createElement('button');
-        playBtn.type = 'button';
-        playBtn.textContent = 'Play';
-        playBtn.className = 'll-deck-btn ll-choice ll-choice--selected';
-        playBtn.style.touchAction = 'none';
-        playBtn.addEventListener('click', () => {
-          this._runPlay(
-            this.selectedCardIndex,
-            this.selectedTargetIndex,
-            this.selectedGuessRank
-          );
-        });
-        this.deckZone.appendChild(playBtn);
-        this.actionBtn = playBtn;
-      }
-    } else if (this._canDraw()) {
-      const drawBtn = document.createElement('button');
-      drawBtn.type = 'button';
-      drawBtn.textContent = 'Draw';
-      drawBtn.className = 'll-deck-btn ll-choice';
-      drawBtn.style.touchAction = 'none';
-      this.deckZone.appendChild(drawBtn);
-      this.actionBtn = drawBtn;
-    }
-  }
-
-  _bindCanvasCardPick() {
-    const onPointerDown = (e) => {
-      if (this._busy || !this._canPlay()) return;
-      const pt = this._toLogical(e.clientX, e.clientY);
-      const activeId = this.game.core.turnIndex;
-      const held = this.game.deck.cardsByOwner(`player${activeId}`);
-
-      for (let i = held.length - 1; i >= 0; i--) {
-        const sp = this._sprites.get(held[i].index);
-        if (!sp) continue;
-        if (
-          pt.x >= sp.x - sp.w / 2 &&
-          pt.x <= sp.x + sp.w / 2 &&
-          pt.y >= sp.y - sp.h / 2 &&
-          pt.y <= sp.y + sp.h / 2
-        ) {
-          this.selectedCardIndex = held[i].index;
-          this.selectedTargetIndex = null;
-          this.selectedGuessRank = null;
-          this._syncTurnUI();
-          break;
-        }
-      }
-    };
-
-    this.stage.canvas.addEventListener('pointerdown', onPointerDown);
-    this._cleanupFns.push(() => {
-      this.stage.canvas.removeEventListener('pointerdown', onPointerDown);
-    });
-  }
-
-  _bindDrawDrag() {
-    let dragging = null;
-
-    const onPointerDown = (e) => {
-      if (this._busy || !this._canDraw()) return;
-      e.preventDefault();
-      e.stopPropagation();
-
-      const start = this._toLogical(e.clientX, e.clientY);
-      dragging = {
-        pointerId: e.pointerId,
-        start,
-        last: start,
-        moved: false,
-        committed: false,
-        drawnAction: null,
-        sprite: null,
-      };
     };
 
     const onPointerMove = (e) => {
+      const dragging = this._dragging;
       if (!dragging || e.pointerId !== dragging.pointerId) return;
       const pt = this._toLogical(e.clientX, e.clientY);
       const dist = Math.hypot(pt.x - dragging.start.x, pt.y - dragging.start.y);
 
       if (!dragging.moved && dist >= DRAG_THRESHOLD) {
         dragging.moved = true;
-        if (this.actionBtn) this.actionBtn.style.opacity = '0.25';
         const sp = {
           index: -1,
           suit: '',
@@ -1075,22 +1145,16 @@ export class GameScene {
       if (!dragging.moved || !dragging.sprite) return;
 
       const seatRect = this.seatRects.get(this.game.core.turnIndex);
-      const inside = seatRect
-        && pt.x >= seatRect.x
-        && pt.x <= seatRect.x + seatRect.w
-        && pt.y >= seatRect.y
-        && pt.y <= seatRect.y + seatRect.h;
+      const inside = seatRect && pointInRect(pt.x, pt.y, seatRect);
 
       if (inside && !dragging.committed) {
         dragging.committed = true;
-        // Send draw command now; flip strictly upon seeing draw_card action
         const gen = this.game.command({ type: 'draw' });
         for (const action of gen) {
           this._recordAction(action);
           if (action.type === 'draw_card') {
             dragging.drawnAction = action;
             const drawnCard = this.game.deck.getCard(action.cardIndex);
-            // Replace temp drag sprite with real tracked card sprite starting face-down and flipping!
             this._tempSprites = this._tempSprites.filter((s) => s !== dragging.sprite);
             const sp = this._ensureSprite(action.cardIndex, {
               x: pt.x,
@@ -1112,13 +1176,8 @@ export class GameScene {
             sp.z = 50;
             sp.isMini = false;
             dragging.sprite = sp;
-            // Snappy card flip from 0 -> 1
             this._animateSprite(sp, { flip: 1, z: 50 }, 240);
           }
-        }
-        if (this.actionBtn) {
-          this.actionBtn.remove();
-          this.actionBtn = null;
         }
         saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
       }
@@ -1129,7 +1188,6 @@ export class GameScene {
         x = Math.max(seatRect.x + HAND_W / 2, Math.min(seatRect.x + seatRect.w - HAND_W / 2, x));
         y = Math.max(seatRect.y + HAND_H / 2, Math.min(seatRect.y + seatRect.h - HAND_H / 2, y));
       }
-
       dragging.last = { x, y };
       dragging.sprite.x = x;
       dragging.sprite.y = y;
@@ -1143,11 +1201,9 @@ export class GameScene {
     };
 
     const onPointerUp = (e) => {
-      if (!dragging || e.pointerId !== dragging.pointerId) return;
-      const state = dragging;
-      dragging = null;
-
-      if (this.actionBtn) this.actionBtn.style.opacity = '';
+      const state = this._dragging;
+      if (!state || e.pointerId !== state.pointerId) return;
+      this._dragging = null;
 
       if (!state.moved) {
         this._runDraw();
@@ -1155,38 +1211,31 @@ export class GameScene {
       }
 
       if (state.committed && state.drawnAction) {
-        // Glide both hand cards smoothly into their side-by-side play-area slots
         this._layoutAllSprites(true, 220);
-        this._syncTurnUI();
       } else if (state.sprite) {
-        // Abort: ease back onto deck and remove
         const sp = state.sprite;
         sp.removeAt = performance.now() + 210;
         this._animateSprite(sp, { x: DECK_CX, y: DECK_CY, w: DECK_W, h: DECK_H, rot: 0, flip: 0 }, 200);
       }
+      this.stage.requestDraw();
     };
 
-    this.deckZone.addEventListener('pointerdown', onPointerDown);
+    const canvas = this.stage.canvas;
+    canvas.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
 
     this._cleanupFns.push(() => {
-      this.deckZone.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
     });
   }
 
-  _updateTokenBadge(playerIndex, tokens) {
-    const el = this.seatTokenEls.get(playerIndex);
-    if (!el) return;
-    el.textContent = tokens > 0 ? `♥ ${tokens}` : '';
-  }
-
   _animateMove(action, counters) {
-    const { cardIndex, from, to, visibility } = action;
+    const { cardIndex, to, visibility } = action;
     const isBack = visibility === 'facedown';
 
     if (to === 'deck') {
@@ -1214,11 +1263,11 @@ export class GameScene {
       const playerIndex = Number(to.slice(6));
       const held = this.game.deck.cardsByOwner(to);
       const sp = this._ensureSprite(cardIndex, {
-        x: from === 'deck' ? DECK_CX : DECK_CX,
-        y: from === 'deck' ? DECK_CY : DECK_CY,
-        w: from === 'deck' ? DECK_W : HAND_W,
-        h: from === 'deck' ? DECK_H : HAND_H,
-        flip: from === 'deck' ? 0 : 1,
+        x: DECK_CX,
+        y: DECK_CY,
+        w: DECK_W,
+        h: DECK_H,
+        flip: 0,
         z: 40 + counters.moveStep,
         isMini: false,
         highlight: null,
@@ -1251,13 +1300,35 @@ export class GameScene {
       sp.highlight = null;
       this._animateSprite(sp, { ...tgt, flip: 1, rot: 0, z: 10 + idxInRow, isMini: true, highlight: null }, 220);
 
-      // Glide remaining hand card(s) smoothly into centered position
       const held = this.game.deck.cardsByOwner(`player${playerIndex}`);
       held.forEach((c, idx) => {
         const hTgt = this._getHandTarget(playerIndex, idx, held.length);
         const hs = this._ensureSprite(c.index, { ...hTgt, flip: 1, z: 5 + idx, isMini: false });
-        hs.highlight = null;
-        this._animateSprite(hs, { ...hTgt, flip: 1, rot: 0, z: 5 + idx, isMini: false, highlight: null }, 200);
+        this._animateSprite(hs, { ...hTgt, flip: 1, rot: 0, z: 5 + idx, isMini: false }, 200);
+      });
+      return;
+    }
+
+    if (to.startsWith('shown')) {
+      const playerIndex = Number(to.slice(5));
+      const shown = this.game.deck.cardsByOwner(to);
+      const idxInRow = Math.max(0, shown.length - 1);
+      const tgt = this._getShownTarget(playerIndex, idxInRow);
+      const sp = this._ensureSprite(cardIndex, {
+        ...tgt,
+        flip: 1,
+        z: 40,
+        isMini: false,
+        highlight: 'shown',
+      });
+      sp.highlight = 'shown';
+      this._animateSprite(sp, { ...tgt, flip: 1, rot: 0, z: 20 + idxInRow, isMini: true, highlight: 'shown' }, 220);
+
+      const held = this.game.deck.cardsByOwner(`player${playerIndex}`);
+      held.forEach((c, idx) => {
+        const hTgt = this._getHandTarget(playerIndex, idx, held.length);
+        const hs = this._ensureSprite(c.index, { ...hTgt, flip: 1, z: 5 + idx, isMini: false });
+        this._animateSprite(hs, { ...hTgt, flip: 1, rot: 0, z: 5 + idx, isMini: false }, 200);
       });
     }
   }
@@ -1314,6 +1385,24 @@ export class GameScene {
         await sleep(45);
       } else if (action.type === 'shuffle_done') {
         await sleep(220);
+      } else if (action.type === 'reveal') {
+        const sp = action.cardIndex !== null ? this._sprites.get(action.cardIndex) : null;
+        if (sp) {
+          sp.highlight = 'shown';
+          sp.flip = 0;
+          this._animateSprite(sp, { flip: 1 }, 220);
+          await sleep(240);
+        }
+        await new Promise((resolve) => {
+          this._revealOkResolve = resolve;
+          this.stage.requestDraw();
+        });
+        if (sp && !this._destroyed) {
+          sp.highlight = null;
+          sp.flip = 0;
+          this._animateSprite(sp, { flip: 1 }, 200);
+          await sleep(220);
+        }
       } else if (action.type === 'reveal_card') {
         const sp = this._sprites.get(action.cardIndex);
         if (sp) {
@@ -1321,78 +1410,68 @@ export class GameScene {
           this._animateSprite(sp, { flip: 1 }, 200);
         }
         await sleep(110);
+      } else if (action.type === 'knocked_out') {
+        this.stage.requestDraw();
+        await sleep(220);
+      } else if (action.type === 'protect') {
+        this.stage.requestDraw();
+        await sleep(160);
+      } else if (action.type === 'no' || action.type === 'continue') {
+        await sleep(180);
       } else if (action.type === 'award_token') {
-        this._updateTokenBadge(action.playerIndex, action.tokens);
+        this.stage.requestDraw();
         await sleep(160);
       } else if (action.type === 'turn_start') {
         this.selectedCardIndex = null;
-        this._syncTurnUI();
-      } else if (action.type === 'knocked_out') {
-        const rect = this.seatEls.get(action.playerIndex);
-        if (rect) rect.style.opacity = '0.45';
-        await sleep(220);
-      } else if (action.type === 'no') {
-        await sleep(180);
+        this.selectedTargetIndex = null;
+        this.selectedGuessRank = null;
+        this.stage.requestDraw();
       } else if (action.type === 'round_over') {
         this.selectedCardIndex = null;
         this.selectedTargetIndex = null;
         this.selectedGuessRank = null;
+        this.stage.requestDraw();
         await sleep(120);
       }
-      // deal_card, draw_card, play_card are lightweight markers (move drives card animation)
     }
 
     await sleep(180);
   }
 
-  async _runDeal(dealBtn) {
+  async _runDeal() {
     if (this._busy || !this.game || this.game.core.phase !== 'ready') return;
     this._busy = true;
-    dealBtn.classList.add('ll-choice--selected');
-    dealBtn.remove();
-    this.actionBtn = null;
-
+    this.stage.requestDraw();
     await this._consumeActionStream(this.game.command({ type: 'deal' }));
     saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
     this._busy = false;
-    this._syncTurnUI();
+    this.stage.requestDraw();
   }
 
-  async _runNextRound(nextBtn) {
+  async _runNextRound() {
     if (this._busy || !this.game || this.game.core.phase !== 'round_over') return;
     this._busy = true;
-    nextBtn.classList.add('ll-choice--selected');
-    nextBtn.remove();
-    this.actionBtn = null;
-
+    this.stage.requestDraw();
     await this._consumeActionStream(this.game.command({ type: 'next_round' }));
     saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
     this._busy = false;
-    this._syncTurnUI();
+    this.stage.requestDraw();
   }
 
   async _runDraw() {
     if (this._busy || !this._canDraw()) return;
     this._busy = true;
-    if (this.actionBtn) {
-      this.actionBtn.remove();
-      this.actionBtn = null;
-    }
-
+    this.stage.requestDraw();
     await this._consumeActionStream(this.game.command({ type: 'draw' }));
     saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
     this._busy = false;
-    this._syncTurnUI();
+    this.stage.requestDraw();
   }
 
   async _runPlay(cardIndex, targetIndex = null, guessRank = null) {
     if (this._busy || !this._canPlay() || cardIndex === null) return;
     this._busy = true;
-    if (this.actionBtn) {
-      this.actionBtn.remove();
-      this.actionBtn = null;
-    }
-    this._syncGuessBar(false);
+    this.stage.requestDraw();
 
     const cmd = { type: 'play', cardIndex };
     if (targetIndex !== null) cmd.targetIndex = targetIndex;
@@ -1401,13 +1480,16 @@ export class GameScene {
     await this._consumeActionStream(this.game.command(cmd));
     saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
     this._busy = false;
-    this._syncTurnUI();
+    this.stage.requestDraw();
   }
 
   destroy() {
     this._destroyed = true;
+    if (this._revealOkResolve) {
+      this._revealOkResolve();
+      this._revealOkResolve = null;
+    }
     for (const fn of this._cleanupFns) fn();
-    if (this.guessBar) this.guessBar.remove();
     if (this.logPanel) this.logPanel.remove();
     this.stage.destroy();
   }
