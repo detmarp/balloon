@@ -1,4 +1,5 @@
 import { APP_VERSION } from '../version.js';
+import { loadPreferences } from '../preferences.js';
 
 function inlineJson(value) {
   if (value === null || typeof value !== 'object') {
@@ -114,10 +115,15 @@ export class SettingsScene {
     if (id === 'blob') {
       const pre = document.createElement('pre');
       pre.className = 'pd-blob';
-      const blob =
+      const rawBlob =
         typeof this.ctx.pulsar.getSaveBlob === 'function'
           ? this.ctx.pulsar.getSaveBlob()
           : {};
+      const blob = rawBlob && typeof rawBlob === 'object' ? { ...rawBlob } : {};
+      if (!blob.preferences) {
+        const { players, avatar } = loadPreferences(this.ctx.pulsar);
+        blob.preferences = { players, avatar };
+      }
       pre.textContent = formatCompactJson(blob, 80);
       this.panel.appendChild(pre);
     }

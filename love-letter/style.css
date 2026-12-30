@@ -2,6 +2,36 @@
   box-sizing: border-box;
 }
 
+/* Love Letter choice selector vocabulary */
+.ll-choice {
+  border: calc(3 * var(--u)) solid #22c55e;
+  box-shadow: 0 0 calc(10 * var(--u)) rgba(34, 197, 94, 0.45);
+  cursor: pointer;
+}
+
+.ll-choice--selected {
+  border: calc(6 * var(--u)) solid #4ade80;
+  box-shadow: 0 0 calc(16 * var(--u)) rgba(74, 222, 128, 0.8);
+}
+
+.ll-deck-btn {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  padding: calc(14 * var(--u)) calc(30 * var(--u));
+  font-size: calc(28 * var(--u));
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #f0fdf4;
+  background: rgba(20, 83, 45, 0.92);
+  border-radius: calc(14 * var(--u));
+  white-space: nowrap;
+  z-index: 5;
+  box-sizing: border-box;
+}
+
 html, body {
   margin: 0;
   padding: 0;

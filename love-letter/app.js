@@ -1,24 +1,22 @@
 import { Pulsar } from '../pulsar/index.js';
+import { MainScene } from './scenes/main.js';
 import { MenuScene } from './scenes/menu.js';
-import { ArgyleScene } from './scenes/argyle.js';
-import { BrandyScene } from './scenes/brandy.js';
-import { CandyScene } from './scenes/candy.js';
-import { DuneScene } from './scenes/dune.js';
+import { SetupScene } from './scenes/setup.js';
+import { GameScene } from './scenes/game.js';
 import { SettingsScene } from './scenes/settings.js';
 
 export function createLoveLetterApp(options = {}) {
   const pulsar = new Pulsar({
-    root: 'menu',
+    root: 'setup',
     storageKey: 'love-letter:save',
     ...options,
   });
 
   pulsar
-    .register('menu', MenuScene, { title: 'Love Letter' })
-    .register('argyle', ArgyleScene, { title: 'Argyle — Love Letter', config: { label: 'Argyle' } })
-    .register('brandy', BrandyScene, { title: 'Brandy — Love Letter', config: { label: 'Brandy' } })
-    .register('candy', CandyScene, { title: 'Candy — Love Letter', config: { label: 'Candy' } })
-    .register('dune', DuneScene, { title: 'Dune — Love Letter', config: { label: 'Dune' } })
+    .register('main', MainScene, { title: 'Love Letter' })
+    .register('menu', MenuScene, { title: 'Menu — Love Letter', config: { label: 'Menu' } })
+    .register('setup', SetupScene, { title: 'Setup — Love Letter', config: { label: 'Setup' } })
+    .register('game', GameScene, { title: 'Game — Love Letter', config: { label: 'Game' } })
     .register('settings', SettingsScene, { title: 'Settings — Love Letter', config: { label: 'Settings' } });
 
   return pulsar;
