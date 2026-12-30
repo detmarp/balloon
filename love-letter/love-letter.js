@@ -20,6 +20,12 @@ export const LOVE_LETTER_CARDS = Object.freeze({
 
 export const DECK_SIZE = 16;
 
+export const TOKENS_TO_WIN = Object.freeze({
+  2: 7,
+  3: 5,
+  4: 4,
+});
+
 export function createCardDefs() {
   const cards = [];
   for (const key of Object.keys(LOVE_LETTER_CARDS)) {
@@ -223,10 +229,10 @@ export class LoveLetterGame {
     };
   }
 
-  getEligibleTargets(playerIndex) {
+  getEligibleTargets(playerIndex, includeSelf = false) {
     const targets = [];
     for (let i = 0; i < this.core.players.length; i++) {
-      if (i === playerIndex) continue;
+      if (!includeSelf && i === playerIndex) continue;
       const p = this.core.players[i];
       if (!p.eliminated && !p.protected) {
         targets.push(i);
@@ -243,6 +249,20 @@ export class LoveLetterGame {
     return active;
   }
 
+  getTokensToWin() {
+    return TOKENS_TO_WIN[this.setup.players] ?? 4;
+  }
+
+  getPlayableCards(playerIndex) {
+    const held = this.deck.cardsByOwner(`player${playerIndex}`);
+    const hasCountess = held.some((c) => c.suit === 'countess');
+    const hasKingOrPrince = held.some((c) => c.suit === 'king' || c.suit === 'prince');
+    if (hasCountess && hasKingOrPrince) {
+      return held.filter((c) => c.suit === 'countess');
+    }
+    return held;
+  }
+
   *_cmdPlay(cmd) {
     if (this.core.phase !== 'playing') {
       return;
@@ -251,6 +271,10 @@ export class LoveLetterGame {
     const owner = `player${playerIndex}`;
     const card = this.deck.getCard(cmd.cardIndex);
     if (!card || card.owner !== owner) {
+      return;
+    }
+    const playable = this.getPlayableCards(playerIndex);
+    if (!playable.some((c) => c.index === card.index)) {
       return;
     }
 
@@ -294,7 +318,7 @@ export class LoveLetterGame {
           } else {
             yield {
               type: 'no',
-              targetIndex: cmd.targetIndex,
+              playerIndex: cmd.targetIndex,
               guessRank,
             };
           }
@@ -356,6 +380,74 @@ export class LoveLetterGame {
       }
     }
 
+    // Prince effect: target any non-eliminated, unprotected player (including self);
+    // target discards hand and draws a replacement (from dealer 'discard' if deck is empty).
+    // If Princess is discarded, target is knocked out instead of drawing.
+    if (card.suit === 'prince') {
+      const eligible = this.getEligibleTargets(playerIndex, true);
+      if (eligible.length > 0 && eligible.includes(cmd.targetIndex)) {
+        const targetOwner = `player${cmd.targetIndex}`;
+        const targetHeld = this.deck.cardsByOwner(targetOwner);
+        let knockedOut = false;
+        for (const h of targetHeld) {
+          yield* this._moveCard(h.index, `discard${cmd.targetIndex}`, 'faceup');
+          if (h.suit === 'princess') {
+            this.core.players[cmd.targetIndex].eliminated = true;
+            knockedOut = true;
+            yield {
+              type: 'knocked_out',
+              playerIndex: cmd.targetIndex,
+            };
+          }
+        }
+
+        if (!knockedOut) {
+          let drawIndex = null;
+          if (this.deck.order.length > 0) {
+            drawIndex = this.deck.order.pop();
+          } else {
+            const dealerDiscards = this.deck.cardsByOwner('discard');
+            const faceDownBurn = dealerDiscards.find((c) => c.visibility === 'facedown');
+            const fallback = faceDownBurn || dealerDiscards[dealerDiscards.length - 1] || null;
+            if (fallback) drawIndex = fallback.index;
+          }
+
+          if (drawIndex !== null) {
+            yield* this._moveCard(drawIndex, targetOwner, 'private');
+            yield {
+              type: 'draw_card',
+              cardIndex: drawIndex,
+              playerIndex: cmd.targetIndex,
+            };
+          }
+        }
+      }
+    }
+
+    // King effect: trade remaining held card with an eligible opponent
+    if (card.suit === 'king') {
+      const eligible = this.getEligibleTargets(playerIndex);
+      if (eligible.length > 0 && eligible.includes(cmd.targetIndex)) {
+        const myOwner = `player${playerIndex}`;
+        const targetOwner = `player${cmd.targetIndex}`;
+        const myCard = this.deck.cardsByOwner(myOwner)[0] || null;
+        const targetCard = this.deck.cardsByOwner(targetOwner)[0] || null;
+        if (myCard && targetCard) {
+          yield* this._moveCard(myCard.index, targetOwner, 'private');
+          yield* this._moveCard(targetCard.index, myOwner, 'private');
+        }
+      }
+    }
+
+    // Princess effect: discarding/playing Princess immediately knocks out the player
+    if (card.suit === 'princess') {
+      this.core.players[playerIndex].eliminated = true;
+      yield {
+        type: 'knocked_out',
+        playerIndex,
+      };
+    }
+
     const active = this._activePlayerIndexes();
 
     // End of round when deck is exhausted OR only 1 active player remains
@@ -380,31 +472,70 @@ export class LoveLetterGame {
         }
       }
 
-      // Winner: last standing player, else highest total discarded card values among active players
-      let winnerIndex = active[0] ?? 0;
-      if (active.length > 1) {
-        let bestScore = -1;
-        for (const p of active) {
-          const discards = this.deck.cardsByOwner(`discard${p}`);
-          const score = discards.reduce((sum, c) => sum + c.rank, 0);
-          if (score > bestScore) {
-            bestScore = score;
-            winnerIndex = p;
-          }
+      // Winner(s): last standing player, else highest held card rank among active players;
+      // tie-breaker is sum of cards played (discard + shown). Still tied => all tied get tokens.
+      const playedSum = (p) => {
+        const discards = this.deck.cardsByOwner(`discard${p}`);
+        const shown = this.deck.cardsByOwner(`shown${p}`);
+        return [...discards, ...shown].reduce((sum, c) => sum + c.rank, 0);
+      };
+      const handRankOf = (p) => {
+        const held = this.deck.cardsByOwner(`player${p}`);
+        return held.reduce((best, c) => Math.max(best, c.rank), 0);
+      };
+
+      let roundWinners = [];
+      if (active.length === 1) {
+        roundWinners = [active[0]];
+      } else if (active.length > 1) {
+        const scored = active.map((p) => ({
+          playerIndex: p,
+          handRank: handRankOf(p),
+          discardSum: playedSum(p),
+        }));
+        const bestHand = Math.max(...scored.map((s) => s.handRank));
+        const topHand = scored.filter((s) => s.handRank === bestHand);
+        const bestDiscard = Math.max(...topHand.map((s) => s.discardSum));
+        roundWinners = topHand
+          .filter((s) => s.discardSum === bestDiscard)
+          .map((s) => s.playerIndex);
+      }
+
+      if (roundWinners.length > 0) {
+        this.core.turnIndex = roundWinners[0];
+        for (const wi of roundWinners) {
+          const winner = this.core.players[wi];
+          winner.tokens += 1;
+          yield {
+            type: 'award_token',
+            playerIndex: wi,
+            tokens: winner.tokens,
+            handRank: handRankOf(wi),
+            discardSum: playedSum(wi),
+          };
         }
       }
 
-      const winner = this.core.players[winnerIndex];
-      const winnerDiscards = this.deck.cardsByOwner(`discard${winnerIndex}`);
-      const winnerScore = winnerDiscards.reduce((sum, c) => sum + c.rank, 0);
-      winner.tokens += 1;
-      this.core.turnIndex = winnerIndex;
-      yield {
-        type: 'award_token',
-        playerIndex: winnerIndex,
-        tokens: winner.tokens,
-        score: winnerScore,
-      };
+      const tokensToWin = this.getTokensToWin();
+      const maxTokens = Math.max(...this.core.players.map((p) => p.tokens));
+      if (maxTokens >= tokensToWin) {
+        this.core.phase = 'game_over';
+        const gameWinners = this.core.players
+          .filter((p) => p.tokens === maxTokens)
+          .map((p) => p.index);
+        for (const wi of gameWinners) {
+          yield {
+            type: 'winner',
+            playerIndex: wi,
+            tokens: this.core.players[wi].tokens,
+          };
+        }
+        yield {
+          type: 'game_over',
+          winners: gameWinners,
+          tokensToWin,
+        };
+      }
       return;
     }
 
@@ -473,8 +604,21 @@ export class LoveLetterGame {
       order: order.slice(),
     };
 
-    // Deal 1 private card to each player, starting with turnIndex
+    // Dealer discard after shuffle, before deal:
+    // 2-player games burn 2 cards faceup; all games burn 1 card facedown.
     const count = this.setup.players;
+    if (count === 2) {
+      for (let b = 0; b < 2 && order.length > 0; b++) {
+        const cardIndex = order.pop();
+        yield* this._moveCard(cardIndex, 'discard', 'faceup');
+      }
+    }
+    if (order.length > 0) {
+      const cardIndex = order.pop();
+      yield* this._moveCard(cardIndex, 'discard', 'facedown');
+    }
+
+    // Deal 1 private card to each player, starting with turnIndex
     for (let k = 0; k < count; k++) {
       const playerIndex = (this.core.turnIndex + k) % count;
       const cardIndex = order.pop();

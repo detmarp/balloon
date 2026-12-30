@@ -16,9 +16,12 @@ const HAND_H = 120;
 const MINI_W = 44;
 const MINI_H = 58;
 const MINI_STEP = 22;
+const DEALER_DISCARD_X = DECK_CX + DECK_W / 2 + 24;
+const DEALER_DISCARD_Y = DECK_CY - MINI_H / 2;
 const DRAG_THRESHOLD = 12;
 const MAX_ACTION_LOG = 16;
 const SHOW_ACTION_LOG = true;
+const MANUAL_NON_HUMAN = true;
 
 const GUESS_RANKS = [
   { rank: 2, label: '2 Pr' },
@@ -143,7 +146,7 @@ function drawCardFace(g, w, h, suit, rank, isMini, highlight) {
   }
 }
 
-function drawCardBack(g, w, h, isDeckTop = false, deckCount = 0) {
+function drawCardBack(g, w, h, isDeckTop = false, deckCount = 0, debugLabel = null, highlight = null) {
   const r = Math.min(12, w * 0.11);
   roundRect(g, -w / 2, -h / 2, w, h, r);
   const grad = g.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
@@ -152,8 +155,19 @@ function drawCardBack(g, w, h, isDeckTop = false, deckCount = 0) {
   g.fillStyle = grad;
   g.fill();
 
-  g.lineWidth = 3;
-  g.strokeStyle = '#fde68a';
+  if (highlight === 'selected') {
+    g.lineWidth = 6;
+    g.strokeStyle = '#4ade80';
+  } else if (highlight === 'choice') {
+    g.lineWidth = 3.5;
+    g.strokeStyle = '#22c55e';
+  } else if (highlight === 'shown') {
+    g.lineWidth = 3.5;
+    g.strokeStyle = '#38bdf8';
+  } else {
+    g.lineWidth = 3;
+    g.strokeStyle = '#fde68a';
+  }
   g.stroke();
 
   roundRect(g, -w / 2 + 7, -h / 2 + 7, w - 14, h - 14, Math.max(4, r - 4));
@@ -170,6 +184,15 @@ function drawCardBack(g, w, h, isDeckTop = false, deckCount = 0) {
     g.font = '800 40px system-ui, -apple-system, sans-serif';
     g.fillStyle = '#fef3c7';
     g.fillText(String(deckCount), 0, 14);
+  } else if (debugLabel) {
+    g.fillStyle = '#ffffff';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = '800 32px system-ui, -apple-system, sans-serif';
+    g.fillText(String(debugLabel.rank), 0, -10);
+    g.font = '700 13px system-ui, -apple-system, sans-serif';
+    const label = debugLabel.suit ? debugLabel.suit[0].toUpperCase() + debugLabel.suit.slice(1) : '';
+    g.fillText(label, 0, 22);
   } else {
     g.fillStyle = '#fde68a';
     g.textAlign = 'center';
@@ -240,13 +263,14 @@ export class GameScene {
     logPanel.style.cssText = [
       'position:fixed',
       'right:8px',
-      'top:8px',
+      'bottom:8px',
       'width:220px',
-      'max-height:calc(100vh - 16px)',
+      'max-height:50vh',
       'overflow:hidden',
       'pointer-events:none',
       `display:${SHOW_ACTION_LOG ? 'flex' : 'none'}`,
       'flex-direction:column',
+      'justify-content:flex-end',
       'gap:3px',
       'font-family:ui-monospace,SFMono-Regular,Menlo,monospace',
       'font-size:10px',
@@ -362,6 +386,24 @@ export class GameScene {
     return Boolean(card && card.suit === 'handmaid');
   }
 
+  _isPrinceSelected() {
+    if (!this.game || this.selectedCardIndex === null) return false;
+    const card = this.game.deck.getCard(this.selectedCardIndex);
+    return Boolean(card && card.suit === 'prince');
+  }
+
+  _isKingSelected() {
+    if (!this.game || this.selectedCardIndex === null) return false;
+    const card = this.game.deck.getCard(this.selectedCardIndex);
+    return Boolean(card && card.suit === 'king');
+  }
+
+  _isPrincessSelected() {
+    if (!this.game || this.selectedCardIndex === null) return false;
+    const card = this.game.deck.getCard(this.selectedCardIndex);
+    return Boolean(card && card.suit === 'princess');
+  }
+
   _getHandTarget(playerIndex, idxInHand, countInHand) {
     const inner = this.innerRects.get(playerIndex);
     if (!inner) return { x: DECK_CX, y: DECK_CY, w: HAND_W, h: HAND_H };
@@ -393,6 +435,22 @@ export class GameScene {
     return {
       x: inner.x + inner.w - 8 - MINI_W / 2 - idxInRow * (MINI_W + 4),
       y: inner.y + inner.h - 6 - MINI_H / 2,
+      w: MINI_W,
+      h: MINI_H,
+    };
+  }
+
+  _getDealerDiscardsSorted() {
+    if (!this.game) return [];
+    const cards = this.game.deck.cardsByOwner('discard');
+    cards.sort((a, b) => (a.visibility === 'faceup' ? 0 : 1) - (b.visibility === 'faceup' ? 0 : 1));
+    return cards;
+  }
+
+  _getDealerDiscardTarget(idxInRow) {
+    return {
+      x: DEALER_DISCARD_X + MINI_W / 2 + idxInRow * MINI_STEP,
+      y: DECK_CY,
       w: MINI_W,
       h: MINI_H,
     };
@@ -451,6 +509,12 @@ export class GameScene {
     this.stage.requestDraw();
   }
 
+  _handFlipForPlayer(playerIndex, visibility) {
+    if (visibility === 'faceup') return 1;
+    if (visibility === 'facedown') return 0;
+    return playerIndex === 0 ? 1 : 0;
+  }
+
   _layoutAllSprites(animate = true, duration = 200) {
     if (!this.game) return;
     const count = this.game.setup.players;
@@ -459,9 +523,10 @@ export class GameScene {
       const held = this.game.deck.cardsByOwner(`player${p}`);
       held.forEach((c, idx) => {
         const tgt = this._getHandTarget(p, idx, held.length);
+        const flip = this._handFlipForPlayer(p, c.visibility);
         const sp = this._ensureSprite(c.index, {
           ...tgt,
-          flip: 1,
+          flip,
           z: 5 + idx,
           isMini: false,
           highlight: null,
@@ -469,13 +534,13 @@ export class GameScene {
         sp.isMini = false;
         sp.z = 5 + idx;
         if (animate) {
-          this._animateSprite(sp, { ...tgt, flip: 1, rot: 0, z: 5 + idx, isMini: false }, duration);
+          this._animateSprite(sp, { ...tgt, flip, rot: 0, z: 5 + idx, isMini: false }, duration);
         } else {
           sp.x = tgt.x;
           sp.y = tgt.y;
           sp.w = tgt.w;
           sp.h = tgt.h;
-          sp.flip = 1;
+          sp.flip = flip;
           sp.anim = null;
         }
       });
@@ -528,6 +593,32 @@ export class GameScene {
         }
       });
     }
+
+    const dealerDiscards = this._getDealerDiscardsSorted();
+    dealerDiscards.forEach((c, idx) => {
+      const tgt = this._getDealerDiscardTarget(idx);
+      const flip = c.visibility === 'faceup' ? 1 : 0;
+      const sp = this._ensureSprite(c.index, {
+        ...tgt,
+        flip,
+        z: 8 + idx,
+        isMini: true,
+        highlight: null,
+      });
+      sp.isMini = true;
+      sp.z = 8 + idx;
+      if (animate) {
+        this._animateSprite(sp, { ...tgt, flip, rot: 0, z: 8 + idx, isMini: true }, duration);
+      } else {
+        sp.x = tgt.x;
+        sp.y = tgt.y;
+        sp.w = tgt.w;
+        sp.h = tgt.h;
+        sp.flip = flip;
+        sp.anim = null;
+      }
+    });
+
     this.stage.requestDraw();
   }
 
@@ -580,12 +671,19 @@ export class GameScene {
     if (showFace) {
       drawCardFace(g, sp.w, sp.h, sp.suit, sp.rank, sp.isMini, sp.highlight);
     } else {
-      drawCardBack(g, sp.w, sp.h, false, 0);
+      let debugLabel = null;
+      if (MANUAL_NON_HUMAN && this.game) {
+        const card = this.game.deck.getCard(sp.index);
+        if (card && card.owner.startsWith('player') && card.owner !== 'player0' && card.visibility === 'private') {
+          debugLabel = { suit: sp.suit, rank: sp.rank };
+        }
+      }
+      drawCardBack(g, sp.w, sp.h, false, 0, debugLabel, sp.highlight);
     }
     g.restore();
   }
 
-  _computeActionButton(guardMode, priestMode, baronMode, eligibleTargets) {
+  _computeActionButton(guardMode, priestMode, baronMode, princeMode, kingMode, eligibleTargets) {
     if (!this.game) return null;
     if (this._revealOkResolve) {
       return { id: 'ok', label: 'OK', selected: true };
@@ -601,7 +699,10 @@ export class GameScene {
       if (this._isHandmaidSelected()) {
         return { id: 'protect', label: 'Protect', selected: true };
       }
-      if ((!guardMode && !priestMode && !baronMode) || eligibleTargets.length === 0) {
+      if (this._isPrincessSelected()) {
+        return { id: 'forfeit', label: 'Forfeit', selected: true };
+      }
+      if ((!guardMode && !priestMode && !baronMode && !princeMode && !kingMode) || eligibleTargets.length === 0) {
         return { id: 'discard', label: 'Discard', selected: true };
       }
       if (priestMode) {
@@ -612,6 +713,16 @@ export class GameScene {
       if (baronMode) {
         return this.selectedTargetIndex !== null
           ? { id: 'compare', label: 'Compare', selected: true }
+          : null;
+      }
+      if (princeMode) {
+        return this.selectedTargetIndex !== null
+          ? { id: 'prince', label: 'New Card', selected: true }
+          : null;
+      }
+      if (kingMode) {
+        return this.selectedTargetIndex !== null
+          ? { id: 'king', label: 'Trade', selected: true }
           : null;
       }
       if (this.selectedTargetIndex !== null && this.selectedGuessRank !== null) {
@@ -913,16 +1024,37 @@ export class GameScene {
 
     const activeId = this.game.core.turnIndex;
     const canPlay = !this._busy && this._canPlay();
+    const playable = canPlay ? this.game.getPlayableCards(activeId) : [];
+    const playableIds = new Set(playable.map((c) => c.index));
     if (!canPlay) {
       this.selectedCardIndex = null;
       this.selectedTargetIndex = null;
       this.selectedGuessRank = null;
+    } else if (this.selectedCardIndex !== null && !playableIds.has(this.selectedCardIndex)) {
+      this.selectedCardIndex = null;
+      this.selectedTargetIndex = null;
+      this.selectedGuessRank = null;
+    }
+    if (canPlay && this.selectedCardIndex === null) {
+      if (playable.length === 1) {
+        this.selectedCardIndex = playable[0].index;
+      } else {
+        const hasPrincess = playable.some((c) => c.suit === 'princess');
+        if (hasPrincess) {
+          const other = playable.find((c) => c.suit !== 'princess');
+          if (other) this.selectedCardIndex = other.index;
+        } else if (playable.length === 2 && playable[0].suit === playable[1].suit) {
+          this.selectedCardIndex = playable[0].index;
+        }
+      }
     }
     const guardMode = canPlay && this._isGuardSelected();
     const priestMode = canPlay && this._isPriestSelected();
     const baronMode = canPlay && this._isBaronSelected();
-    const needsTarget = guardMode || priestMode || baronMode;
-    const eligibleTargets = needsTarget ? this.game.getEligibleTargets(activeId) : [];
+    const princeMode = canPlay && this._isPrinceSelected();
+    const kingMode = canPlay && this._isKingSelected();
+    const needsTarget = guardMode || priestMode || baronMode || princeMode || kingMode;
+    const eligibleTargets = needsTarget ? this.game.getEligibleTargets(activeId, princeMode) : [];
     if (needsTarget && eligibleTargets.length === 1) {
       this.selectedTargetIndex = eligibleTargets[0];
     }
@@ -965,6 +1097,32 @@ export class GameScene {
       g.restore();
     }
 
+    // 2b. Dealer discard area to the right of deck
+    {
+      const slots = this.game.setup.players === 2 ? 3 : 1;
+      const boxPad = 8;
+      const boxW = MINI_W + (slots - 1) * MINI_STEP + boxPad * 2;
+      const boxH = MINI_H + boxPad * 2;
+      const boxX = DEALER_DISCARD_X - boxPad;
+      const boxY = DEALER_DISCARD_Y - boxPad;
+
+      g.save();
+      roundRect(g, boxX, boxY, boxW, boxH, 12);
+      g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+      g.fill();
+      g.setLineDash([7, 5]);
+      g.lineWidth = 2;
+      g.strokeStyle = 'rgba(226, 232, 240, 0.40)';
+      g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = 'rgba(226, 232, 240, 0.48)';
+      g.font = '700 12px system-ui, -apple-system, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'top';
+      g.fillText('DISCARD', boxX + boxW / 2, boxY + boxH + 6);
+      g.restore();
+    }
+
     // 3. Step temp flyers (shuffle / drag)
     const stillActive = [];
     for (const sp of this._tempSprites) {
@@ -980,7 +1138,7 @@ export class GameScene {
       if (this._stepSprite(sp, now)) animating = true;
       const card = this.game.deck.getCard(sp.index);
       if (card) {
-        if (canPlay && card.owner === `player${activeId}`) {
+        if (canPlay && card.owner === `player${activeId}` && playableIds.has(sp.index)) {
           sp.highlight = this.selectedCardIndex === sp.index ? 'selected' : 'choice';
         } else if (card.owner.startsWith('shown')) {
           sp.highlight = 'shown';
@@ -997,7 +1155,7 @@ export class GameScene {
     // 5. Back button, Guess bar, and Deck Action button
     this._drawBackButton(g);
     this._drawGuessBar(g, guardMode && eligibleTargets.length > 0);
-    const btnInfo = this._computeActionButton(guardMode, priestMode, baronMode, eligibleTargets);
+    const btnInfo = this._computeActionButton(guardMode, priestMode, baronMode, princeMode, kingMode, eligibleTargets);
     this._drawActionButton(g, btnInfo);
 
     return animating;
@@ -1050,11 +1208,11 @@ export class GameScene {
           this._runNextRound();
           return;
         }
-        if (id === 'discard' || id === 'protect') {
+        if (id === 'discard' || id === 'protect' || id === 'forfeit') {
           this._runPlay(this.selectedCardIndex, null, null);
           return;
         }
-        if (id === 'reveal' || id === 'compare') {
+        if (id === 'reveal' || id === 'compare' || id === 'prince' || id === 'king') {
           this._runPlay(this.selectedCardIndex, this.selectedTargetIndex, null);
           return;
         }
@@ -1078,11 +1236,14 @@ export class GameScene {
         return;
       }
 
-      // 5. Hand card selection when canPlay
+      // 5. Hand card selection when canPlay (only playable cards, e.g. Countess blocks King/Prince)
       if (this._canPlay()) {
         const activeId = this.game.core.turnIndex;
         const held = this.game.deck.cardsByOwner(`player${activeId}`);
+        const playable = this.game.getPlayableCards(activeId);
+        const playableIds = new Set(playable.map((c) => c.index));
         for (let i = held.length - 1; i >= 0; i--) {
+          if (!playableIds.has(held[i].index)) continue;
           const sp = this._sprites.get(held[i].index);
           if (!sp) continue;
           if (
@@ -1099,9 +1260,15 @@ export class GameScene {
           }
         }
 
-        // 6. Target opponent selection (tap anywhere inside their seat rect)
-        if (this._isGuardSelected() || this._isPriestSelected() || this._isBaronSelected()) {
-          const eligible = this.game.getEligibleTargets(activeId);
+        // 6. Target selection (tap anywhere inside an eligible seat rect)
+        if (
+          this._isGuardSelected() ||
+          this._isPriestSelected() ||
+          this._isBaronSelected() ||
+          this._isPrinceSelected() ||
+          this._isKingSelected()
+        ) {
+          const eligible = this.game.getEligibleTargets(activeId, this._isPrinceSelected());
           for (const id of eligible) {
             const sr = this.seatRects.get(id);
             if (sr && pointInRect(pt.x, pt.y, sr)) {
@@ -1176,7 +1343,10 @@ export class GameScene {
             sp.z = 50;
             sp.isMini = false;
             dragging.sprite = sp;
-            this._animateSprite(sp, { flip: 1, z: 50 }, 240);
+            const targetFlip = this._handFlipForPlayer(action.playerIndex, drawnCard.visibility);
+            if (targetFlip !== 0) {
+              this._animateSprite(sp, { flip: targetFlip, z: 50 }, 240);
+            }
           }
         }
         saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
@@ -1274,13 +1444,36 @@ export class GameScene {
       });
       held.forEach((c, idx) => {
         const tgt = this._getHandTarget(playerIndex, idx, held.length);
-        const s = this._ensureSprite(c.index, { ...tgt, flip: isBack ? 0 : 1, z: 5 + idx, isMini: false });
+        const targetFlip = this._handFlipForPlayer(playerIndex, c.visibility);
+        const s = this._ensureSprite(c.index, { ...tgt, flip: targetFlip, z: 5 + idx, isMini: false });
         if (c.index === cardIndex) {
-          this._animateSprite(sp, { ...tgt, flip: isBack ? 0 : 1, rot: 0, z: 40 + counters.moveStep, isMini: false }, 260);
+          this._animateSprite(sp, { ...tgt, flip: targetFlip, rot: 0, z: 40 + counters.moveStep, isMini: false }, 260);
         } else {
-          this._animateSprite(s, { ...tgt, rot: 0, z: 5 + idx, isMini: false }, 200);
+          this._animateSprite(s, { ...tgt, flip: targetFlip, rot: 0, z: 5 + idx, isMini: false }, 200);
         }
       });
+      counters.moveStep += 1;
+      return;
+    }
+
+    if (to === 'discard') {
+      const discards = this._getDealerDiscardsSorted();
+      const idxFound = discards.findIndex((c) => c.index === cardIndex);
+      const idxInRow = idxFound >= 0 ? idxFound : Math.max(0, discards.length - 1);
+      const tgt = this._getDealerDiscardTarget(idxInRow);
+      const sp = this._ensureSprite(cardIndex, {
+        x: DECK_CX,
+        y: DECK_CY,
+        w: DECK_W,
+        h: DECK_H,
+        flip: 0,
+        z: 40 + counters.moveStep,
+        isMini: false,
+        highlight: null,
+      });
+      sp.highlight = null;
+      const flip = isBack ? 0 : 1;
+      this._animateSprite(sp, { ...tgt, flip, rot: 0, z: 8 + idxInRow, isMini: true, highlight: null }, 240);
       counters.moveStep += 1;
       return;
     }
@@ -1303,8 +1496,9 @@ export class GameScene {
       const held = this.game.deck.cardsByOwner(`player${playerIndex}`);
       held.forEach((c, idx) => {
         const hTgt = this._getHandTarget(playerIndex, idx, held.length);
-        const hs = this._ensureSprite(c.index, { ...hTgt, flip: 1, z: 5 + idx, isMini: false });
-        this._animateSprite(hs, { ...hTgt, flip: 1, rot: 0, z: 5 + idx, isMini: false }, 200);
+        const hFlip = this._handFlipForPlayer(playerIndex, c.visibility);
+        const hs = this._ensureSprite(c.index, { ...hTgt, flip: hFlip, z: 5 + idx, isMini: false });
+        this._animateSprite(hs, { ...hTgt, flip: hFlip, rot: 0, z: 5 + idx, isMini: false }, 200);
       });
       return;
     }
@@ -1327,8 +1521,9 @@ export class GameScene {
       const held = this.game.deck.cardsByOwner(`player${playerIndex}`);
       held.forEach((c, idx) => {
         const hTgt = this._getHandTarget(playerIndex, idx, held.length);
-        const hs = this._ensureSprite(c.index, { ...hTgt, flip: 1, z: 5 + idx, isMini: false });
-        this._animateSprite(hs, { ...hTgt, flip: 1, rot: 0, z: 5 + idx, isMini: false }, 200);
+        const hFlip = this._handFlipForPlayer(playerIndex, c.visibility);
+        const hs = this._ensureSprite(c.index, { ...hTgt, flip: hFlip, z: 5 + idx, isMini: false });
+        this._animateSprite(hs, { ...hTgt, flip: hFlip, rot: 0, z: 5 + idx, isMini: false }, 200);
       });
     }
   }
@@ -1389,7 +1584,6 @@ export class GameScene {
         const sp = action.cardIndex !== null ? this._sprites.get(action.cardIndex) : null;
         if (sp) {
           sp.highlight = 'shown';
-          sp.flip = 0;
           this._animateSprite(sp, { flip: 1 }, 220);
           await sleep(240);
         }
@@ -1398,9 +1592,11 @@ export class GameScene {
           this.stage.requestDraw();
         });
         if (sp && !this._destroyed) {
+          const card = this.game.deck.getCard(action.cardIndex);
+          const ownerIdx = card && card.owner.startsWith('player') ? Number(card.owner.slice(6)) : action.playerIndex;
+          const restFlip = card ? this._handFlipForPlayer(ownerIdx, card.visibility) : 0;
           sp.highlight = null;
-          sp.flip = 0;
-          this._animateSprite(sp, { flip: 1 }, 200);
+          this._animateSprite(sp, { flip: restFlip }, 200);
           await sleep(220);
         }
       } else if (action.type === 'reveal_card') {
@@ -1419,6 +1615,9 @@ export class GameScene {
       } else if (action.type === 'no' || action.type === 'continue') {
         await sleep(180);
       } else if (action.type === 'award_token') {
+        this.stage.requestDraw();
+        await sleep(160);
+      } else if (action.type === 'winner' || action.type === 'game_over') {
         this.stage.requestDraw();
         await sleep(160);
       } else if (action.type === 'turn_start') {
