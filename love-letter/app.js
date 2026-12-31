@@ -7,7 +7,7 @@ import { SettingsScene } from './scenes/settings.js';
 
 export function createLoveLetterApp(options = {}) {
   const pulsar = new Pulsar({
-    root: 'setup',
+    root: 'menu',
     storageKey: 'love-letter:save',
     ...options,
   });

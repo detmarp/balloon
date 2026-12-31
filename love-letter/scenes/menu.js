@@ -35,7 +35,7 @@ export class MenuScene {
     defs.push(
       { id: 'play', label: 'Play', primary: !canContinue, action: () => ctx.pulsar.goto('setup') },
       { id: 'settings', label: 'Settings', primary: false, action: () => ctx.pulsar.goto('settings') },
-      { id: 'title', label: 'Title', primary: false, action: () => ctx.pulsar.goto('main') },
+      { id: 'title', label: 'Mood Board', primary: false, action: () => ctx.pulsar.goto('main') },
     );
 
     const btnW = 340;
