@@ -16,8 +16,11 @@ const HAND_H = 120;
 const MINI_W = 44;
 const MINI_H = 58;
 const MINI_STEP = 22;
-const DEALER_DISCARD_X = DECK_CX + DECK_W / 2 + 24;
-const DEALER_DISCARD_Y = DECK_CY - MINI_H / 2;
+const DEALER_DISCARD_W = DECK_W;
+const DEALER_DISCARD_H = DECK_H;
+const DEALER_DISCARD_STEP = 38;
+const DEALER_DISCARD_X = DECK_CX + DECK_W / 2 + 56;
+const DEALER_DISCARD_Y = DECK_CY - DEALER_DISCARD_H / 2;
 const DRAG_THRESHOLD = 12;
 const MAX_ACTION_LOG = 16;
 const SHOW_ACTION_LOG = true;
@@ -94,7 +97,7 @@ function getSeatLayouts(count) {
 }
 
 function drawCardFace(g, w, h, suit, rank, isMini, highlight) {
-  const r = isMini ? 6 : 10;
+  const r = isMini ? (w >= 90 ? 10 : 6) : 10;
   roundRect(g, -w / 2, -h / 2, w, h, r);
   g.fillStyle = highlight === 'shown' ? '#fef3c7' : '#fefce8';
   g.fill();
@@ -109,21 +112,28 @@ function drawCardFace(g, w, h, suit, rank, isMini, highlight) {
     g.lineWidth = 3.5;
     g.strokeStyle = '#38bdf8';
   } else {
-    g.lineWidth = isMini ? 2 : 3;
+    g.lineWidth = isMini ? (w >= 90 ? 3 : 2) : 3;
     g.strokeStyle = isMini ? '#475569' : '#ca8a04';
   }
   g.stroke();
 
   if (isMini) {
     // Upper-left rank + 2-letter suit so overlapping discards stay readable
+    const big = w >= 90;
+    const padX = big ? 8 : 5;
+    const padY = big ? 7 : 4;
     g.fillStyle = '#0f172a';
     g.textAlign = 'left';
     g.textBaseline = 'top';
-    g.font = '800 16px system-ui, -apple-system, sans-serif';
-    g.fillText(String(rank), -w / 2 + 5, -h / 2 + 4);
-    g.font = '700 10px system-ui, -apple-system, sans-serif';
+    g.font = big
+      ? '800 22px system-ui, -apple-system, sans-serif'
+      : '800 16px system-ui, -apple-system, sans-serif';
+    g.fillText(String(rank), -w / 2 + padX, -h / 2 + padY);
+    g.font = big
+      ? '700 13px system-ui, -apple-system, sans-serif'
+      : '700 10px system-ui, -apple-system, sans-serif';
     g.fillStyle = '#334155';
-    g.fillText((suit || '').slice(0, 2).toUpperCase(), -w / 2 + 5, -h / 2 + 21);
+    g.fillText((suit || '').slice(0, 2).toUpperCase(), -w / 2 + padX, -h / 2 + padY + (big ? 24 : 17));
   } else {
     // Small corner rank
     g.fillStyle = '#92400e';
@@ -449,10 +459,10 @@ export class GameScene {
 
   _getDealerDiscardTarget(idxInRow) {
     return {
-      x: DEALER_DISCARD_X + MINI_W / 2 + idxInRow * MINI_STEP,
+      x: DEALER_DISCARD_X + DEALER_DISCARD_W / 2 + idxInRow * DEALER_DISCARD_STEP,
       y: DECK_CY,
-      w: MINI_W,
-      h: MINI_H,
+      w: DEALER_DISCARD_W,
+      h: DEALER_DISCARD_H,
     };
   }
 
@@ -1099,10 +1109,10 @@ export class GameScene {
 
     // 2b. Dealer discard area to the right of deck
     {
-      const slots = this.game.setup.players === 2 ? 3 : 1;
+      const slots = this.game.setup.players === 2 ? 4 : 1;
       const boxPad = 8;
-      const boxW = MINI_W + (slots - 1) * MINI_STEP + boxPad * 2;
-      const boxH = MINI_H + boxPad * 2;
+      const boxW = DEALER_DISCARD_W + (slots - 1) * DEALER_DISCARD_STEP + boxPad * 2;
+      const boxH = DEALER_DISCARD_H + boxPad * 2;
       const boxX = DEALER_DISCARD_X - boxPad;
       const boxY = DEALER_DISCARD_Y - boxPad;
 
@@ -1234,6 +1244,14 @@ export class GameScene {
         };
         this.stage.requestDraw();
         return;
+      }
+
+      if (this._canDraw()) {
+        const activeSeatRect = this.seatRects.get(this.game.core.turnIndex);
+        if (activeSeatRect && pointInRect(pt.x, pt.y, activeSeatRect)) {
+          this._runDraw();
+          return;
+        }
       }
 
       // 5. Hand card selection when canPlay (only playable cards, e.g. Countess blocks King/Prince)
@@ -1593,7 +1611,7 @@ export class GameScene {
         });
         if (sp && !this._destroyed) {
           const card = this.game.deck.getCard(action.cardIndex);
-          const ownerIdx = card && card.owner.startsWith('player') ? Number(card.owner.slice(6)) : action.playerIndex;
+          const ownerIdx = card && card.owner.startsWith('player') ? Number(card.owner.slice(6)) : action.toPlayer;
           const restFlip = card ? this._handFlipForPlayer(ownerIdx, card.visibility) : 0;
           sp.highlight = null;
           this._animateSprite(sp, { flip: restFlip }, 200);

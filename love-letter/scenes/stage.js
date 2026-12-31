@@ -3,7 +3,7 @@ const STAGE_H = Math.round((STAGE_W * 4) / 3); // 1067 (3:4 portrait)
 
 export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label = '', onDraw = null } = {}) {
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden;background:#0f172a;touch-action:none;';
+  wrap.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;overflow:hidden;background:#0f172a;touch-action:none;';
 
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;';

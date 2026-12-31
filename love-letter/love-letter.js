@@ -318,7 +318,8 @@ export class LoveLetterGame {
           } else {
             yield {
               type: 'no',
-              playerIndex: cmd.targetIndex,
+              fromPlayer: playerIndex,
+              toPlayer: cmd.targetIndex,
               guessRank,
             };
           }
@@ -333,9 +334,9 @@ export class LoveLetterGame {
         const targetHeld = this.deck.cardsByOwner(`player${cmd.targetIndex}`);
         yield {
           type: 'reveal',
-          playerIndex: cmd.targetIndex,
+          fromPlayer: playerIndex,
+          toPlayer: cmd.targetIndex,
           cardIndex: targetHeld[0] ? targetHeld[0].index : null,
-          byPlayer: playerIndex,
         };
       }
     }
@@ -351,9 +352,9 @@ export class LoveLetterGame {
 
         yield {
           type: 'reveal',
-          playerIndex: cmd.targetIndex,
+          fromPlayer: playerIndex,
+          toPlayer: cmd.targetIndex,
           cardIndex: targetCard ? targetCard.index : null,
-          byPlayer: playerIndex,
         };
 
         if (myCard && targetCard) {
@@ -605,10 +606,10 @@ export class LoveLetterGame {
     };
 
     // Dealer discard after shuffle, before deal:
-    // 2-player games burn 2 cards faceup; all games burn 1 card facedown.
+    // 2-player games burn 3 cards faceup; all games burn 1 card facedown.
     const count = this.setup.players;
     if (count === 2) {
-      for (let b = 0; b < 2 && order.length > 0; b++) {
+      for (let b = 0; b < 3 && order.length > 0; b++) {
         const cardIndex = order.pop();
         yield* this._moveCard(cardIndex, 'discard', 'faceup');
       }
