@@ -2,11 +2,12 @@ import { createStage } from './stage.js';
 import { loadCurrentGame, saveCurrentGame } from '../preferences.js';
 import { LoveLetterGame } from '../love-letter.js';
 import { getAvatarMeta, renderAvatarSvg } from '../avatars.js';
+import { MoodA, withAlpha } from '../mood-a.js';
 
 const SEAT_W = 360;
 const SEAT_H = 260;
 const AVATAR_SIZE = 68;
-const SEAT_PAD = 12;
+const SEAT_PAD = 8;
 const DECK_W = 112;
 const DECK_H = 158;
 const DECK_CX = 400;
@@ -23,7 +24,7 @@ const DEALER_DISCARD_X = DECK_CX + DECK_W / 2 + 56;
 const DEALER_DISCARD_Y = DECK_CY - DEALER_DISCARD_H / 2;
 const DRAG_THRESHOLD = 12;
 const MAX_ACTION_LOG = 16;
-const SHOW_ACTION_LOG = true;
+const SHOW_ACTION_LOG = false;
 const MANUAL_NON_HUMAN = true;
 
 const GUESS_RANKS = [
@@ -66,33 +67,96 @@ function roundRect(g, x, y, w, h, r) {
   g.closePath();
 }
 
+// Traces a single closed L-shaped polygon joining a seat rect with its extruded avatar/marker folder tab.
+function traceSeatFolderPath(g, seat, ar, mpos, r = 18) {
+  const sx1 = seat.x;
+  const sy1 = seat.y;
+  const sx2 = seat.x + seat.w;
+  const sy2 = seat.y + seat.h;
+  const tabPad = 10;
+  const markerR = 18;
+
+  let pts;
+  if (seat.avatarLayout === 'left') {
+    const tx1 = ar.x - tabPad;
+    const ty2 = mpos.y + markerR + tabPad;
+    pts = [
+      [tx1, sy1],
+      [sx2, sy1],
+      [sx2, sy2],
+      [sx1, sy2],
+      [sx1, ty2],
+      [tx1, ty2],
+    ];
+  } else if (seat.avatarLayout === 'top-left') {
+    const ty1 = ar.y - tabPad;
+    const tx2 = mpos.x + markerR + tabPad;
+    pts = [
+      [sx1, ty1],
+      [tx2, ty1],
+      [tx2, sy1],
+      [sx2, sy1],
+      [sx2, sy2],
+      [sx1, sy2],
+    ];
+  } else {
+    // 'top-right'
+    const ty1 = ar.y - tabPad;
+    const tx1 = mpos.x - markerR - tabPad;
+    pts = [
+      [sx1, sy1],
+      [tx1, sy1],
+      [tx1, ty1],
+      [sx2, ty1],
+      [sx2, sy2],
+      [sx1, sy2],
+    ];
+  }
+
+  g.beginPath();
+  const n = pts.length;
+  const midStart = [(pts[n - 1][0] + pts[0][0]) / 2, (pts[n - 1][1] + pts[0][1]) / 2];
+  g.moveTo(midStart[0], midStart[1]);
+  for (let i = 0; i < n; i++) {
+    const curr = pts[i];
+    const next = pts[(i + 1) % n];
+    // Smaller fillet at the concave inner notch (index 4 for left, 2 for top-left, 1 for top-right)
+    const isConcave =
+      (seat.avatarLayout === 'left' && i === 4) ||
+      (seat.avatarLayout === 'top-left' && i === 2) ||
+      (seat.avatarLayout === 'top-right' && i === 1);
+    g.arcTo(curr[0], curr[1], next[0], next[1], isConcave ? Math.min(12, r) : r);
+  }
+  g.closePath();
+}
+
 function getSeatLayouts(count) {
   // Logical coordinates in 800 x 1067 (3:4 portrait)
   const leftX = 24;
   const rightX = 800 - 24 - SEAT_W; // 416
   const centerX = (800 - SEAT_W) / 2; // 220
-  const row1Y = 28;
-  const row2Y = 312;
-  const botY = 778;
+  const row1Y = 19;
+  const row2Y = 303;
+  const botY = 787;
 
   if (count === 2) {
     return [
-      { id: 0, x: centerX, y: botY, w: SEAT_W, h: SEAT_H, corner: 'tl' },
-      { id: 1, x: centerX, y: row2Y, w: SEAT_W, h: SEAT_H, corner: 'tl' },
+      { id: 0, x: centerX, y: 740, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'left' },
+      { id: 1, x: centerX, y: 160, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'left' },
     ];
   }
   if (count === 3) {
     return [
-      { id: 0, x: centerX, y: botY, w: SEAT_W, h: SEAT_H, corner: 'tl' },
-      { id: 1, x: leftX, y: row2Y, w: SEAT_W, h: SEAT_H, corner: 'tl' },
-      { id: 2, x: rightX, y: row2Y, w: SEAT_W, h: SEAT_H, corner: 'tr' },
+      { id: 0, x: centerX, y: 740, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'left' },
+      { id: 1, x: leftX, y: 160, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'top-left' },
+      { id: 2, x: rightX, y: 160, w: SEAT_W, h: SEAT_H, corner: 'tr', avatarLayout: 'top-right' },
     ];
   }
   return [
-    { id: 0, x: centerX, y: botY, w: SEAT_W, h: SEAT_H, corner: 'tl' },
-    { id: 1, x: leftX, y: row2Y, w: SEAT_W, h: SEAT_H, corner: 'tl' },
-    { id: 2, x: centerX, y: row1Y, w: SEAT_W, h: SEAT_H, corner: 'tl' },
-    { id: 3, x: rightX, y: row2Y, w: SEAT_W, h: SEAT_H, corner: 'tr' },
+    { id: 0, x: centerX, y: botY, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'left' },
+    { id: 1, x: leftX, y: row2Y, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'top-left' },
+    { id: 2, x: centerX, y: row1Y, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'left' },
+    { id: 3, x: rightX, y: row2Y, w: SEAT_W, h: SEAT_H, corner: 'tr', avatarLayout: 'top-right' },
   ];
 }
 
@@ -165,13 +229,7 @@ function drawCardBack(g, w, h, isDeckTop = false, deckCount = 0, debugLabel = nu
   g.fillStyle = grad;
   g.fill();
 
-  if (highlight === 'selected') {
-    g.lineWidth = 6;
-    g.strokeStyle = '#4ade80';
-  } else if (highlight === 'choice') {
-    g.lineWidth = 3.5;
-    g.strokeStyle = '#22c55e';
-  } else if (highlight === 'shown') {
+  if (highlight === 'shown') {
     g.lineWidth = 3.5;
     g.strokeStyle = '#38bdf8';
   } else {
@@ -217,6 +275,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export class GameScene {
   constructor(ctx) {
     this.ctx = ctx;
+    this.mood = (ctx.pulsar && ctx.pulsar.mood) || new MoodA();
     this._destroyed = false;
     this._busy = false;
     this._cleanupFns = [];
@@ -240,10 +299,16 @@ export class GameScene {
     this.seats = [];
     this.seatRects = new Map();
     this.innerRects = new Map();
+    this.avatarRects = new Map();
+    this.markerPos = new Map();
     this.avatars = [];
+    this.deckCy = DECK_CY;
+    this.dealerDiscardY = DEALER_DISCARD_Y;
 
     if (this.game) {
       const count = this.game.setup.players;
+      this.deckCy = count <= 3 ? 580 : DECK_CY;
+      this.dealerDiscardY = this.deckCy - DEALER_DISCARD_H / 2;
       this.avatars = (this.savedCurrent && Array.isArray(this.savedCurrent.avatars))
         ? this.savedCurrent.avatars
         : Array.from({ length: count }, (_, i) => i);
@@ -251,23 +316,51 @@ export class GameScene {
       this.seats = getSeatLayouts(count);
       for (const seat of this.seats) {
         this.seatRects.set(seat.id, { x: seat.x, y: seat.y, w: seat.w, h: seat.h });
-        const isRight = seat.corner === 'tr';
-        const innerX = isRight ? seat.x + SEAT_PAD : seat.x + SEAT_PAD + AVATAR_SIZE + 12;
-        const innerW = seat.w - (SEAT_PAD * 2 + AVATAR_SIZE + 12);
+        const innerX = seat.x + SEAT_PAD;
+        const innerW = seat.w - SEAT_PAD * 2;
         const innerY = seat.y + SEAT_PAD + 34;
         const innerH = seat.h - (SEAT_PAD * 2 + 34);
         this.innerRects.set(seat.id, { x: innerX, y: innerY, w: innerW, h: innerH });
+
+        let ax, ay, mx, my;
+        const avGap = 9; // ~2/3 of 14
+        if (seat.avatarLayout === 'left') {
+          ax = seat.x - AVATAR_SIZE;
+          ay = seat.y + SEAT_PAD;
+          mx = ax + AVATAR_SIZE / 2;
+          my = ay + AVATAR_SIZE + avGap + 18;
+        } else if (seat.avatarLayout === 'top-left') {
+          ax = seat.x + SEAT_PAD;
+          ay = seat.y - AVATAR_SIZE;
+          mx = ax + AVATAR_SIZE + avGap + 18;
+          my = ay + AVATAR_SIZE / 2;
+        } else {
+          // 'top-right'
+          ax = seat.x + seat.w - SEAT_PAD - AVATAR_SIZE;
+          ay = seat.y - AVATAR_SIZE;
+          mx = ax - avGap - 18;
+          my = ay + AVATAR_SIZE / 2;
+        }
+        this.avatarRects.set(seat.id, { x: ax, y: ay, w: AVATAR_SIZE, h: AVATAR_SIZE });
+        this.markerPos.set(seat.id, { x: mx, y: my });
       }
       this._preloadAvatars();
     }
 
     // Pure canvas stage — game UI lives on canvas; only the debug Action Log is pass-through HTML
+    const bg = this.mood.palette.bg;
     this.stage = createStage(ctx, {
-      fill: '#475569',
-      border: '#94a3b8',
+      fill: bg,
+      border: bg,
       label: '',
       onDraw: (g, now) => this._drawCanvas(g, now),
     });
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        if (!this._destroyed) this.stage.requestDraw();
+      });
+    }
 
     const logPanel = document.createElement('div');
     logPanel.style.cssText = [
@@ -416,7 +509,7 @@ export class GameScene {
 
   _getHandTarget(playerIndex, idxInHand, countInHand) {
     const inner = this.innerRects.get(playerIndex);
-    if (!inner) return { x: DECK_CX, y: DECK_CY, w: HAND_W, h: HAND_H };
+    if (!inner) return { x: DECK_CX, y: this.deckCy, w: HAND_W, h: HAND_H };
     const gap = 10;
     const totalW = countInHand * HAND_W + Math.max(0, countInHand - 1) * gap;
     const startX = inner.x + (inner.w - totalW) / 2;
@@ -430,7 +523,7 @@ export class GameScene {
 
   _getDiscardTarget(playerIndex, idxInRow) {
     const inner = this.innerRects.get(playerIndex);
-    if (!inner) return { x: DECK_CX, y: DECK_CY, w: MINI_W, h: MINI_H };
+    if (!inner) return { x: DECK_CX, y: this.deckCy, w: MINI_W, h: MINI_H };
     return {
       x: inner.x + 8 + MINI_W / 2 + idxInRow * MINI_STEP,
       y: inner.y + inner.h - 6 - MINI_H / 2,
@@ -441,7 +534,7 @@ export class GameScene {
 
   _getShownTarget(playerIndex, idxInRow) {
     const inner = this.innerRects.get(playerIndex);
-    if (!inner) return { x: DECK_CX, y: DECK_CY, w: MINI_W, h: MINI_H };
+    if (!inner) return { x: DECK_CX, y: this.deckCy, w: MINI_W, h: MINI_H };
     return {
       x: inner.x + inner.w - 8 - MINI_W / 2 - idxInRow * (MINI_W + 4),
       y: inner.y + inner.h - 6 - MINI_H / 2,
@@ -460,7 +553,7 @@ export class GameScene {
   _getDealerDiscardTarget(idxInRow) {
     return {
       x: DEALER_DISCARD_X + DEALER_DISCARD_W / 2 + idxInRow * DEALER_DISCARD_STEP,
-      y: DECK_CY,
+      y: this.deckCy,
       w: DEALER_DISCARD_W,
       h: DEALER_DISCARD_H,
     };
@@ -475,7 +568,7 @@ export class GameScene {
         suit: card ? card.suit : '',
         rank: card ? card.rank : 0,
         x: initProps.x ?? DECK_CX,
-        y: initProps.y ?? DECK_CY,
+        y: initProps.y ?? this.deckCy,
         w: initProps.w ?? DECK_W,
         h: initProps.h ?? DECK_H,
         rot: initProps.rot ?? 0,
@@ -657,24 +750,22 @@ export class GameScene {
     return true;
   }
 
-  _drawSprite(g, sp) {
+  _drawSprite(g, sp, now = 0) {
     const flip = Math.max(0, Math.min(1, sp.flip));
     const scaleX = Math.max(0.03, Math.abs(Math.cos(flip * Math.PI)));
     const showFace = flip >= 0.5;
+    const mp = this.mood.palette;
+    const mc = this.mood.colors;
 
     g.save();
     g.translate(sp.x, sp.y);
     if (sp.rot) g.rotate(sp.rot);
     g.scale(scaleX, 1);
 
-    g.shadowColor = sp.highlight === 'selected'
-      ? 'rgba(74, 222, 128, 0.8)'
-      : sp.highlight === 'choice'
-        ? 'rgba(34, 197, 94, 0.45)'
-        : sp.highlight === 'shown'
-          ? 'rgba(56, 189, 248, 0.65)'
-          : 'rgba(15, 23, 42, 0.4)';
-    g.shadowBlur = sp.highlight ? 16 : 8;
+    g.shadowColor = sp.highlight === 'shown'
+      ? 'rgba(56, 189, 248, 0.65)'
+      : 'rgba(15, 23, 42, 0.4)';
+    g.shadowBlur = sp.highlight ? 14 : 8;
     g.shadowOffsetX = 0;
     g.shadowOffsetY = 3;
 
@@ -690,6 +781,34 @@ export class GameScene {
       }
       drawCardBack(g, sp.w, sp.h, false, 0, debugLabel, sp.highlight);
     }
+
+    // MoodA selectable / selected borders around card
+    if (sp.highlight === 'choice' || sp.highlight === 'selected') {
+      g.shadowColor = 'transparent';
+      g.shadowBlur = 0;
+      const r = sp.isMini ? (sp.w >= 90 ? 10 : 6) : 10;
+      if (sp.highlight === 'selected') {
+        g.save();
+        roundRect(g, -sp.w / 2 - 7, -sp.h / 2 - 7, sp.w + 14, sp.h + 14, r + 7);
+        g.lineWidth = 8.5;
+        g.strokeStyle = mc.highlightBright;
+        g.shadowColor = mc.highlightGlow;
+        g.shadowBlur = 16;
+        g.stroke();
+        g.restore();
+      } else {
+        g.save();
+        roundRect(g, -sp.w / 2 - 4, -sp.h / 2 - 4, sp.w + 8, sp.h + 8, r + 4);
+        g.setLineDash([8, 6]);
+        g.lineDashOffset = this.mood.flourish ? -(((now || 0) * 0.025) % 14) : 0;
+        g.lineWidth = 3;
+        g.strokeStyle = mp.highlight;
+        g.stroke();
+        g.setLineDash([]);
+        g.lineDashOffset = 0;
+        g.restore();
+      }
+    }
     g.restore();
   }
 
@@ -700,7 +819,7 @@ export class GameScene {
     }
     if (this._busy) return null;
     if (this.game.core.phase === 'ready') {
-      return { id: 'deal', label: 'Deal', selected: false };
+      return { id: 'deal', label: 'Deal', selected: true };
     }
     if (this.game.core.phase === 'round_over') {
       return { id: 'next_round', label: 'Next Round', selected: false };
@@ -715,33 +834,34 @@ export class GameScene {
       if ((!guardMode && !priestMode && !baronMode && !princeMode && !kingMode) || eligibleTargets.length === 0) {
         return { id: 'discard', label: 'Discard', selected: true };
       }
+      const validTarget = this.selectedTargetIndex !== null && eligibleTargets.includes(this.selectedTargetIndex);
       if (priestMode) {
-        return this.selectedTargetIndex !== null
+        return validTarget
           ? { id: 'reveal', label: 'Reveal', selected: true }
           : null;
       }
       if (baronMode) {
-        return this.selectedTargetIndex !== null
+        return validTarget
           ? { id: 'compare', label: 'Compare', selected: true }
           : null;
       }
       if (princeMode) {
-        return this.selectedTargetIndex !== null
+        return validTarget
           ? { id: 'prince', label: 'New Card', selected: true }
           : null;
       }
       if (kingMode) {
-        return this.selectedTargetIndex !== null
+        return validTarget
           ? { id: 'king', label: 'Trade', selected: true }
           : null;
       }
-      if (this.selectedTargetIndex !== null && this.selectedGuessRank !== null) {
+      if (validTarget && this.selectedGuessRank !== null) {
         return { id: 'play', label: 'Play', selected: true };
       }
       return null;
     }
     if (this._canDraw()) {
-      return { id: 'draw', label: 'Draw', selected: false };
+      return { id: 'draw', label: 'Draw', selected: true };
     }
     return null;
   }
@@ -756,45 +876,65 @@ export class GameScene {
     const isRight = seat.corner === 'tr';
     const avatarIndex = this.avatars[seat.id] ?? seat.id;
 
+    const mood = this.mood;
+    const mp = mood.palette;
+    const mc = mood.colors;
+
     g.save();
     g.globalAlpha = eliminated ? 0.55 : 1;
 
-    // Outer seat rectangle
-    roundRect(g, seat.x, seat.y, seat.w, seat.h, 18);
-    g.fillStyle = 'rgba(15, 23, 42, 0.30)';
+    // Outer seat surface with extruded folder tab enclosing avatar + marker area
+    const ar = this.avatarRects.get(seat.id);
+    const mpos = this.markerPos.get(seat.id);
+    traceSeatFolderPath(g, seat, ar, mpos, 18);
+    g.fillStyle = mp.surface;
     g.fill();
-    g.lineWidth = active ? 4 : 3;
-    g.strokeStyle = active ? '#fde047' : 'rgba(226, 232, 240, 0.45)';
+    {
+      const cx = seat.x + seat.w / 2;
+      const cy = seat.y + seat.h / 2;
+      const rad = g.createRadialGradient(cx, cy, Math.min(seat.w, seat.h) * 0.1, cx, cy, Math.max(seat.w, seat.h) * 0.72);
+      rad.addColorStop(0, withAlpha(mp.bright, 0.16));
+      rad.addColorStop(1, withAlpha(mp.dark, 0.14));
+      g.fillStyle = rad;
+      g.fill();
+    }
+    g.lineWidth = active ? 4 : 1.5;
+    g.strokeStyle = active ? mp.secondary : withAlpha(mp.border, 0.45);
     g.stroke();
 
-    // Inner play area dashed rectangle (drawn BEFORE cards so zero scrimming!)
+    // Subtle recessed circle showing where the active turn marker sits
+    if (!active) {
+      g.save();
+      g.beginPath();
+      g.arc(mpos.x, mpos.y, 17, 0, Math.PI * 2);
+      g.fillStyle = mc.slotFill;
+      g.fill();
+      g.lineWidth = 1;
+      g.strokeStyle = mc.slotStroke;
+      g.stroke();
+      g.restore();
+    }
+
+    // Inner play area slot box (drawn BEFORE cards so zero scrimming!)
     const inner = this.innerRects.get(seat.id);
-    roundRect(g, inner.x, inner.y, inner.w, inner.h, 12);
-    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
-    g.fill();
-    g.save();
-    g.setLineDash([7, 5]);
-    g.lineWidth = 2;
-    g.strokeStyle = 'rgba(226, 232, 240, 0.45)';
-    g.stroke();
-    g.restore();
+    mood.drawSlotBox(g, inner.x, inner.y, inner.w, inner.h);
 
-    // Player name upper-aligned beside avatar
-    g.fillStyle = 'rgba(241, 245, 249, 0.92)';
-    g.font = '700 24px system-ui, -apple-system, sans-serif';
+    // Player name upper-aligned along seat top edge
+    g.fillStyle = mp.dark;
+    g.font = `700 24px ${mp.fontDisplay}`;
     g.textBaseline = 'top';
     g.textAlign = isRight ? 'right' : 'left';
     const nameX = isRight
-      ? seat.x + seat.w - (SEAT_PAD + AVATAR_SIZE + 12)
-      : seat.x + SEAT_PAD + AVATAR_SIZE + 12;
+      ? seat.x + seat.w - SEAT_PAD
+      : seat.x + SEAT_PAD;
     g.fillText(seat.id === 0 ? 'You' : getAvatarMeta(avatarIndex).name, nameX, seat.y + SEAT_PAD);
 
-    // Token badge opposite avatar/name
+    // Token badge opposite name
     const isProtected = Boolean(p && p.protected && !eliminated);
     const tCount = p ? p.tokens : 0;
     if (tCount > 0 && !eliminated) {
-      g.fillStyle = '#fde047';
-      g.font = '800 19px system-ui, -apple-system, sans-serif';
+      g.fillStyle = mp.primary;
+      g.font = `700 19px ${mp.fontBody}`;
       g.textAlign = isRight ? 'left' : 'right';
       g.textBaseline = 'top';
       const tokOffset = isProtected ? 114 : 0;
@@ -804,7 +944,7 @@ export class GameScene {
       g.fillText(`♥ ${tCount}`, tokX, seat.y + SEAT_PAD + 2);
     }
 
-    // PROTECTED badge opposite avatar/name when Handmaid is active
+    // PROTECTED badge opposite name when Handmaid is active
     if (isProtected) {
       g.save();
       const bw = 104;
@@ -812,20 +952,20 @@ export class GameScene {
       const bx = isRight ? seat.x + SEAT_PAD : seat.x + seat.w - SEAT_PAD - bw;
       const by = seat.y + SEAT_PAD;
       roundRect(g, bx, by, bw, bh, 6);
-      g.fillStyle = 'rgba(12, 74, 110, 0.9)';
+      g.fillStyle = mp.bright;
       g.fill();
       g.lineWidth = 2;
-      g.strokeStyle = '#38bdf8';
+      g.strokeStyle = mp.highlight;
       g.stroke();
-      g.fillStyle = '#e0f2fe';
-      g.font = '800 13px system-ui, -apple-system, sans-serif';
+      g.fillStyle = mp.dark;
+      g.font = `700 12px ${mp.fontBody}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText('PROTECTED', bx + bw / 2, by + bh / 2 + 1);
       g.restore();
     }
 
-    // OUT badge opposite avatar/name when eliminated
+    // OUT badge opposite name when eliminated
     if (eliminated) {
       g.save();
       g.globalAlpha = 1;
@@ -834,33 +974,28 @@ export class GameScene {
       const bx = isRight ? seat.x + SEAT_PAD : seat.x + seat.w - SEAT_PAD - bw;
       const by = seat.y + SEAT_PAD;
       roundRect(g, bx, by, bw, bh, 6);
-      g.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      g.fillStyle = mp.primary;
       g.fill();
-      g.lineWidth = 2;
-      g.strokeStyle = '#ef4444';
-      g.stroke();
-      g.fillStyle = '#f87171';
-      g.font = '800 18px system-ui, -apple-system, sans-serif';
+      g.fillStyle = mp.bright;
+      g.font = `700 16px ${mp.fontBody}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText('OUT', bx + bw / 2, by + bh / 2 + 1);
       g.restore();
     }
 
-    // Avatar portrait
-    const ax = isRight ? seat.x + seat.w - SEAT_PAD - AVATAR_SIZE : seat.x + SEAT_PAD;
-    const ay = seat.y + SEAT_PAD;
+    // Avatar portrait (positioned outside the seat inside folder tab)
+    const ax = ar.x;
+    const ay = ar.y;
 
-    // Green target ring around avatar ONLY when eligible
+    // Highlight ring around avatar ONLY when eligible (uses MoodA ellipse highlight)
     if (isEligible) {
-      g.save();
-      g.shadowColor = isTargetSelected ? 'rgba(74, 222, 128, 0.9)' : 'rgba(34, 197, 94, 0.65)';
-      g.shadowBlur = isTargetSelected ? 18 : 10;
-      roundRect(g, ax - 5, ay - 5, AVATAR_SIZE + 10, AVATAR_SIZE + 10, 18);
-      g.lineWidth = isTargetSelected ? 6 : 3.5;
-      g.strokeStyle = isTargetSelected ? '#4ade80' : '#22c55e';
-      g.stroke();
-      g.restore();
+      mood.drawHighlightRect(g, ax - 3, ay - 3, AVATAR_SIZE + 6, AVATAR_SIZE + 6, {
+        style: isTargetSelected ? 'toggle-selected' : 'toggle-choice',
+        shape: 'ellipse',
+        subdued: true,
+        flourish: false,
+      });
     }
 
     g.save();
@@ -870,33 +1005,33 @@ export class GameScene {
     if (img && img.complete && img.naturalWidth > 0) {
       g.drawImage(img, ax, ay, AVATAR_SIZE, AVATAR_SIZE);
     } else {
-      g.fillStyle = '#334155';
+      g.fillStyle = mp.surface;
       g.fillRect(ax, ay, AVATAR_SIZE, AVATAR_SIZE);
     }
     g.restore();
 
     roundRect(g, ax, ay, AVATAR_SIZE, AVATAR_SIZE, 14);
-    g.lineWidth = 3;
-    g.strokeStyle = isEligible ? (isTargetSelected ? '#4ade80' : '#22c55e') : '#f8fafc';
+    g.lineWidth = 2.5;
+    g.strokeStyle = isEligible ? (isTargetSelected ? mc.highlightBright : mp.highlight) : mp.bright;
     g.stroke();
 
-    // Active turn golden circle chip centered under avatar
+    // Active turn golden circle chip (below avatar for top/bottom, inside avatar for middle stripe)
     if (active) {
-      const cx = ax + AVATAR_SIZE / 2;
-      const cy = ay + AVATAR_SIZE + 14 + 18;
+      const cx = mpos.x;
+      const cy = mpos.y;
       g.save();
-      g.shadowColor = 'rgba(253, 224, 71, 0.7)';
+      g.shadowColor = withAlpha(mp.secondary, 0.72);
       g.shadowBlur = 12;
       g.beginPath();
       g.arc(cx, cy, 18, 0, Math.PI * 2);
       const chipGrad = g.createRadialGradient(cx - 5, cy - 5, 2, cx, cy, 18);
-      chipGrad.addColorStop(0, '#fef08a');
-      chipGrad.addColorStop(0.6, '#facc15');
-      chipGrad.addColorStop(1, '#ca8a04');
+      chipGrad.addColorStop(0, mp.bright);
+      chipGrad.addColorStop(0.55, mp.secondary);
+      chipGrad.addColorStop(1, mc.secondaryPressed);
       g.fillStyle = chipGrad;
       g.fill();
       g.lineWidth = 3;
-      g.strokeStyle = '#fef9c3';
+      g.strokeStyle = mp.bright;
       g.stroke();
       g.restore();
     }
@@ -906,23 +1041,19 @@ export class GameScene {
 
   _drawBackButton(g) {
     const r = BACK_BTN;
-    roundRect(g, r.x, r.y, r.w, r.h, 10);
-    g.fillStyle = 'rgba(241, 245, 249, 0.92)';
-    g.fill();
-    g.lineWidth = 2;
-    g.strokeStyle = '#334155';
-    g.stroke();
-    g.fillStyle = '#0f172a';
-    g.font = '700 22px system-ui, -apple-system, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText('Back', r.x + r.w / 2, r.y + r.h / 2 + 1);
+    this.mood.drawLargeButton(g, r.x, r.y, r.w, r.h, {
+      label: 'Back',
+      variant: 'secondary',
+      flourish: false,
+    });
   }
 
-  _drawGuessBar(g, show) {
+  _drawGuessBar(g, show, now = 0) {
     this._guessBtnRects = [];
     if (!show) return;
 
+    const mood = this.mood;
+    const mp = mood.palette;
     const btnW = 74;
     const btnH = 46;
     const gap = 8;
@@ -932,9 +1063,19 @@ export class GameScene {
     const barX = (800 - totalW) / 2;
     const barY = 524;
 
+    g.save();
+    g.shadowColor = withAlpha(mp.dark, 0.25);
+    g.shadowBlur = 12;
+    g.shadowOffsetY = 4;
     roundRect(g, barX, barY, totalW, btnH + padY * 2, 14);
-    g.fillStyle = 'rgba(15, 23, 42, 0.90)';
+    g.fillStyle = mp.header;
     g.fill();
+    g.restore();
+
+    roundRect(g, barX, barY, totalW, btnH + padY * 2, 14);
+    g.lineWidth = 1.5;
+    g.strokeStyle = mp.border;
+    g.stroke();
 
     GUESS_RANKS.forEach((item, i) => {
       const bx = barX + padX + i * (btnW + gap);
@@ -942,58 +1083,46 @@ export class GameScene {
       const selected = this.selectedGuessRank === item.rank;
       this._guessBtnRects.push({ rank: item.rank, x: bx, y: by, w: btnW, h: btnH });
 
-      g.save();
-      roundRect(g, bx, by, btnW, btnH, 10);
-      g.fillStyle = selected ? '#166534' : 'rgba(20, 83, 45, 0.9)';
-      g.fill();
-      g.lineWidth = selected ? 5 : 3;
-      g.strokeStyle = selected ? '#4ade80' : '#22c55e';
-      g.shadowColor = selected ? 'rgba(74, 222, 128, 0.8)' : 'rgba(34, 197, 94, 0.45)';
-      g.shadowBlur = selected ? 14 : 8;
-      g.stroke();
-      g.restore();
-
-      g.fillStyle = '#f0fdf4';
-      g.font = '800 18px system-ui, -apple-system, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText(item.label, bx + btnW / 2, by + btnH / 2 + 1);
+      mood.drawHighlightRect(g, bx, by, btnW, btnH, {
+        style: selected ? 'toggle-selected' : 'toggle-choice',
+        label: item.label,
+        subdued: true,
+        flourish: selected ? false : mood.flourish,
+        radius: 10,
+        now,
+      });
     });
   }
 
-  _drawActionButton(g, info) {
+  _drawActionButton(g, info, now = 0) {
     this._actionBtnInfo = info;
     if (!info) {
       this._actionBtnRect = null;
       return;
     }
 
+    const mood = this.mood;
     g.save();
-    g.font = '800 28px system-ui, -apple-system, sans-serif';
+    g.font = `700 26px ${mood.palette.fontDisplay}`;
     const tw = g.measureText(info.label).width;
-    const bw = Math.max(120, tw + 48);
-    const bh = 60;
+    const bw = Math.max(136, tw + 56);
+    const bh = 62;
     const bx = DECK_CX - bw / 2;
-    const by = DECK_CY - bh / 2;
+    const by = this.deckCy - bh / 2;
     this._actionBtnRect = { x: bx, y: by, w: bw, h: bh };
 
     const dim = this._dragging && this._dragging.moved && info.id === 'draw';
-    g.globalAlpha = dim ? 0.25 : 1;
+    g.globalAlpha = dim ? 0.28 : 1;
 
-    roundRect(g, bx, by, bw, bh, 14);
-    g.fillStyle = 'rgba(20, 83, 45, 0.94)';
-    g.fill();
-    g.lineWidth = info.selected ? 6 : 3.5;
-    g.strokeStyle = info.selected ? '#4ade80' : '#22c55e';
-    g.shadowColor = info.selected ? 'rgba(74, 222, 128, 0.85)' : 'rgba(34, 197, 94, 0.5)';
-    g.shadowBlur = info.selected ? 18 : 10;
-    g.stroke();
+    mood.drawLargeButton(g, bx, by, bw, bh, {
+      label: info.label,
+      variant: 'primary',
+      flourish: mood.flourish,
+    });
 
-    g.shadowBlur = 0;
-    g.fillStyle = '#f0fdf4';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(info.label, DECK_CX, DECK_CY + 1);
+    if (info.selected && !dim) {
+      mood.drawCtaSwirl(g, DECK_CX, this.deckCy, bw * 0.56, bh * 0.68, now, { flourish: mood.flourish });
+    }
     g.restore();
   }
 
@@ -1074,8 +1203,9 @@ export class GameScene {
     // 1. Seats (drawn first so cards are never dimmed by any scrim)
     const seatState = { activeId, needsTarget, eligibleTargets };
     for (const seat of this.seats) {
-      this._drawSeat(g, seat, seatState);
+      this._drawSeat(g, seat, seatState, now);
     }
+    if (needsTarget && eligibleTargets.length > 0 && this.mood.flourish) animating = true;
 
     // 2. Deck stack at center
     const deckCount = this.game.deck.cardsByOwner('deck').length;
@@ -1083,7 +1213,7 @@ export class GameScene {
       const layers = Math.min(4, Math.max(1, Math.ceil(deckCount / 4)));
       for (let i = layers - 1; i >= 0; i--) {
         g.save();
-        g.translate(DECK_CX + i * 2.5, DECK_CY + i * 2.5);
+        g.translate(DECK_CX + i * 2.5, this.deckCy + i * 2.5);
         g.shadowColor = i === layers - 1 ? 'rgba(15, 23, 42, 0.45)' : 'transparent';
         g.shadowBlur = 8;
         g.shadowOffsetX = 4;
@@ -1092,18 +1222,10 @@ export class GameScene {
         g.restore();
       }
     } else {
+      const mp = this.mood.palette;
+      this.mood.drawSlotBox(g, DECK_CX - DECK_W / 2, this.deckCy - DECK_H / 2, DECK_W, DECK_H, { label: 'EMPTY' });
       g.save();
-      g.translate(DECK_CX, DECK_CY);
-      roundRect(g, -DECK_W / 2, -DECK_H / 2, DECK_W, DECK_H, 12);
-      g.strokeStyle = 'rgba(226, 232, 240, 0.35)';
-      g.lineWidth = 3;
-      g.setLineDash([8, 6]);
-      g.stroke();
-      g.fillStyle = 'rgba(241, 245, 249, 0.4)';
-      g.font = '700 18px system-ui, -apple-system, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText('EMPTY', 0, 0);
+      g.fillStyle = withAlpha(mp.border, 0.7);
       g.restore();
     }
 
@@ -1114,23 +1236,9 @@ export class GameScene {
       const boxW = DEALER_DISCARD_W + (slots - 1) * DEALER_DISCARD_STEP + boxPad * 2;
       const boxH = DEALER_DISCARD_H + boxPad * 2;
       const boxX = DEALER_DISCARD_X - boxPad;
-      const boxY = DEALER_DISCARD_Y - boxPad;
+      const boxY = this.dealerDiscardY - boxPad;
 
-      g.save();
-      roundRect(g, boxX, boxY, boxW, boxH, 12);
-      g.fillStyle = 'rgba(15, 23, 42, 0.22)';
-      g.fill();
-      g.setLineDash([7, 5]);
-      g.lineWidth = 2;
-      g.strokeStyle = 'rgba(226, 232, 240, 0.40)';
-      g.stroke();
-      g.setLineDash([]);
-      g.fillStyle = 'rgba(226, 232, 240, 0.48)';
-      g.font = '700 12px system-ui, -apple-system, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'top';
-      g.fillText('DISCARD', boxX + boxW / 2, boxY + boxH + 6);
-      g.restore();
+      this.mood.drawSlotBox(g, boxX, boxY, boxW, boxH);
     }
 
     // 3. Step temp flyers (shuffle / drag)
@@ -1159,14 +1267,16 @@ export class GameScene {
     }
     const combined = [...list, ...this._tempSprites].sort((a, b) => a.z - b.z);
     for (const sp of combined) {
-      this._drawSprite(g, sp);
+      if (sp.highlight === 'choice' && this.mood.flourish) animating = true;
+      this._drawSprite(g, sp, now);
     }
 
     // 5. Back button, Guess bar, and Deck Action button
     this._drawBackButton(g);
-    this._drawGuessBar(g, guardMode && eligibleTargets.length > 0);
+    this._drawGuessBar(g, guardMode && eligibleTargets.length > 0, now);
     const btnInfo = this._computeActionButton(guardMode, priestMode, baronMode, princeMode, kingMode, eligibleTargets);
-    this._drawActionButton(g, btnInfo);
+    this._drawActionButton(g, btnInfo, now);
+    if (btnInfo && btnInfo.selected) animating = true;
 
     return animating;
   }
@@ -1204,7 +1314,7 @@ export class GameScene {
       }
 
       // 4. Deck / Action button (Deal / Next Round / Play / Discard / Reveal / Draw tap-or-drag)
-      const deckRect = { x: DECK_CX - DECK_W / 2, y: DECK_CY - DECK_H / 2, w: DECK_W, h: DECK_H };
+      const deckRect = { x: DECK_CX - DECK_W / 2, y: this.deckCy - DECK_H / 2, w: DECK_W, h: DECK_H };
       const hitActionBtn = this._actionBtnRect && pointInRect(pt.x, pt.y, this._actionBtnRect);
       const hitDeck = pointInRect(pt.x, pt.y, deckRect);
 
@@ -1271,8 +1381,6 @@ export class GameScene {
             pt.y <= sp.y + sp.h / 2
           ) {
             this.selectedCardIndex = held[i].index;
-            this.selectedTargetIndex = null;
-            this.selectedGuessRank = null;
             this.stage.requestDraw();
             return;
           }
@@ -1289,7 +1397,8 @@ export class GameScene {
           const eligible = this.game.getEligibleTargets(activeId, this._isPrinceSelected());
           for (const id of eligible) {
             const sr = this.seatRects.get(id);
-            if (sr && pointInRect(pt.x, pt.y, sr)) {
+            const ar = this.avatarRects.get(id);
+            if ((sr && pointInRect(pt.x, pt.y, sr)) || (ar && pointInRect(pt.x, pt.y, ar))) {
               this.selectedTargetIndex = id;
               this.stage.requestDraw();
               return;
@@ -1403,7 +1512,7 @@ export class GameScene {
       } else if (state.sprite) {
         const sp = state.sprite;
         sp.removeAt = performance.now() + 210;
-        this._animateSprite(sp, { x: DECK_CX, y: DECK_CY, w: DECK_W, h: DECK_H, rot: 0, flip: 0 }, 200);
+        this._animateSprite(sp, { x: DECK_CX, y: this.deckCy, w: DECK_W, h: DECK_H, rot: 0, flip: 0 }, 200);
       }
       this.stage.requestDraw();
     };
@@ -1429,7 +1538,7 @@ export class GameScene {
     if (to === 'deck') {
       const sp = this._ensureSprite(cardIndex, {
         x: DECK_CX,
-        y: DECK_CY,
+        y: this.deckCy,
         w: HAND_W,
         h: HAND_H,
         flip: 1,
@@ -1440,7 +1549,7 @@ export class GameScene {
       sp.highlight = null;
       this._animateSprite(
         sp,
-        { x: DECK_CX, y: DECK_CY, w: DECK_W, h: DECK_H, rot: 0, flip: 0, z: 30, isMini: false, highlight: null },
+        { x: DECK_CX, y: this.deckCy, w: DECK_W, h: DECK_H, rot: 0, flip: 0, z: 30, isMini: false, highlight: null },
         200
       );
       counters.gatherCount += 1;
@@ -1452,7 +1561,7 @@ export class GameScene {
       const held = this.game.deck.cardsByOwner(to);
       const sp = this._ensureSprite(cardIndex, {
         x: DECK_CX,
-        y: DECK_CY,
+        y: this.deckCy,
         w: DECK_W,
         h: DECK_H,
         flip: 0,
@@ -1476,22 +1585,27 @@ export class GameScene {
 
     if (to === 'discard') {
       const discards = this._getDealerDiscardsSorted();
-      const idxFound = discards.findIndex((c) => c.index === cardIndex);
-      const idxInRow = idxFound >= 0 ? idxFound : Math.max(0, discards.length - 1);
-      const tgt = this._getDealerDiscardTarget(idxInRow);
-      const sp = this._ensureSprite(cardIndex, {
-        x: DECK_CX,
-        y: DECK_CY,
-        w: DECK_W,
-        h: DECK_H,
-        flip: 0,
-        z: 40 + counters.moveStep,
-        isMini: false,
-        highlight: null,
+      discards.forEach((c, idx) => {
+        const tgt = this._getDealerDiscardTarget(idx);
+        const flip = c.visibility === 'faceup' ? 1 : 0;
+        const isMoved = c.index === cardIndex;
+        const sp = this._ensureSprite(c.index, {
+          x: isMoved ? DECK_CX : tgt.x,
+          y: isMoved ? this.deckCy : tgt.y,
+          w: DECK_W,
+          h: DECK_H,
+          flip: isMoved ? 0 : flip,
+          z: isMoved ? 40 + counters.moveStep : 8 + idx,
+          isMini: !isMoved,
+          highlight: null,
+        });
+        sp.highlight = null;
+        this._animateSprite(
+          sp,
+          { ...tgt, flip, rot: 0, z: 8 + idx, isMini: true, highlight: null },
+          isMoved ? 240 : 180
+        );
       });
-      sp.highlight = null;
-      const flip = isBack ? 0 : 1;
-      this._animateSprite(sp, { ...tgt, flip, rot: 0, z: 8 + idxInRow, isMini: true, highlight: null }, 240);
       counters.moveStep += 1;
       return;
     }
@@ -1577,7 +1691,7 @@ export class GameScene {
           suit: '',
           rank: 0,
           x: DECK_CX,
-          y: DECK_CY,
+          y: this.deckCy,
           w: DECK_W - 8,
           h: DECK_H - 8,
           rot: 0,

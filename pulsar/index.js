@@ -258,6 +258,33 @@ export class Pulsar {
     return this._readStorageMap();
   }
 
+  removeSaveKey(key) {
+    if (this._destroyed || this.mode !== 'app' || !this.storageKey || !key) {
+      return this;
+    }
+    const map = this._readStorageMap();
+    if (Object.prototype.hasOwnProperty.call(map, key)) {
+      delete map[key];
+      this._writeStorageMap(map);
+    }
+    return this;
+  }
+
+  clearSaveBlob() {
+    if (this._destroyed || this.mode !== 'app' || !this.storageKey) {
+      return this;
+    }
+    this._memoryStorage = {};
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        localStorage.removeItem(this.storageKey);
+      }
+    } catch (_) {
+      // Ignore security errors in restricted/sandboxed WebViews
+    }
+    return this;
+  }
+
   goto(name, options = {}) {
     if (this._destroyed) return this;
     if (!this._scenes.has(name)) {

@@ -109,6 +109,7 @@ function drawMoodBoard(mood, g, width, height, input, activePick, flourish, now 
     title: 'Header Bar',
     backState: input.getState('back'),
     menuState: input.getState('menu'),
+    flourish,
   });
 
   let curY = headerH + 28;
@@ -194,7 +195,7 @@ function drawMoodBoard(mood, g, width, height, input, activePick, flourish, now 
   mood.drawSlotBox(g, boxX, slotY, boxW, boxH, { label: 'Drop here' });
 
   const floatY = slotY + boxH + slotGap;
-  mood.drawFloatingBox(g, boxX, floatY, boxW, boxH, { label: 'Floating Card' });
+  mood.drawFloatingBox(g, boxX, floatY, boxW, boxH, { label: 'Floating Card', flourish });
 
   const rightX = pad + halfW + colGap;
   const fmtCaption = (base, st) => (st === 'idle' ? base : `${base} — ${st}`);
@@ -287,7 +288,7 @@ export class MainScene {
   constructor(ctx) {
     this.ctx = ctx;
     this._destroyed = false;
-    this.mood = new MoodA();
+    this.mood = (ctx.pulsar && ctx.pulsar.mood) || new MoodA();
     this._input = this.mood.createInput();
     this._flourish = this.mood.flourish;
     this._activePick = 1; // 0 | 1 (starts on bottom-right)

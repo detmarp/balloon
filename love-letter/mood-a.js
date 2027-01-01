@@ -11,7 +11,7 @@ export const MOOD_A_DEFAULT_PALETTE = Object.freeze({
   surface: '#DBC499',
   bright: '#FFFDF7',
   dark: '#3D2314',
-  highlight: '#1EA8E8',
+  highlight: '#0B5EC7',
   fontDisplay: '"Averia Serif Libre", Georgia, serif',
   fontBody: '"Cantarell", system-ui, -apple-system, sans-serif',
 });
@@ -41,13 +41,56 @@ export function withAlpha(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+// Shifts lightness/saturation of a hex color in HSL space (derived strictly from its own RGB).
+export function brightenHex(hex, { lBoost = 0.16, sBoost = 0.10 } = {}) {
+  const [r0, g0, b0] = parseHex(hex).map((v) => v / 255);
+  const max = Math.max(r0, g0, b0);
+  const min = Math.min(r0, g0, b0);
+  let h = 0;
+  let s = 0;
+  let l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r0) h = ((g0 - b0) / d + (g0 < b0 ? 6 : 0)) / 6;
+    else if (max === g0) h = ((b0 - r0) / d + 2) / 6;
+    else h = ((r0 - g0) / d + 4) / 6;
+  }
+  s = Math.max(0, Math.min(1, s + sBoost));
+  l = Math.max(0, Math.min(1, l + lBoost));
+  const hue2rgb = (p, q, t) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  let r, g, b;
+  if (s === 0) {
+    r = g = b = l;
+  } else {
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    r = hue2rgb(p, q, h + 1 / 3);
+    g = hue2rgb(p, q, h);
+    b = hue2rgb(p, q, h - 1 / 3);
+  }
+  return toHex(r * 255, g * 255, b * 255);
+}
+
 export function deriveMoodColors(palette) {
   const p = palette;
+  const ctaSwirl = brightenHex(p.highlight, { lBoost: 0.16, sBoost: 0.12 });
+  const ctaSwirlBright = brightenHex(p.highlight, { lBoost: 0.25, sBoost: 0.15 });
   return Object.freeze({
-    highlightBright: mixHex(p.highlight, '#FFFFFF', 0.24),
-    highlightSubdued: withAlpha(p.highlight, 0.55),
-    highlightGlow: withAlpha(p.highlight, 0.85),
-    highlightHalo: withAlpha(p.highlight, 0.16),
+    highlightBright: p.highlight,
+    highlightSubdued: withAlpha(p.highlight, 0.58),
+    highlightGlow: withAlpha(p.highlight, 0.65),
+    highlightHalo: withAlpha(ctaSwirl, 0.20),
+    ctaSwirl,
+    ctaSwirlBright,
 
     primaryPressed: mixHex(p.primary, p.dark, 0.20),
     primaryAway: mixHex(p.primary, p.bg, 0.34),
@@ -310,46 +353,58 @@ export class MoodA {
     showBack = true,
     showMenu = true,
     backLabel = 'Back',
+    flourish = this.flourish,
   } = {}) {
     const p = this.palette;
     const c = this.colors;
     g.save();
 
-    // Pass 1: Drop shadow true to the torn macro edge (less detail)
-    g.save();
-    g.shadowColor = this._shadow(0.28);
-    g.shadowBlur = 10;
-    g.shadowOffsetX = 0;
-    g.shadowOffsetY = 5;
-    g.beginPath();
-    g.moveTo(x, y);
-    g.lineTo(x + w, y);
-    g.lineTo(x + w, y + h);
-    traceTornEdge(g, x + w, y + h, x, y + h, { amp: 3.4, seed: 3, detail: 'coarse' });
-    g.closePath();
-    g.fillStyle = p.header;
-    g.fill();
-    g.restore();
+    if (flourish) {
+      // Pass 1: Drop shadow true to the torn macro edge (less detail)
+      g.save();
+      g.shadowColor = this._shadow(0.28);
+      g.shadowBlur = 10;
+      g.shadowOffsetX = 0;
+      g.shadowOffsetY = 5;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + w, y);
+      g.lineTo(x + w, y + h);
+      traceTornEdge(g, x + w, y + h, x, y + h, { amp: 3.4, seed: 3, detail: 'coarse' });
+      g.closePath();
+      g.fillStyle = p.header;
+      g.fill();
+      g.restore();
 
-    // Pass 2: Fine fiber torn paper edge on top
-    g.beginPath();
-    g.moveTo(x, y);
-    g.lineTo(x + w, y);
-    g.lineTo(x + w, y + h);
-    traceTornEdge(g, x + w, y + h, x, y + h, { amp: 3.4, seed: 3, detail: 'fine' });
-    g.closePath();
-    g.fillStyle = p.header;
-    g.fill();
+      // Pass 2: Fine fiber torn paper edge on top
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + w, y);
+      g.lineTo(x + w, y + h);
+      traceTornEdge(g, x + w, y + h, x, y + h, { amp: 3.4, seed: 3, detail: 'fine' });
+      g.closePath();
+      g.fillStyle = p.header;
+      g.fill();
 
-    // Subtle pale pulp fringe along the torn bottom edge
-    g.save();
-    g.beginPath();
-    g.moveTo(x + w, y + h);
-    traceTornEdge(g, x + w, y + h, x, y + h, { amp: 3.4, seed: 3, detail: 'fine' });
-    g.strokeStyle = c.pulpFringe;
-    g.lineWidth = 1;
-    g.stroke();
-    g.restore();
+      // Subtle pale pulp fringe along the torn bottom edge
+      g.save();
+      g.beginPath();
+      g.moveTo(x + w, y + h);
+      traceTornEdge(g, x + w, y + h, x, y + h, { amp: 3.4, seed: 3, detail: 'fine' });
+      g.strokeStyle = c.pulpFringe;
+      g.lineWidth = 1;
+      g.stroke();
+      g.restore();
+    } else {
+      g.save();
+      g.shadowColor = this._shadow(0.22);
+      g.shadowBlur = 8;
+      g.shadowOffsetX = 0;
+      g.shadowOffsetY = 3;
+      g.fillStyle = p.header;
+      g.fillRect(x, y, w, h);
+      g.restore();
+    }
 
     const padX = Math.max(20, Math.round(w * 0.035));
     const cy = y + h / 2;
@@ -689,56 +744,69 @@ export class MoodA {
     g.restore();
   }
 
-  drawFloatingBox(g, x, y, w, h, { label = '' } = {}) {
+  drawFloatingBox(g, x, y, w, h, { label = '', flourish = this.flourish } = {}) {
     const p = this.palette;
     const c = this.colors;
     g.save();
 
-    // Crisp corners casually cut with scissors (slightly off right angles) + torn bottom edge
-    const tlx = x - 2;
-    const tly = y + 3;
-    const trx = x + w + 3;
-    const try_ = y - 2;
-    const brx = x + w - 2;
-    const bry = y + h + 2;
-    const blx = x + 3;
-    const bly = y + h - 2;
+    if (flourish) {
+      // Crisp corners casually cut with scissors (percentage-based so large cards stay noticeably off-kilter)
+      const tlx = x - w * 0.012;
+      const tly = y + h * 0.020;
+      const trx = x + w + w * 0.016;
+      const try_ = y - h * 0.014;
+      const brx = x + w - w * 0.012;
+      const bry = y + h + h * 0.014;
+      const blx = x + w * 0.016;
+      const bly = y + h - h * 0.014;
+      const tearAmp = Math.max(3.4, h * 0.012);
 
-    // Pass 1: Drop shadow true to the torn macro edge (less detail)
-    g.save();
-    g.shadowColor = this._shadow(0.34);
-    g.shadowBlur = 18;
-    g.shadowOffsetX = 0;
-    g.shadowOffsetY = 9;
-    g.beginPath();
-    g.moveTo(tlx, tly);
-    g.lineTo(trx, try_);
-    g.lineTo(brx, bry);
-    traceTornEdge(g, brx, bry, blx, bly, { amp: 3.4, seed: 9, detail: 'coarse' });
-    g.closePath();
-    g.fillStyle = p.bright;
-    g.fill();
-    g.restore();
+      // Pass 1: Drop shadow true to the torn macro edge (less detail)
+      g.save();
+      g.shadowColor = this._shadow(0.34);
+      g.shadowBlur = 18;
+      g.shadowOffsetX = 0;
+      g.shadowOffsetY = 9;
+      g.beginPath();
+      g.moveTo(tlx, tly);
+      g.lineTo(trx, try_);
+      g.lineTo(brx, bry);
+      traceTornEdge(g, brx, bry, blx, bly, { amp: tearAmp, seed: 9, detail: 'coarse' });
+      g.closePath();
+      g.fillStyle = p.bright;
+      g.fill();
+      g.restore();
 
-    // Pass 2: Fine fiber torn paper edge on top
-    g.beginPath();
-    g.moveTo(tlx, tly);
-    g.lineTo(trx, try_);
-    g.lineTo(brx, bry);
-    traceTornEdge(g, brx, bry, blx, bly, { amp: 3.4, seed: 9, detail: 'fine' });
-    g.closePath();
-    g.fillStyle = p.bright;
-    g.fill();
+      // Pass 2: Fine fiber torn paper edge on top
+      g.beginPath();
+      g.moveTo(tlx, tly);
+      g.lineTo(trx, try_);
+      g.lineTo(brx, bry);
+      traceTornEdge(g, brx, bry, blx, bly, { amp: tearAmp, seed: 9, detail: 'fine' });
+      g.closePath();
+      g.fillStyle = p.bright;
+      g.fill();
 
-    // Subtle pale pulp fringe along the torn bottom edge
-    g.save();
-    g.beginPath();
-    g.moveTo(brx, bry);
-    traceTornEdge(g, brx, bry, blx, bly, { amp: 3.4, seed: 9, detail: 'fine' });
-    g.strokeStyle = c.pulpFringe;
-    g.lineWidth = 1;
-    g.stroke();
-    g.restore();
+      // Subtle pale pulp fringe along the torn bottom edge
+      g.save();
+      g.beginPath();
+      g.moveTo(brx, bry);
+      traceTornEdge(g, brx, bry, blx, bly, { amp: tearAmp, seed: 9, detail: 'fine' });
+      g.strokeStyle = c.pulpFringe;
+      g.lineWidth = 1;
+      g.stroke();
+      g.restore();
+    } else {
+      g.save();
+      g.shadowColor = this._shadow(0.26);
+      g.shadowBlur = 14;
+      g.shadowOffsetX = 0;
+      g.shadowOffsetY = 6;
+      roundRect(g, x, y, w, h, 14);
+      g.fillStyle = p.bright;
+      g.fill();
+      g.restore();
+    }
 
     if (label) {
       g.fillStyle = p.dark;
@@ -809,13 +877,25 @@ export class MoodA {
   }
 
   // Draws an elliptical orbiting highlight swirl (usable on squares, rects, or oblong buttons).
-  drawCtaSwirl(g, cx, cy, rx, ry, now = 0) {
+  // When flourish is false, renders a clean thick highlight ellipse instead.
+  drawCtaSwirl(g, cx, cy, rx, ry, now = 0, { flourish = this.flourish } = {}) {
     const p = this.palette;
     const c = this.colors;
-    const spin = (now || 0) * 0.0038;
 
     g.save();
     g.translate(cx, cy);
+
+    if (!flourish) {
+      g.beginPath();
+      g.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      g.strokeStyle = c.ctaSwirl;
+      g.lineWidth = 6.5;
+      g.stroke();
+      g.restore();
+      return;
+    }
+
+    const spin = (now || 0) * 0.0038;
 
     // Faint elliptical guide halo
     g.save();
@@ -827,8 +907,8 @@ export class MoodA {
     g.restore();
 
     const segments = [
-      { start: spin, end: spin + Math.PI * 0.96, hw: 5.2, color: c.highlightBright, highlights: [[0.56, 0.72], [0.22, 0.31]] },
-      { start: spin + Math.PI * 1.18, end: spin + Math.PI * 1.82, hw: 4.3, color: p.highlight, highlights: [[0.52, 0.68]] },
+      { start: spin, end: spin + Math.PI * 0.96, hw: 5.2, color: c.ctaSwirlBright, highlights: [[0.56, 0.72], [0.22, 0.31]] },
+      { start: spin + Math.PI * 1.18, end: spin + Math.PI * 1.82, hw: 4.3, color: c.ctaSwirl, highlights: [[0.52, 0.68]] },
     ];
 
     // Major tapered segments with subtle drop shadow
@@ -948,17 +1028,19 @@ export class MoodA {
     } else if (style === 'toggle-choice') {
       traceShape(x - 3, y + dy - 3, w + 6, h + 6, radius + 3);
       g.setLineDash([8, 6]);
+      g.lineDashOffset = flourish ? -(((now || 0) * 0.025) % 14) : 0;
       g.lineWidth = 3;
       g.strokeStyle = p.highlight;
       g.stroke();
       g.setLineDash([]);
+      g.lineDashOffset = 0;
     } else if (style === 'toggle-selected') {
       g.save();
-      traceShape(x - 4, y + dy - 4, w + 8, h + 8, radius + 4);
-      g.lineWidth = 6;
+      traceShape(x - 7, y + dy - 7, w + 14, h + 14, radius + 7);
+      g.lineWidth = 8.5;
       g.strokeStyle = c.highlightBright;
       g.shadowColor = c.highlightGlow;
-      g.shadowBlur = 14;
+      g.shadowBlur = 16;
       g.stroke();
       g.restore();
     }
@@ -981,7 +1063,7 @@ export class MoodA {
 
     // Foreground elliptical swirl rendered on TOP of the button
     if (style === 'cta-emph') {
-      this.drawCtaSwirl(g, cx, cy + dy, w * 0.58, h * 0.58, now);
+      this.drawCtaSwirl(g, cx, cy + dy, w * 0.58, h * 0.58, now, { flourish });
     }
 
     // Flourish: dancing starburst pair inset inside the "Selected" corner

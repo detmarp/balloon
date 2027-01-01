@@ -53,11 +53,14 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
     canvas.width = Math.max(1, Math.round(vw * dpr));
     canvas.height = Math.max(1, Math.round(vh * dpr));
 
-    scale = Math.min(vw / STAGE_W, vh / STAGE_H);
+    const margin = 2 / dpr;
+    const availW = Math.max(1, vw - margin * 2);
+    const availH = Math.max(1, vh - margin * 2);
+    scale = Math.min(availW / STAGE_W, availH / STAGE_H);
     boxW = STAGE_W * scale;
     boxH = STAGE_H * scale;
     boxX = (vw - boxW) / 2;
-    boxY = 0;
+    boxY = margin + (availH - boxH) / 3;
 
     overlay.style.left = `${boxX}px`;
     overlay.style.top = `${boxY}px`;

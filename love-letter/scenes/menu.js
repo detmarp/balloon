@@ -1,45 +1,29 @@
 import { createStage } from './stage.js';
 import { loadCurrentGame } from '../preferences.js';
-
-function roundRect(g, x, y, w, h, r) {
-  const rr = Math.min(r, w / 2, h / 2);
-  g.beginPath();
-  g.moveTo(x + rr, y);
-  g.lineTo(x + w - rr, y);
-  g.quadraticCurveTo(x + w, y, x + w, y + rr);
-  g.lineTo(x + w, y + h - rr);
-  g.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
-  g.lineTo(x + rr, y + h);
-  g.quadraticCurveTo(x, y + h, x, y + h - rr);
-  g.lineTo(x, y + rr);
-  g.quadraticCurveTo(x, y, x + rr, y);
-  g.closePath();
-}
-
-function pointInRect(px, py, r) {
-  return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
-}
+import { MoodA } from '../mood-a.js';
 
 export class MenuScene {
   constructor(ctx) {
     this.ctx = ctx;
-    this._pressedId = null;
+    this._destroyed = false;
+    this.mood = (ctx.pulsar && ctx.pulsar.mood) || new MoodA();
+    this._input = this.mood.createInput();
 
     const current = loadCurrentGame(ctx.pulsar);
     const canContinue = Boolean(current && current.core && current.core.phase !== 'game_over');
 
     const defs = [];
     if (canContinue) {
-      defs.push({ id: 'continue', label: 'Continue', primary: true, action: () => ctx.pulsar.goto('game') });
+      defs.push({ id: 'continue', label: 'Continue', variant: 'primary', action: () => ctx.pulsar.goto('game') });
     }
     defs.push(
-      { id: 'play', label: 'Play', primary: !canContinue, action: () => ctx.pulsar.goto('setup') },
-      { id: 'settings', label: 'Settings', primary: false, action: () => ctx.pulsar.goto('settings') },
-      { id: 'title', label: 'Mood Board', primary: false, action: () => ctx.pulsar.goto('main') },
+      { id: 'play', label: 'Play', variant: !canContinue ? 'primary' : 'secondary', action: () => ctx.pulsar.goto('setup') },
+      { id: 'settings', label: 'Settings', variant: 'secondary', action: () => ctx.pulsar.goto('settings') },
+      { id: 'title', label: 'Mood Board', variant: 'secondary', action: () => ctx.pulsar.goto('main') },
     );
 
-    const btnW = 340;
-    const btnH = 78;
+    const btnW = 360;
+    const btnH = 84;
     const gap = 28;
     const totalH = defs.length * btnH + (defs.length - 1) * gap;
     const startY = Math.round(560 - totalH / 2);
@@ -53,38 +37,55 @@ export class MenuScene {
       h: btnH,
     }));
 
+    const targets = {};
+    for (const b of this._buttons) {
+      targets[b.id] = { x: b.x, y: b.y, w: b.w, h: b.h };
+    }
+    this._input.setTargets(targets);
+
+    const bg = this.mood.palette.bg;
     this.stage = createStage(ctx, {
-      fill: '#581c87',
-      border: '#c084fc',
+      fill: bg,
+      border: bg,
       label: '',
       onDraw: (g) => this._draw(g),
     });
 
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        if (!this._destroyed) this.stage.requestDraw();
+      });
+    }
+
     const canvas = this.stage.canvas;
     this._onPointerDown = (e) => {
       const pt = this._toLogical(e.clientX, e.clientY);
-      const hit = this._buttons.find((b) => pointInRect(pt.x, pt.y, b));
-      if (hit) {
-        this._pressedId = hit.id;
+      if (this._input.onDown(pt.x, pt.y, e.pointerId)) {
+        this.stage.requestDraw();
+      }
+    };
+    this._onPointerMove = (e) => {
+      const pt = this._toLogical(e.clientX, e.clientY);
+      if (this._input.onMove(pt.x, pt.y, e.pointerId)) {
         this.stage.requestDraw();
       }
     };
     this._onPointerUp = (e) => {
-      if (!this._pressedId) return;
       const pt = this._toLogical(e.clientX, e.clientY);
-      const hit = this._buttons.find((b) => b.id === this._pressedId && pointInRect(pt.x, pt.y, b));
-      this._pressedId = null;
+      const { changed, activated } = this._input.onUp(pt.x, pt.y, e.pointerId);
+      if (!changed) return;
       this.stage.requestDraw();
+      const hit = this._buttons.find((b) => b.id === activated);
       if (hit) hit.action();
     };
-    this._onPointerCancel = () => {
-      if (this._pressedId) {
-        this._pressedId = null;
+    this._onPointerCancel = (e) => {
+      if (this._input.onCancel(e.pointerId)) {
         this.stage.requestDraw();
       }
     };
 
     canvas.addEventListener('pointerdown', this._onPointerDown);
+    window.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('pointerup', this._onPointerUp);
     window.addEventListener('pointercancel', this._onPointerCancel);
     this.stage.requestDraw();
@@ -100,49 +101,45 @@ export class MenuScene {
   }
 
   _draw(g) {
-    // Heading
-    g.save();
-    g.fillStyle = '#f8fafc';
-    g.font = '800 60px system-ui, -apple-system, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText('Menu', 400, 260);
-    g.restore();
+    const mood = this.mood;
+    mood.drawHeaderBar(g, 0, 0, 800, 78, {
+      title: 'Love Letter',
+      showBack: false,
+      showMenu: false,
+    });
 
-    // Buttons
+    if (this._buttons.length > 0) {
+      const first = this._buttons[0];
+      const last = this._buttons[this._buttons.length - 1];
+      const padX = 48;
+      const padTop = 44;
+      const padBot = 52;
+      mood.drawFloatingBox(
+        g,
+        first.x - padX,
+        first.y - padTop,
+        first.w + padX * 2,
+        last.y + last.h - first.y + padTop + padBot,
+        { flourish: mood.flourish }
+      );
+    }
+
     for (const b of this._buttons) {
-      const pressed = this._pressedId === b.id;
-      const dy = pressed ? 3 : 0;
-
-      g.save();
-      roundRect(g, b.x, b.y + dy, b.w, b.h, 16);
-      if (b.primary) {
-        g.fillStyle = pressed ? '#14532d' : 'rgba(20, 83, 45, 0.94)';
-        g.fill();
-        g.lineWidth = 4;
-        g.strokeStyle = '#4ade80';
-      } else {
-        g.fillStyle = pressed ? '#cbd5e1' : 'rgba(248, 250, 252, 0.94)';
-        g.fill();
-        g.lineWidth = 3;
-        g.strokeStyle = '#e9d5ff';
-      }
-      g.stroke();
-
-      g.fillStyle = b.primary ? '#f0fdf4' : '#0f172a';
-      g.font = '700 32px system-ui, -apple-system, sans-serif';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText(b.label, b.x + b.w / 2, b.y + dy + b.h / 2 + 1);
-      g.restore();
+      mood.drawLargeButton(g, b.x, b.y, b.w, b.h, {
+        label: b.label,
+        variant: b.variant,
+        touchState: this._input.getState(b.id),
+      });
     }
 
     return false;
   }
 
   destroy() {
+    this._destroyed = true;
     const canvas = this.stage.canvas;
     canvas.removeEventListener('pointerdown', this._onPointerDown);
+    window.removeEventListener('pointermove', this._onPointerMove);
     window.removeEventListener('pointerup', this._onPointerUp);
     window.removeEventListener('pointercancel', this._onPointerCancel);
     this.stage.destroy();

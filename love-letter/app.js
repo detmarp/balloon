@@ -1,4 +1,5 @@
 import { Pulsar } from '../pulsar/index.js';
+import { MoodA } from './mood-a.js';
 import { MainScene } from './scenes/main.js';
 import { MenuScene } from './scenes/menu.js';
 import { SetupScene } from './scenes/setup.js';
@@ -11,6 +12,8 @@ export function createLoveLetterApp(options = {}) {
     storageKey: 'love-letter:save',
     ...options,
   });
+
+  pulsar.mood = options.mood || new MoodA();
 
   pulsar
     .register('main', MainScene, { title: 'Love Letter' })
