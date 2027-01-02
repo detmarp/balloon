@@ -15,6 +15,8 @@ export const MOOD_A_DEFAULT_PALETTE = Object.freeze({
   fontDisplay: '"Averia Serif Libre", Georgia, serif',
   fontBody: '"Cantarell", system-ui, -apple-system, sans-serif',
 });
+// Phone readability note: ~32px in 800x1067 logical coords (main menu Continue/Play/Settings buttons)
+// is the practical minimum font size on a phone screen.
 
 // ---- Color helpers (algorithmic derivation from the base palette) ----
 
@@ -413,7 +415,7 @@ export class MoodA {
     // Optional Back button on left
     let backRect = null;
     if (showBack) {
-      const backW = 108;
+      const backW = 132;
       backRect = { x: x + padX - 10, y: cy - btnH / 2, w: backW, h: btnH };
 
       if (backState !== 'idle') {
@@ -426,10 +428,10 @@ export class MoodA {
 
       const backFg = backState === 'away' ? c.textAwayDark : p.dark;
       g.strokeStyle = backFg;
-      g.lineWidth = Math.max(3, Math.round(h * 0.052));
+      g.lineWidth = Math.max(3.5, Math.round(h * 0.056));
       g.lineCap = 'round';
       g.lineJoin = 'round';
-      const chH = Math.round(h * 0.24);
+      const chH = Math.round(h * 0.27);
       const chW = Math.round(chH * 0.58);
       const bx = x + padX;
       g.beginPath();
@@ -439,7 +441,7 @@ export class MoodA {
       g.stroke();
 
       g.fillStyle = backFg;
-      g.font = `700 ${Math.round(h * 0.28)}px ${p.fontBody}`;
+      g.font = `700 ${Math.round(h * 0.41)}px ${p.fontBody}`;
       g.textAlign = 'left';
       g.textBaseline = 'middle';
       g.fillText(backLabel, bx + chW + 10, cy + 1);
@@ -448,7 +450,7 @@ export class MoodA {
     // Centered title
     if (title) {
       g.fillStyle = p.dark;
-      g.font = `700 ${Math.round(h * 0.42)}px ${p.fontDisplay}`;
+      g.font = `700 ${Math.round(h * 0.56)}px ${p.fontDisplay}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(title, x + w / 2, cy + 1);
@@ -550,6 +552,7 @@ export class MoodA {
     touchState = 'idle',
     flourish = this.flourish,
     variant = 'primary',
+    fontSize = null,
   } = {}) {
     const p = this.palette;
     const c = this.colors;
@@ -627,8 +630,8 @@ export class MoodA {
       } else {
         g.fillStyle = isAway ? c.textAwayBright : p.bright;
       }
-      const fontSize = Math.round(Math.min(h * 0.38, w * 0.16));
-      g.font = `700 ${fontSize}px ${p.fontDisplay}`;
+      const fs = fontSize || Math.round(Math.min(h * 0.38, w * 0.16));
+      g.font = `700 ${fs}px ${p.fontDisplay}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(label, x + w / 2, y + dy + h / 2 + 1);
@@ -965,6 +968,7 @@ export class MoodA {
     flourish = this.flourish,
     shape = 'rect',
     radius = 14,
+    fontSize = 17,
   } = {}) {
     const p = this.palette;
     const c = this.colors;
@@ -1052,11 +1056,11 @@ export class MoodA {
       } else {
         g.fillStyle = isAway ? c.textAwayBright : p.bright;
       }
-      g.font = `700 17px ${p.fontDisplay}`;
+      g.font = `700 ${fontSize}px ${p.fontDisplay}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       const lines = label.split('\n');
-      const lh = 21;
+      const lh = Math.round(fontSize * 1.22);
       const startY = cy + dy - ((lines.length - 1) * lh) / 2;
       lines.forEach((line, i) => g.fillText(line, cx, startY + i * lh));
     }

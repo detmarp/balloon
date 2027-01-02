@@ -1,5 +1,5 @@
 import { createStage } from './stage.js';
-import { loadCurrentGame } from '../preferences.js';
+import { loadCurrentGame, loadStats, formatRecord } from '../preferences.js';
 import { MoodA } from '../mood-a.js';
 
 export class MenuScene {
@@ -8,6 +8,7 @@ export class MenuScene {
     this._destroyed = false;
     this.mood = (ctx.pulsar && ctx.pulsar.mood) || new MoodA();
     this._input = this.mood.createInput();
+    this._recordText = formatRecord(loadStats(ctx.pulsar).combined);
 
     const current = loadCurrentGame(ctx.pulsar);
     const canContinue = Boolean(current && current.core && current.core.phase !== 'game_over');
@@ -107,6 +108,24 @@ export class MenuScene {
       showBack: false,
       showMenu: false,
     });
+
+    // Upper-left combined record card
+    {
+      const p = mood.palette;
+      const cardX = 32;
+      const cardY = 108;
+      const cardW = 248;
+      const cardH = 88;
+      mood.drawFloatingBox(g, cardX, cardY, cardW, cardH, { flourish: mood.flourish });
+      mood.drawLabel(g, cardX + 18, cardY + 30, 'Record', { color: p.border, size: 15 });
+      g.save();
+      g.fillStyle = p.dark;
+      g.font = `700 30px ${p.fontDisplay}`;
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      g.fillText(this._recordText, cardX + 18, cardY + 58);
+      g.restore();
+    }
 
     if (this._buttons.length > 0) {
       const first = this._buttons[0];

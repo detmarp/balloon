@@ -83,7 +83,7 @@ function createRng(seed, state = null) {
 function normalizeSetup(setup) {
   const raw = setup && typeof setup === 'object' ? setup : {};
   const players = [2, 3, 4].includes(raw.players) ? raw.players : 2;
-  return { players };
+  return raw.endGameAtOne ? { players, endGameAtOne: true } : { players };
 }
 
 function cloneJson(value) {
@@ -250,6 +250,7 @@ export class LoveLetterGame {
   }
 
   getTokensToWin() {
+    if (this.setup.endGameAtOne) return 1;
     return TOKENS_TO_WIN[this.setup.players] ?? 4;
   }
 
@@ -278,26 +279,44 @@ export class LoveLetterGame {
       return;
     }
 
+    const playAction = {
+      type: 'play_card',
+      cardIndex: cmd.cardIndex,
+      playerIndex,
+    };
+    if (
+      (card.suit === 'guard' ||
+        card.suit === 'priest' ||
+        card.suit === 'baron' ||
+        card.suit === 'prince' ||
+        card.suit === 'king') &&
+      cmd.targetIndex !== undefined &&
+      cmd.targetIndex !== null
+    ) {
+      const eligForMeta = this.getEligibleTargets(playerIndex, card.suit === 'prince');
+      if (eligForMeta.includes(cmd.targetIndex)) {
+        playAction.targetIndex = cmd.targetIndex;
+        if (card.suit === 'guard') {
+          const gr = Number(cmd.guessRank);
+          if (Number.isInteger(gr) && gr >= 2 && gr <= 8) {
+            playAction.guessRank = gr;
+          }
+        }
+      }
+    }
+
     if (card.suit === 'handmaid') {
+      yield playAction;
       yield* this._moveCard(cmd.cardIndex, `shown${playerIndex}`, 'faceup');
       this.core.players[playerIndex].protected = true;
-      yield {
-        type: 'play_card',
-        cardIndex: cmd.cardIndex,
-        playerIndex,
-      };
       yield {
         type: 'protect',
         playerIndex,
       };
     } else {
+      yield playAction;
       const discardOwner = `discard${playerIndex}`;
       yield* this._moveCard(cmd.cardIndex, discardOwner, 'faceup');
-      yield {
-        type: 'play_card',
-        cardIndex: cmd.cardIndex,
-        playerIndex,
-      };
     }
 
     // Guard effect: target an eligible opponent and guess a non-Guard rank (2-8)
@@ -314,6 +333,10 @@ export class LoveLetterGame {
             yield {
               type: 'knocked_out',
               playerIndex: cmd.targetIndex,
+              fromPlayer: playerIndex,
+              toPlayer: cmd.targetIndex,
+              guessRank,
+              reason: 'guard',
             };
           } else {
             yield {
@@ -364,6 +387,9 @@ export class LoveLetterGame {
             yield {
               type: 'knocked_out',
               playerIndex,
+              fromPlayer: playerIndex,
+              toPlayer: cmd.targetIndex,
+              reason: 'baron',
             };
           } else if (targetCard.rank < myCard.rank) {
             yield* this._moveCard(targetCard.index, `discard${cmd.targetIndex}`, 'faceup');
@@ -371,10 +397,16 @@ export class LoveLetterGame {
             yield {
               type: 'knocked_out',
               playerIndex: cmd.targetIndex,
+              fromPlayer: playerIndex,
+              toPlayer: cmd.targetIndex,
+              reason: 'baron',
             };
           } else {
             yield {
               type: 'continue',
+              fromPlayer: playerIndex,
+              toPlayer: cmd.targetIndex,
+              reason: 'baron',
             };
           }
         }
@@ -398,6 +430,9 @@ export class LoveLetterGame {
             yield {
               type: 'knocked_out',
               playerIndex: cmd.targetIndex,
+              fromPlayer: playerIndex,
+              toPlayer: cmd.targetIndex,
+              reason: 'prince',
             };
           }
         }
@@ -446,6 +481,7 @@ export class LoveLetterGame {
       yield {
         type: 'knocked_out',
         playerIndex,
+        reason: 'princess',
       };
     }
 

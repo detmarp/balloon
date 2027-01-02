@@ -22,20 +22,11 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
   let boxW = STAGE_W;
   let boxH = STAGE_H;
   let scale = 1;
-  let touch = null; // { x, y } in logical 800x1067 coords
   let dirty = true;
   let destroyed = false;
   let rafId = null;
   let drawCallback = onDraw;
   const resizeListeners = [];
-
-  const toLogical = (clientX, clientY) => {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: (clientX - rect.left - boxX) / scale,
-      y: (clientY - rect.top - boxY) / scale,
-    };
-  };
 
   const syncLayout = () => {
     const vw = wrap.clientWidth || window.innerWidth;
@@ -104,38 +95,6 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
       keepDrawing = Boolean(drawCallback(g, now, { stageW: STAGE_W, stageH: STAGE_H }));
     }
 
-    if (touch) {
-      const r = 34;
-      const x = touch.x;
-      const y = touch.y;
-
-      g.beginPath();
-      g.arc(x, y, r, 0, Math.PI * 2);
-      g.fillStyle = 'rgba(255, 255, 255, 0.25)';
-      g.fill();
-      g.lineWidth = 3;
-      g.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-      g.stroke();
-
-      const coords = `${Math.round(x)}, ${Math.round(y)}`;
-      g.font = '600 22px ui-monospace, SFMono-Regular, Menlo, monospace';
-      g.textAlign = 'center';
-      g.textBaseline = 'bottom';
-      const tw = g.measureText(coords).width + 18;
-      const th = 32;
-      const lx = x - tw / 2;
-      const ly = y - r - th - 10;
-
-      g.fillStyle = 'rgba(15, 23, 42, 0.85)';
-      g.fillRect(lx, ly, tw, th);
-      g.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-      g.lineWidth = 1.5;
-      g.strokeRect(lx, ly, tw, th);
-
-      g.fillStyle = '#f8fafc';
-      g.fillText(coords, x, ly + th - 6);
-    }
-
     g.restore();
     return keepDrawing;
   };
@@ -153,32 +112,10 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
     rafId = window.requestAnimationFrame(frame);
   };
 
-  let activePointerId = null;
-
-  const onPointerDown = (e) => {
-    if (activePointerId !== null) return;
-    activePointerId = e.pointerId;
-    touch = toLogical(e.clientX, e.clientY);
-    dirty = true;
+  const onTouchStart = (e) => {
+    e.preventDefault();
   };
-
-  const onPointerMove = (e) => {
-    if (e.pointerId !== activePointerId) return;
-    touch = toLogical(e.clientX, e.clientY);
-    dirty = true;
-  };
-
-  const onPointerUp = (e) => {
-    if (e.pointerId !== activePointerId) return;
-    activePointerId = null;
-    touch = null;
-    dirty = true;
-  };
-
-  canvas.addEventListener('pointerdown', onPointerDown);
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-  window.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('touchstart', onTouchStart, { passive: false });
 
   syncLayout();
   if (draw(performance.now())) {
@@ -210,10 +147,7 @@ export function createStage(ctx, { fill = '#475569', border = '#94a3b8', label =
         window.cancelAnimationFrame(rafId);
         rafId = null;
       }
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('touchstart', onTouchStart);
     },
   };
 }

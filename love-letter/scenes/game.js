@@ -1,7 +1,9 @@
 import { createStage } from './stage.js';
-import { loadCurrentGame, saveCurrentGame } from '../preferences.js';
+import { loadCurrentGame, saveCurrentGame, loadPreferences, loadStats, recordGameResult, formatRecord } from '../preferences.js';
 import { LoveLetterGame } from '../love-letter.js';
+import { LoveBot } from '../love-bot.js';
 import { getAvatarMeta, renderAvatarSvg } from '../avatars.js';
+import { drawDeckBack } from '../decks.js';
 import { MoodA, withAlpha } from '../mood-a.js';
 
 const SEAT_W = 360;
@@ -12,20 +14,32 @@ const DECK_W = 112;
 const DECK_H = 158;
 const DECK_CX = 400;
 const DECK_CY = 675;
-const HAND_W = 86;
-const HAND_H = 120;
+const HAND_W = DECK_W;
+const HAND_H = DECK_H;
+const HAND_OVERLAP_BOTTOM = 11;
+const DISCARD_TOP_OFFSET = 33;
 const MINI_W = 44;
 const MINI_H = 58;
 const MINI_STEP = 22;
-const DEALER_DISCARD_W = DECK_W;
-const DEALER_DISCARD_H = DECK_H;
-const DEALER_DISCARD_STEP = 38;
-const DEALER_DISCARD_X = DECK_CX + DECK_W / 2 + 56;
+const DEALER_DISCARD_W = MINI_W;
+const DEALER_DISCARD_H = MINI_H;
+const DEALER_DISCARD_STEP = 26;
+const DEALER_DISCARD_X = 636;
 const DEALER_DISCARD_Y = DECK_CY - DEALER_DISCARD_H / 2;
 const DRAG_THRESHOLD = 12;
 const MAX_ACTION_LOG = 16;
 const SHOW_ACTION_LOG = false;
-const MANUAL_NON_HUMAN = true;
+
+const CARD_HELP = {
+  guard: { name: 'Guard (1)', text: 'Accuse another player of holding a card (not Guard) to knock them out.' },
+  priest: { name: 'Priest (2)', text: 'Spy on another player’s hand.' },
+  baron: { name: 'Baron (3)', text: 'Duel another player; the lower card is out.' },
+  handmaid: { name: 'Handmaid (4)', text: 'Protect yourself until your next turn.' },
+  prince: { name: 'Prince (5)', text: 'Reject a player’s hand so they discard and draw again.' },
+  king: { name: 'King (6)', text: 'Trade your hand with another player.' },
+  countess: { name: 'Countess (7)', text: 'Discard this if you also hold King or Prince.' },
+  princess: { name: 'Princess (8)', text: 'Forfeit the round if you discard this card.' },
+};
 
 const GUESS_RANKS = [
   { rank: 2, label: '2 Pr' },
@@ -37,7 +51,7 @@ const GUESS_RANKS = [
   { rank: 8, label: '8 Ps' },
 ];
 
-const BACK_BTN = { x: 20, y: 20, w: 96, h: 48 };
+const BACK_BTN = { x: 16, y: 16, w: 120, h: 58 };
 
 function easeInOut(t) {
   const c = Math.max(0, Math.min(1, t));
@@ -88,6 +102,17 @@ function traceSeatFolderPath(g, seat, ar, mpos, r = 18) {
       [sx1, ty2],
       [tx1, ty2],
     ];
+  } else if (seat.avatarLayout === 'right') {
+    const tx2 = ar.x + ar.w + tabPad;
+    const ty2 = mpos.y + markerR + tabPad;
+    pts = [
+      [sx1, sy1],
+      [tx2, sy1],
+      [tx2, ty2],
+      [sx2, ty2],
+      [sx2, sy2],
+      [sx1, sy2],
+    ];
   } else if (seat.avatarLayout === 'top-left') {
     const ty1 = ar.y - tabPad;
     const tx2 = mpos.x + markerR + tabPad;
@@ -120,9 +145,10 @@ function traceSeatFolderPath(g, seat, ar, mpos, r = 18) {
   for (let i = 0; i < n; i++) {
     const curr = pts[i];
     const next = pts[(i + 1) % n];
-    // Smaller fillet at the concave inner notch (index 4 for left, 2 for top-left, 1 for top-right)
+    // Smaller fillet at the concave inner notch
     const isConcave =
       (seat.avatarLayout === 'left' && i === 4) ||
+      (seat.avatarLayout === 'right' && i === 3) ||
       (seat.avatarLayout === 'top-left' && i === 2) ||
       (seat.avatarLayout === 'top-right' && i === 1);
     g.arcTo(curr[0], curr[1], next[0], next[1], isConcave ? Math.min(12, r) : r);
@@ -142,7 +168,7 @@ function getSeatLayouts(count) {
   if (count === 2) {
     return [
       { id: 0, x: centerX, y: 740, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'left' },
-      { id: 1, x: centerX, y: 160, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'left' },
+      { id: 1, x: centerX, y: 160, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'right' },
     ];
   }
   if (count === 3) {
@@ -155,7 +181,7 @@ function getSeatLayouts(count) {
   return [
     { id: 0, x: centerX, y: botY, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'left' },
     { id: 1, x: leftX, y: row2Y, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'top-left' },
-    { id: 2, x: centerX, y: row1Y, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'left' },
+    { id: 2, x: centerX, y: row1Y, w: SEAT_W, h: SEAT_H, corner: 'tl', avatarLayout: 'right' },
     { id: 3, x: rightX, y: row2Y, w: SEAT_W, h: SEAT_H, corner: 'tr', avatarLayout: 'top-right' },
   ];
 }
@@ -220,54 +246,8 @@ function drawCardFace(g, w, h, suit, rank, isMini, highlight) {
   }
 }
 
-function drawCardBack(g, w, h, isDeckTop = false, deckCount = 0, debugLabel = null, highlight = null) {
-  const r = Math.min(12, w * 0.11);
-  roundRect(g, -w / 2, -h / 2, w, h, r);
-  const grad = g.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
-  grad.addColorStop(0, '#991b1b');
-  grad.addColorStop(1, '#641313');
-  g.fillStyle = grad;
-  g.fill();
-
-  if (highlight === 'shown') {
-    g.lineWidth = 3.5;
-    g.strokeStyle = '#38bdf8';
-  } else {
-    g.lineWidth = 3;
-    g.strokeStyle = '#fde68a';
-  }
-  g.stroke();
-
-  roundRect(g, -w / 2 + 7, -h / 2 + 7, w - 14, h - 14, Math.max(4, r - 4));
-  g.lineWidth = 1.5;
-  g.strokeStyle = 'rgba(253, 230, 138, 0.55)';
-  g.stroke();
-
-  if (isDeckTop) {
-    g.fillStyle = 'rgba(254, 243, 199, 0.85)';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.font = '700 16px system-ui, -apple-system, sans-serif';
-    g.fillText('DECK', 0, -24);
-    g.font = '800 40px system-ui, -apple-system, sans-serif';
-    g.fillStyle = '#fef3c7';
-    g.fillText(String(deckCount), 0, 14);
-  } else if (debugLabel) {
-    g.fillStyle = '#ffffff';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.font = '800 32px system-ui, -apple-system, sans-serif';
-    g.fillText(String(debugLabel.rank), 0, -10);
-    g.font = '700 13px system-ui, -apple-system, sans-serif';
-    const label = debugLabel.suit ? debugLabel.suit[0].toUpperCase() + debugLabel.suit.slice(1) : '';
-    g.fillText(label, 0, 22);
-  } else {
-    g.fillStyle = '#fde68a';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.font = '700 28px system-ui, -apple-system, sans-serif';
-    g.fillText('★', 0, 1);
-  }
+function drawCardBack(g, w, h, isDeckTop = false, deckCount = 0, debugLabel = null, highlight = null, style = 'crimson') {
+  drawDeckBack(g, w, h, { style, isDeckTop, deckCount, debugLabel, highlight });
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -276,6 +256,10 @@ export class GameScene {
   constructor(ctx) {
     this.ctx = ctx;
     this.mood = (ctx.pulsar && ctx.pulsar.mood) || new MoodA();
+    const prefs = loadPreferences(ctx.pulsar);
+    this.avatarStyle = prefs.avatarStyle;
+    this.deckStyle = prefs.deckStyle;
+    this.showCardValues = Boolean(prefs.showCardValues);
     this._destroyed = false;
     this._busy = false;
     this._cleanupFns = [];
@@ -292,9 +276,15 @@ export class GameScene {
     this._actionBtnRect = null;
     this._actionBtnInfo = null;
     this._guessBtnRects = [];
+    this._bannerText = null;
+    this._focusBox = null;
+    this._spotlightCardIndex = null;
+    this._recordedGameOver = false;
+    this._gameOverBanner = null;
 
     this.savedCurrent = loadCurrentGame(ctx.pulsar);
     this.game = this.savedCurrent ? new LoveLetterGame(this.savedCurrent) : null;
+    this.manualOpponents = Boolean(this.savedCurrent && this.savedCurrent.manualOpponents);
 
     this.seats = [];
     this.seatRects = new Map();
@@ -326,6 +316,11 @@ export class GameScene {
         const avGap = 9; // ~2/3 of 14
         if (seat.avatarLayout === 'left') {
           ax = seat.x - AVATAR_SIZE;
+          ay = seat.y + SEAT_PAD;
+          mx = ax + AVATAR_SIZE / 2;
+          my = ay + AVATAR_SIZE + avGap + 18;
+        } else if (seat.avatarLayout === 'right') {
+          ax = seat.x + seat.w;
           ay = seat.y + SEAT_PAD;
           mx = ax + AVATAR_SIZE / 2;
           my = ay + AVATAR_SIZE + avGap + 18;
@@ -396,6 +391,8 @@ export class GameScene {
     }
 
     this._bindInput();
+    this._botScheduled = false;
+    this._maybeScheduleBotTurn();
     this.stage.requestDraw();
   }
 
@@ -403,7 +400,7 @@ export class GameScene {
     const unique = new Set(this.avatars);
     for (const idx of unique) {
       if (this._avatarImages.has(idx)) continue;
-      const svg = renderAvatarSvg(idx);
+      const svg = renderAvatarSvg(idx, this.avatarStyle);
       const img = new Image();
       img.onload = () => {
         if (!this._destroyed) this.stage.requestDraw();
@@ -454,14 +451,21 @@ export class GameScene {
     return this.game.deck.cardsByOwner(`player${this.game.core.turnIndex}`);
   }
 
+  _isActivePlayerControllable() {
+    if (!this.game) return false;
+    return this.manualOpponents || this.game.core.turnIndex === 0;
+  }
+
   _canDraw() {
     if (!this.game || this.game.core.phase !== 'playing') return false;
+    if (!this._isActivePlayerControllable()) return false;
     if (this.game.deck.order.length === 0) return false;
     return this._activeHeld().length < 2;
   }
 
   _canPlay() {
     if (!this.game || this.game.core.phase !== 'playing') return false;
+    if (!this._isActivePlayerControllable()) return false;
     return this._activeHeld().length >= 2;
   }
 
@@ -509,13 +513,14 @@ export class GameScene {
 
   _getHandTarget(playerIndex, idxInHand, countInHand) {
     const inner = this.innerRects.get(playerIndex);
-    if (!inner) return { x: DECK_CX, y: this.deckCy, w: HAND_W, h: HAND_H };
-    const gap = 10;
+    const seat = this.seatRects.get(playerIndex);
+    if (!inner || !seat) return { x: DECK_CX, y: this.deckCy, w: HAND_W, h: HAND_H };
+    const gap = 36;
     const totalW = countInHand * HAND_W + Math.max(0, countInHand - 1) * gap;
     const startX = inner.x + (inner.w - totalW) / 2;
     return {
       x: startX + idxInHand * (HAND_W + gap) + HAND_W / 2,
-      y: inner.y + 8 + HAND_H / 2,
+      y: seat.y + seat.h + HAND_OVERLAP_BOTTOM - HAND_H / 2,
       w: HAND_W,
       h: HAND_H,
     };
@@ -523,10 +528,11 @@ export class GameScene {
 
   _getDiscardTarget(playerIndex, idxInRow) {
     const inner = this.innerRects.get(playerIndex);
-    if (!inner) return { x: DECK_CX, y: this.deckCy, w: MINI_W, h: MINI_H };
+    const seat = this.seatRects.get(playerIndex);
+    if (!inner || !seat) return { x: DECK_CX, y: this.deckCy, w: MINI_W, h: MINI_H };
     return {
       x: inner.x + 8 + MINI_W / 2 + idxInRow * MINI_STEP,
-      y: inner.y + inner.h - 6 - MINI_H / 2,
+      y: seat.y + DISCARD_TOP_OFFSET + MINI_H / 2,
       w: MINI_W,
       h: MINI_H,
     };
@@ -534,10 +540,11 @@ export class GameScene {
 
   _getShownTarget(playerIndex, idxInRow) {
     const inner = this.innerRects.get(playerIndex);
-    if (!inner) return { x: DECK_CX, y: this.deckCy, w: MINI_W, h: MINI_H };
+    const seat = this.seatRects.get(playerIndex);
+    if (!inner || !seat) return { x: DECK_CX, y: this.deckCy, w: MINI_W, h: MINI_H };
     return {
       x: inner.x + inner.w - 8 - MINI_W / 2 - idxInRow * (MINI_W + 4),
-      y: inner.y + inner.h - 6 - MINI_H / 2,
+      y: seat.y + DISCARD_TOP_OFFSET + MINI_H / 2,
       w: MINI_W,
       h: MINI_H,
     };
@@ -773,13 +780,13 @@ export class GameScene {
       drawCardFace(g, sp.w, sp.h, sp.suit, sp.rank, sp.isMini, sp.highlight);
     } else {
       let debugLabel = null;
-      if (MANUAL_NON_HUMAN && this.game) {
+      if ((this.showCardValues || this.manualOpponents) && this.game) {
         const card = this.game.deck.getCard(sp.index);
         if (card && card.owner.startsWith('player') && card.owner !== 'player0' && card.visibility === 'private') {
           debugLabel = { suit: sp.suit, rank: sp.rank };
         }
       }
-      drawCardBack(g, sp.w, sp.h, false, 0, debugLabel, sp.highlight);
+      drawCardBack(g, sp.w, sp.h, false, 0, debugLabel, sp.highlight, this.deckStyle);
     }
 
     // MoodA selectable / selected borders around card
@@ -837,17 +844,17 @@ export class GameScene {
       const validTarget = this.selectedTargetIndex !== null && eligibleTargets.includes(this.selectedTargetIndex);
       if (priestMode) {
         return validTarget
-          ? { id: 'reveal', label: 'Reveal', selected: true }
+          ? { id: 'reveal', label: 'Spy', selected: true }
           : null;
       }
       if (baronMode) {
         return validTarget
-          ? { id: 'compare', label: 'Compare', selected: true }
+          ? { id: 'compare', label: 'Duel', selected: true }
           : null;
       }
       if (princeMode) {
         return validTarget
-          ? { id: 'prince', label: 'New Card', selected: true }
+          ? { id: 'prince', label: 'Reject', selected: true }
           : null;
       }
       if (kingMode) {
@@ -856,7 +863,7 @@ export class GameScene {
           : null;
       }
       if (validTarget && this.selectedGuessRank !== null) {
-        return { id: 'play', label: 'Play', selected: true };
+        return { id: 'play', label: 'Accuse', selected: true };
       }
       return null;
     }
@@ -932,7 +939,8 @@ export class GameScene {
     // Token badge opposite name
     const isProtected = Boolean(p && p.protected && !eliminated);
     const tCount = p ? p.tokens : 0;
-    if (tCount > 0 && !eliminated) {
+    const tokensToWin = this.game ? this.game.getTokensToWin() : 0;
+    if (!eliminated && tokensToWin > 0) {
       g.fillStyle = mp.primary;
       g.font = `700 19px ${mp.fontBody}`;
       g.textAlign = isRight ? 'left' : 'right';
@@ -941,7 +949,7 @@ export class GameScene {
       const tokX = isRight
         ? seat.x + SEAT_PAD + tokOffset
         : seat.x + seat.w - SEAT_PAD - tokOffset;
-      g.fillText(`♥ ${tCount}`, tokX, seat.y + SEAT_PAD + 2);
+      g.fillText(`♥ ${tCount}/${tokensToWin}`, tokX, seat.y + SEAT_PAD + 2);
     }
 
     // PROTECTED badge opposite name when Handmaid is active
@@ -1045,6 +1053,7 @@ export class GameScene {
       label: 'Back',
       variant: 'secondary',
       flourish: false,
+      fontSize: 30,
     });
   }
 
@@ -1103,10 +1112,11 @@ export class GameScene {
 
     const mood = this.mood;
     g.save();
-    g.font = `700 26px ${mood.palette.fontDisplay}`;
+    const labelSize = 36;
+    g.font = `700 ${labelSize}px ${mood.palette.fontDisplay}`;
     const tw = g.measureText(info.label).width;
-    const bw = Math.max(136, tw + 56);
-    const bh = 62;
+    const bw = Math.max(158, tw + 58);
+    const bh = 70;
     const bx = DECK_CX - bw / 2;
     const by = this.deckCy - bh / 2;
     this._actionBtnRect = { x: bx, y: by, w: bw, h: bh };
@@ -1118,11 +1128,154 @@ export class GameScene {
       label: info.label,
       variant: 'primary',
       flourish: mood.flourish,
+      fontSize: labelSize,
     });
 
     if (info.selected && !dim) {
       mood.drawCtaSwirl(g, DECK_CX, this.deckCy, bw * 0.56, bh * 0.68, now, { flourish: mood.flourish });
     }
+    g.restore();
+  }
+
+  _playerLabel(playerIndex) {
+    if (playerIndex === 0) return 'You';
+    const av = this.avatars[playerIndex] ?? playerIndex;
+    return getAvatarMeta(av).name;
+  }
+
+  _suitLabel(suit) {
+    if (!suit) return '';
+    return suit[0].toUpperCase() + suit.slice(1);
+  }
+
+  _rankLabel(rank) {
+    const map = {
+      1: '1 Guard',
+      2: '2 Priest',
+      3: '3 Baron',
+      4: '4 Handmaid',
+      5: '5 Prince',
+      6: '6 King',
+      7: '7 Countess',
+      8: '8 Princess',
+    };
+    return map[rank] || String(rank);
+  }
+
+  _suitVerb(suit) {
+    const map = {
+      guard: 'Accuse',
+      priest: 'Spy',
+      baron: 'Duel',
+      handmaid: 'Protect',
+      prince: 'Reject',
+      king: 'Trade',
+      countess: 'Discard',
+      princess: 'Forfeit',
+    };
+    return map[suit] || this._suitLabel(suit);
+  }
+
+  _cardRectFor(x, y, w, h, pad = 7) {
+    return { x: x - w / 2 - pad, y: y - h / 2 - pad, w: w + pad * 2, h: h + pad * 2, r: 16 };
+  }
+
+  _targetHandRect(playerIndex) {
+    const held = this.game ? this.game.deck.cardsByOwner(`player${playerIndex}`) : [];
+    const targetCard = held[0];
+    if (targetCard) {
+      const sp = this._sprites.get(targetCard.index);
+      if (sp) return this._cardRectFor(sp.x, sp.y, sp.w, sp.h, 7);
+    }
+    const tgt = this._getHandTarget(playerIndex, 0, Math.max(1, held.length));
+    return this._cardRectFor(tgt.x, tgt.y, tgt.w, tgt.h, 7);
+  }
+
+  _setFocusBox(rect, dur = 360) {
+    if (!rect) {
+      this._focusBox = null;
+      return;
+    }
+    if (!this._focusBox || dur <= 0) {
+      this._focusBox = { ...rect, anim: null };
+      return;
+    }
+    const cur = this._focusBox;
+    cur.anim = {
+      from: { x: cur.x, y: cur.y, w: cur.w, h: cur.h, r: cur.r },
+      to: { ...rect },
+      start: performance.now(),
+      dur,
+    };
+  }
+
+  _stepFocusBox(now) {
+    const fb = this._focusBox;
+    if (!fb || !fb.anim) return false;
+    const a = fb.anim;
+    const raw = a.dur > 0 ? (now - a.start) / a.dur : 1;
+    if (raw >= 1) {
+      fb.x = a.to.x;
+      fb.y = a.to.y;
+      fb.w = a.to.w;
+      fb.h = a.to.h;
+      fb.r = a.to.r;
+      fb.anim = null;
+      return false;
+    }
+    const t = easeInOut(raw);
+    fb.x = lerp(a.from.x, a.to.x, t);
+    fb.y = lerp(a.from.y, a.to.y, t);
+    fb.w = lerp(a.from.w, a.to.w, t);
+    fb.h = lerp(a.from.h, a.to.h, t);
+    fb.r = lerp(a.from.r, a.to.r, t);
+    return true;
+  }
+
+  _drawFocusBox(g) {
+    const fb = this._focusBox;
+    if (!fb) return;
+    const mc = this.mood.colors;
+    const mp = this.mood.palette;
+    g.save();
+    roundRect(g, fb.x, fb.y, fb.w, fb.h, fb.r || 16);
+    g.lineWidth = 8.5;
+    g.strokeStyle = mc.ctaSwirlBright || mp.highlight;
+    g.shadowColor = mc.highlightGlow;
+    g.shadowBlur = 18;
+    g.stroke();
+    g.restore();
+  }
+
+  _drawActionBanner(g, text) {
+    if (!text) return;
+    const mood = this.mood;
+    const mp = mood.palette;
+
+    g.save();
+    g.font = `700 22px ${mp.fontDisplay}`;
+    const tw = g.measureText(text).width;
+    const bw = Math.min(720, tw + 40);
+    const bh = 44;
+    const bx = 400 - bw / 2;
+    const by = Math.max(18, Math.min(1067 - bh - 18, this.deckCy - DECK_H / 2 - bh - 18));
+
+    g.shadowColor = withAlpha(mp.dark, 0.30);
+    g.shadowBlur = 12;
+    g.shadowOffsetY = 4;
+    roundRect(g, bx, by, bw, bh, bh / 2);
+    g.fillStyle = mp.bright;
+    g.fill();
+    g.shadowColor = 'transparent';
+
+    g.lineWidth = 2.5;
+    g.strokeStyle = mp.highlight;
+    g.stroke();
+
+    g.fillStyle = mp.dark;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, 400, by + bh / 2 + 1);
     g.restore();
   }
 
@@ -1207,6 +1360,44 @@ export class GameScene {
     }
     if (needsTarget && eligibleTargets.length > 0 && this.mood.flourish) animating = true;
 
+    // 1b. Lower-right card info text box (aligned with bottom player seat)
+    const botSeat = this.seatRects.get(0);
+    if (botSeat) {
+      const infoX = botSeat.x + botSeat.w + 16;
+      const infoW = 800 - 16 - infoX;
+      this.mood.drawTextArea(g, infoX, botSeat.y, infoW, botSeat.h, { display: '', body: '' });
+
+      const selCard = this.selectedCardIndex !== null ? this.game.deck.getCard(this.selectedCardIndex) : null;
+      const help = selCard ? CARD_HELP[selCard.suit] : null;
+      if (help) {
+        const mp = this.mood.palette;
+        const pad = 18;
+        const maxW = infoW - pad * 2;
+        g.save();
+        g.fillStyle = mp.dark;
+        g.font = `400 18px ${mp.fontBody}`;
+        g.textAlign = 'left';
+        g.textBaseline = 'top';
+        let cy = botSeat.y + pad;
+        g.fillText(help.name, infoX + pad, cy);
+        cy += 30;
+        const words = help.text.split(' ');
+        let line = '';
+        for (const word of words) {
+          const test = line ? `${line} ${word}` : word;
+          if (g.measureText(test).width > maxW && line) {
+            g.fillText(line, infoX + pad, cy);
+            cy += 23;
+            line = word;
+          } else {
+            line = test;
+          }
+        }
+        if (line) g.fillText(line, infoX + pad, cy);
+        g.restore();
+      }
+    }
+
     // 2. Deck stack at center
     const deckCount = this.game.deck.cardsByOwner('deck').length;
     if (deckCount > 0) {
@@ -1218,7 +1409,7 @@ export class GameScene {
         g.shadowBlur = 8;
         g.shadowOffsetX = 4;
         g.shadowOffsetY = 5;
-        drawCardBack(g, DECK_W, DECK_H, i === 0, deckCount);
+        drawCardBack(g, DECK_W, DECK_H, i === 0, deckCount, null, null, this.deckStyle);
         g.restore();
       }
     } else {
@@ -1256,7 +1447,9 @@ export class GameScene {
       if (this._stepSprite(sp, now)) animating = true;
       const card = this.game.deck.getCard(sp.index);
       if (card) {
-        if (canPlay && card.owner === `player${activeId}` && playableIds.has(sp.index)) {
+        if (sp.index === this._spotlightCardIndex) {
+          sp.highlight = null;
+        } else if (canPlay && card.owner === `player${activeId}` && playableIds.has(sp.index)) {
           sp.highlight = this.selectedCardIndex === sp.index ? 'selected' : 'choice';
         } else if (card.owner.startsWith('shown')) {
           sp.highlight = 'shown';
@@ -1271,12 +1464,17 @@ export class GameScene {
       this._drawSprite(g, sp, now);
     }
 
-    // 5. Back button, Guess bar, and Deck Action button
+    // 4b. Traveling focus highlight box gliding between played card and target card
+    if (this._stepFocusBox(now)) animating = true;
+    this._drawFocusBox(g);
+
+    // 5. Back button, Guess bar, Deck Action button, and floating action banner
     this._drawBackButton(g);
     this._drawGuessBar(g, guardMode && eligibleTargets.length > 0, now);
     const btnInfo = this._computeActionButton(guardMode, priestMode, baronMode, princeMode, kingMode, eligibleTargets);
     this._drawActionButton(g, btnInfo, now);
     if (btnInfo && btnInfo.selected) animating = true;
+    this._drawActionBanner(g, this._bannerText);
 
     return animating;
   }
@@ -1476,14 +1674,14 @@ export class GameScene {
             }
           }
         }
-        saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
+        saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars, manualOpponents: this.manualOpponents });
       }
 
       let x = pt.x;
       let y = pt.y;
       if (dragging.committed && seatRect) {
         x = Math.max(seatRect.x + HAND_W / 2, Math.min(seatRect.x + seatRect.w - HAND_W / 2, x));
-        y = Math.max(seatRect.y + HAND_H / 2, Math.min(seatRect.y + seatRect.h - HAND_H / 2, y));
+        y = Math.max(seatRect.y + HAND_H / 2, Math.min(seatRect.y + seatRect.h + HAND_OVERLAP_BOTTOM - HAND_H / 2, y));
       }
       dragging.last = { x, y };
       dragging.sprite.x = x;
@@ -1668,14 +1866,59 @@ export class GameScene {
       if (this._destroyed) return;
       this._recordAction(action);
 
-      if (action.type === 'move') {
+      if (action.type === 'play_card') {
+        const card = this.game.deck.getCard(action.cardIndex);
+        const suitName = card ? this._suitLabel(card.suit) : 'card';
+        const verb = card ? this._suitVerb(card.suit) : 'Play';
+        const hasTarget = action.targetIndex !== undefined && action.targetIndex !== null;
+
+        // Beat 1: Flip & Call — lift played card, wrap with focus highlight, show verb
+        this._bannerText = verb;
+        const sp = this._sprites.get(action.cardIndex);
+        if (sp) {
+          this._spotlightCardIndex = action.cardIndex;
+          const spotX = lerp(sp.x, 400, 0.38);
+          const spotY = lerp(sp.y, this.deckCy, 0.42);
+          const spotW = Math.round(HAND_W * 1.18);
+          const spotH = Math.round(HAND_H * 1.18);
+          this._animateSprite(
+            sp,
+            { x: spotX, y: spotY, w: spotW, h: spotH, flip: 1, rot: 0, z: 65, isMini: false },
+            280
+          );
+          this._setFocusBox(this._cardRectFor(spotX, spotY, spotW, spotH, 7), 0);
+          this.stage.requestDraw();
+          const holdMs = action.playerIndex === 0 ? 280 : 680;
+          await sleep(280 + holdMs);
+        } else {
+          this.stage.requestDraw();
+          await sleep(320);
+        }
+
+        // Beat 2: Slide focus highlight from played card onto target player's held card
+        if (hasTarget) {
+          const targetRect = this._targetHandRect(action.targetIndex);
+          this._setFocusBox(targetRect, 380);
+          if (card && card.suit === 'guard' && action.guessRank) {
+            const gLabel = this._rankLabel(action.guessRank).split(' ')[1] || String(action.guessRank);
+            this._bannerText = `${gLabel}?`;
+          } else {
+            this._bannerText = `${verb} ${suitName === 'Handmaid' ? '' : this._playerLabel(action.targetIndex)}`.trim();
+          }
+          this.stage.requestDraw();
+          const targetHoldMs = action.playerIndex === 0 ? 260 : 520;
+          await sleep(380 + targetHoldMs);
+        }
+
+        this._spotlightCardIndex = null;
+      } else if (action.type === 'move') {
         if (action.to === 'deck') {
           gatheredAny = true;
           this._animateMove(action, counters);
           await sleep(40);
         } else {
           this._animateMove(action, counters);
-          await sleep(action.from === 'deck' ? 90 : 220);
+          await sleep(action.from === 'deck' ? 90 : 260);
         }
       } else if (action.type === 'shuffle_card') {
         if (gatheredAny) {
@@ -1714,15 +1957,24 @@ export class GameScene {
         await sleep(220);
       } else if (action.type === 'reveal') {
         const sp = action.cardIndex !== null ? this._sprites.get(action.cardIndex) : null;
-        if (sp) {
-          sp.highlight = 'shown';
-          this._animateSprite(sp, { flip: 1 }, 220);
-          await sleep(240);
+        if (action.toPlayer !== undefined) {
+          this._setFocusBox(this._targetHandRect(action.toPlayer), 260);
         }
-        await new Promise((resolve) => {
-          this._revealOkResolve = resolve;
+        const showToHuman = this.manualOpponents || action.fromPlayer === 0 || action.toPlayer === 0;
+        if (sp && showToHuman) {
+          sp.highlight = 'shown';
+          this._animateSprite(sp, { flip: 1 }, 240);
+          await sleep(260);
+        }
+        if (showToHuman) {
+          await new Promise((resolve) => {
+            this._revealOkResolve = resolve;
+            this.stage.requestDraw();
+          });
+        } else {
           this.stage.requestDraw();
-        });
+          await sleep(700);
+        }
         if (sp && !this._destroyed) {
           const card = this.game.deck.getCard(action.cardIndex);
           const ownerIdx = card && card.owner.startsWith('player') ? Number(card.owner.slice(6)) : action.toPlayer;
@@ -1739,34 +1991,67 @@ export class GameScene {
         }
         await sleep(110);
       } else if (action.type === 'knocked_out') {
+        this._bannerText = `${this._playerLabel(action.playerIndex)} OUT!`;
         this.stage.requestDraw();
-        await sleep(220);
+        if (action.playerIndex === 0 && !this.manualOpponents) {
+          await new Promise((resolve) => {
+            this._revealOkResolve = resolve;
+            this.stage.requestDraw();
+          });
+        } else {
+          await sleep(850);
+        }
       } else if (action.type === 'protect') {
+        this._bannerText = 'Protected';
         this.stage.requestDraw();
-        await sleep(160);
-      } else if (action.type === 'no' || action.type === 'continue') {
-        await sleep(180);
+        await sleep(650);
+      } else if (action.type === 'no') {
+        this._bannerText = 'Wrong';
+        this.stage.requestDraw();
+        await sleep(650);
+      } else if (action.type === 'continue') {
+        this._bannerText = 'Tie';
+        this.stage.requestDraw();
+        await sleep(700);
       } else if (action.type === 'award_token') {
         this.stage.requestDraw();
-        await sleep(160);
-      } else if (action.type === 'winner' || action.type === 'game_over') {
+        await sleep(220);
+      } else if (action.type === 'game_over') {
+        if (!this._recordedGameOver && this.game) {
+          const didWin = Array.isArray(action.winners) && action.winners.includes(0);
+          const nextStats = recordGameResult(this.ctx.pulsar, this.game.setup.players, didWin);
+          this._recordedGameOver = true;
+          this._gameOverBanner = `${didWin ? 'You Win!' : 'Game Over'} · ${formatRecord(nextStats.combined)}`;
+        }
         this.stage.requestDraw();
-        await sleep(160);
+        await sleep(260);
+      } else if (action.type === 'winner') {
+        this.stage.requestDraw();
+        await sleep(200);
       } else if (action.type === 'turn_start') {
         this.selectedCardIndex = null;
         this.selectedTargetIndex = null;
         this.selectedGuessRank = null;
+        this._focusBox = null;
+        this._bannerText = null;
+        this._spotlightCardIndex = null;
         this.stage.requestDraw();
       } else if (action.type === 'round_over') {
         this.selectedCardIndex = null;
         this.selectedTargetIndex = null;
         this.selectedGuessRank = null;
+        this._focusBox = null;
+        this._bannerText = null;
+        this._spotlightCardIndex = null;
         this.stage.requestDraw();
-        await sleep(120);
+        await sleep(140);
       }
     }
 
-    await sleep(180);
+    this._focusBox = null;
+    this._bannerText = null;
+    this._spotlightCardIndex = null;
+    await sleep(300);
   }
 
   async _runDeal() {
@@ -1774,9 +2059,10 @@ export class GameScene {
     this._busy = true;
     this.stage.requestDraw();
     await this._consumeActionStream(this.game.command({ type: 'deal' }));
-    saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
+    saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars, manualOpponents: this.manualOpponents });
     this._busy = false;
     this.stage.requestDraw();
+    this._maybeScheduleBotTurn();
   }
 
   async _runNextRound() {
@@ -1784,9 +2070,10 @@ export class GameScene {
     this._busy = true;
     this.stage.requestDraw();
     await this._consumeActionStream(this.game.command({ type: 'next_round' }));
-    saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
+    saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars, manualOpponents: this.manualOpponents });
     this._busy = false;
     this.stage.requestDraw();
+    this._maybeScheduleBotTurn();
   }
 
   async _runDraw() {
@@ -1794,9 +2081,10 @@ export class GameScene {
     this._busy = true;
     this.stage.requestDraw();
     await this._consumeActionStream(this.game.command({ type: 'draw' }));
-    saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
+    saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars, manualOpponents: this.manualOpponents });
     this._busy = false;
     this.stage.requestDraw();
+    this._maybeScheduleBotTurn();
   }
 
   async _runPlay(cardIndex, targetIndex = null, guessRank = null) {
@@ -1809,7 +2097,64 @@ export class GameScene {
     if (guessRank !== null) cmd.guessRank = guessRank;
 
     await this._consumeActionStream(this.game.command(cmd));
-    saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars });
+    saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars, manualOpponents: this.manualOpponents });
+    this._busy = false;
+    this.stage.requestDraw();
+    this._maybeScheduleBotTurn();
+  }
+
+  _maybeScheduleBotTurn() {
+    if (this._destroyed || this._busy || this._botScheduled) return;
+    if (!this.game || this.manualOpponents) return;
+    if (this.game.core.phase !== 'playing') return;
+    if (this.game.core.turnIndex === 0) return;
+
+    this._botScheduled = true;
+    this._runBotTurn().finally(() => {
+      this._botScheduled = false;
+      if (!this._destroyed && !this._busy) {
+        this._maybeScheduleBotTurn();
+      }
+    });
+  }
+
+  async _runBotTurn() {
+    if (this._destroyed || this._busy || !this.game || this.manualOpponents) return;
+    if (this.game.core.phase !== 'playing' || this.game.core.turnIndex === 0) return;
+
+    const activeId = this.game.core.turnIndex;
+
+    // 1. Draw step if bot hasn't drawn yet
+    if (this._activeHeld().length < 2 && this.game.deck.order.length > 0) {
+      await sleep(580);
+      if (this._destroyed || this._busy || this.manualOpponents) return;
+      if (this.game.core.phase !== 'playing' || this.game.core.turnIndex !== activeId) return;
+
+      this._busy = true;
+      this.stage.requestDraw();
+      await this._consumeActionStream(this.game.command({ type: 'draw' }));
+      saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars, manualOpponents: this.manualOpponents });
+      this._busy = false;
+      this.stage.requestDraw();
+    }
+
+    if (this._destroyed || this._busy || this.manualOpponents) return;
+    if (this.game.core.phase !== 'playing' || this.game.core.turnIndex !== activeId) return;
+    if (this._activeHeld().length < 2) return;
+
+    // 2. Choose and play a random valid move via LoveBot
+    await sleep(550);
+    if (this._destroyed || this._busy || this.manualOpponents) return;
+    if (this.game.core.phase !== 'playing' || this.game.core.turnIndex !== activeId) return;
+
+    const bot = new LoveBot(this.game);
+    const move = bot.chooseMove(activeId);
+    if (!move) return;
+
+    this._busy = true;
+    this.stage.requestDraw();
+    await this._consumeActionStream(this.game.command(move.command));
+    saveCurrentGame(this.ctx.pulsar, { ...this.game.toSaveBlob(), avatars: this.avatars, manualOpponents: this.manualOpponents });
     this._busy = false;
     this.stage.requestDraw();
   }

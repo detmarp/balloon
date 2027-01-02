@@ -103,12 +103,53 @@ export class SettingsScene {
     // Custom settings slot between the first two <hr>s
     const customSection = document.createElement('div');
     customSection.className = 'settings-custom';
+    customSection.style.cssText = 'display:flex;flex-direction:column;gap:12px;';
     const customEntries = Array.isArray(ctx.pulsar && ctx.pulsar.customSettings)
       ? ctx.pulsar.customSettings
       : [];
+    const customSyncFns = [];
+    let onSettingChanged = () => {};
+
     for (const entry of customEntries) {
       if (typeof entry === 'function') {
         entry(customSection, ctx);
+      } else if (entry && entry.type === 'toggle') {
+        const row = document.createElement('label');
+        row.style.cssText = [
+          'display:flex',
+          'align-items:center',
+          'justify-content:space-between',
+          'gap:12px',
+          'font-size:16px',
+          'font-weight:600',
+          'color:#000000',
+          'cursor:pointer',
+          'padding:4px 0',
+        ].join(';');
+
+        const textWrap = document.createElement('span');
+        textWrap.textContent = entry.label || entry.name || 'Toggle';
+
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.name = entry.name || '';
+        input.checked = Boolean(typeof entry.get === 'function' ? entry.get() : false);
+        input.style.cssText = 'width:22px;height:22px;cursor:pointer;accent-color:#000000;';
+        input.addEventListener('change', () => {
+          if (typeof entry.set === 'function') {
+            entry.set(input.checked);
+          }
+          onSettingChanged();
+        });
+
+        customSyncFns.push(() => {
+          if (typeof entry.get === 'function') {
+            input.checked = Boolean(entry.get());
+          }
+        });
+
+        row.append(textWrap, input);
+        customSection.appendChild(row);
       } else if (entry && typeof entry.render === 'function') {
         entry.render(customSection, ctx);
       }
@@ -185,6 +226,8 @@ export class SettingsScene {
       const blob = rawBlob && typeof rawBlob === 'object' ? { ...rawBlob } : {};
       pre.textContent = formatCompactJson(blob, 80);
 
+      for (const sync of customSyncFns) sync();
+
       keySelect.innerHTML = '';
       const placeholder = document.createElement('option');
       placeholder.value = '';
@@ -222,6 +265,7 @@ export class SettingsScene {
       refresh();
     });
 
+    onSettingChanged = refresh;
     refresh();
 
     inner.append(
